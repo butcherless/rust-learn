@@ -43,6 +43,16 @@ pub enum KafkaServiceError {
     Delete(String, #[source] KafkaError),
 }
 
+/// Lo que comparten todos los clientes: los servidores, y que pedir los metadatos de un topic que no
+/// existe no lo cree.
+fn base_config(brokers: &str) -> ClientConfig {
+    let mut config = ClientConfig::new();
+    config
+        .set("bootstrap.servers", brokers)
+        .set("allow.auto.create.topics", "false");
+    config
+}
+
 /// Un consumidor del grupo `group` suscrito a `topic`, desde el principio si el grupo es nuevo.
 pub fn consumer(
     brokers: &str,
@@ -50,14 +60,12 @@ pub fn consumer(
     topic: &str,
 ) -> Result<StreamConsumer, KafkaServiceError> {
     let connect = |error| KafkaServiceError::Connect(brokers.to_owned(), error);
-    let consumer: StreamConsumer = ClientConfig::new()
-        .set("bootstrap.servers", brokers)
+    let consumer: StreamConsumer = base_config(brokers)
         .set("group.id", group)
         // Confirma cada 5 s solo los offsets que `consume` guarda tras procesar el mensaje.
         .set("enable.auto.commit", "true")
         .set("enable.auto.offset.store", "false")
         .set("auto.offset.reset", "earliest")
-        .set("allow.auto.create.topics", "false")
         .create()
         .map_err(connect)?;
     consumer.subscribe(&[topic]).map_err(connect)?;
@@ -72,11 +80,9 @@ pub struct KafkaDeadLetters {
 
 impl KafkaDeadLetters {
     pub fn new(brokers: &str, topic: &str) -> Result<Self, KafkaServiceError> {
-        let producer = ClientConfig::new()
-            .set("bootstrap.servers", brokers)
+        let producer = base_config(brokers)
             .set("acks", "all")
             .set("enable.idempotence", "true")
-            .set("allow.auto.create.topics", "false")
             .create()
             .map_err(|error| KafkaServiceError::Connect(brokers.to_owned(), error))?;
         Ok(Self {
@@ -116,10 +122,7 @@ pub struct KafkaTopics {
 
 impl KafkaTopics {
     pub fn new(brokers: &str, topics: &[&str]) -> Result<Self, KafkaServiceError> {
-        let admin = ClientConfig::new()
-            .set("bootstrap.servers", brokers)
-            // Pedir los metadatos de un topic que no existe no debe crearlo.
-            .set("allow.auto.create.topics", "false")
+        let admin = base_config(brokers)
             .create()
             .map_err(|error| KafkaServiceError::Connect(brokers.to_owned(), error))?;
         Ok(Self {
