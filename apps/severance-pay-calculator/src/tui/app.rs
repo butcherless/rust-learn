@@ -7,7 +7,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use thiserror::Error;
 
 use crate::domain::{CalcError, Dismissal, Input, Report, calculate, forecast, milestones};
-use crate::report::{FORECAST_YEARS, MILESTONE_MONTHS, MILESTONE_STEP};
+use crate::report::{Concept, FORECAST_YEARS, MILESTONE_MONTHS, MILESTONE_STEP};
 use crate::sequence::Cycle;
 
 const MAX_PAY_LEN: usize = 12;
@@ -31,13 +31,13 @@ struct TextRules {
 }
 
 impl Field {
-    /// The field's name.
+    /// The field's name: the one of its concept in the report, when it has one.
     pub fn label(self) -> &'static str {
         match self {
-            Self::AnnualPay => "Annual pay",
+            Self::AnnualPay => Concept::AnnualPay.label(),
             Self::Dismissal => "Type of dismissal",
-            Self::InitialDate => "Initial date",
-            Self::CurrentDate => "Current date",
+            Self::InitialDate => Concept::InitialDate.label(),
+            Self::CurrentDate => Concept::CurrentDate.label(),
         }
     }
 
