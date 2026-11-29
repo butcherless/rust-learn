@@ -349,6 +349,7 @@ pub fn save(path: &Path, calendar: &Calendar) -> Result<(), StoreError> {
 mod tests {
     use super::*;
     use crate::domain::Year;
+    use crate::domain::fixtures::LOCAL_HOLIDAY;
     use crate::domain::fixtures::{date, marked};
 
     /// El ejemplo de la §6 de los requisitos, leído del documento: si el ejemplo deja de ser un
@@ -385,7 +386,7 @@ mod tests {
                     id: MarkId(1),
                     kind: MarkKind::Holiday,
                     range: DateRange::day(date(2026, 3, 3)),
-                    description: Some("Fiesta local".to_owned()),
+                    description: Some(LOCAL_HOLIDAY.to_owned()),
                 },
                 Mark {
                     id: MarkId(2),

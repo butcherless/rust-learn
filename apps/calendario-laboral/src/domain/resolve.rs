@@ -316,6 +316,7 @@ fn month_totals(days: &[ResolvedDay]) -> Vec<MonthTotal> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::fixtures::LOCAL_HOLIDAY;
     use crate::domain::fixtures::{calendar, date, marked};
     use crate::domain::{DateRange, Shift};
 
@@ -414,7 +415,7 @@ mod tests {
             .with_mark(
                 MarkKind::Holiday,
                 DateRange::day(date(2026, 3, 3)),
-                Some("Fiesta local".to_owned()),
+                Some(LOCAL_HOLIDAY.to_owned()),
             )
             .map(|(calendar, _)| calendar);
         assert_eq!(
@@ -424,7 +425,7 @@ mod tests {
                 kind: DayKind::Holiday,
                 hours: 0.0,
                 origin: Origin::Mark(MarkId(1)),
-                description: Some("Fiesta local".to_owned()),
+                description: Some(LOCAL_HOLIDAY.to_owned()),
             })
         );
         assert_eq!(

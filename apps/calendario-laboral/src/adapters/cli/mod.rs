@@ -324,6 +324,7 @@ impl CommandArg {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::fixtures::LOCAL_HOLIDAY;
     use crate::domain::fixtures::date;
     use clap::error::ErrorKind;
 
@@ -390,12 +391,12 @@ mod tests {
                 },
             ),
             (
-                &["mark", "festivo", "2026-03-03", "--desc", "Fiesta local"][..],
+                &["mark", "festivo", "2026-03-03", "--desc", LOCAL_HOLIDAY][..],
                 Command::Mark {
                     kind: MarkKind::Holiday,
                     from: date(2026, 3, 3),
                     to: None,
-                    description: Some("Fiesta local".to_owned()),
+                    description: Some(LOCAL_HOLIDAY.to_owned()),
                 },
             ),
             (

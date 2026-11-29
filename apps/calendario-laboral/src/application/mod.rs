@@ -245,6 +245,7 @@ fn sorted(marks: impl Iterator<Item = Mark>) -> Vec<Mark> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::fixtures::{LOCAL_HOLIDAY, TRIP};
     use crate::domain::fixtures::{calendar, date, marked, range, today};
     use crate::domain::{AbsencePart, DayKind, Origin, parse_date};
 
@@ -443,7 +444,7 @@ mod tests {
                     id: MarkId(1),
                     kind: MarkKind::Holiday,
                     range: crate::domain::DateRange::day(date(2026, 3, 3)),
-                    description: Some("Fiesta local".to_owned()),
+                    description: Some(LOCAL_HOLIDAY.to_owned()),
                 },
                 excess: 0,
             })
@@ -499,7 +500,7 @@ mod tests {
             .with_mark(
                 MarkKind::Vacation,
                 range(date(2026, 6, 1), date(2026, 6, 5)),
-                Some("Viaje".to_owned()),
+                Some(TRIP.to_owned()),
             )
             .map(|(calendar, _)| calendar)
             .expect("mark");
@@ -516,7 +517,7 @@ mod tests {
             id: MarkId(1),
             kind: MarkKind::Vacation,
             range: range(date(2026, 6, 1), date(2026, 6, 5)),
-            description: Some("Viaje".to_owned()),
+            description: Some(TRIP.to_owned()),
         };
         [
             (

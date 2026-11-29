@@ -206,6 +206,7 @@ mod tests {
     use super::text::HOLIDAYS_TO_CHECK;
     use super::*;
     use crate::application::{Command, Outcome, execute};
+    use crate::domain::fixtures::{LOCAL_HOLIDAY, TRIP};
     use crate::domain::fixtures::{calendar, date, marked, today};
     use crate::domain::{Calendar, DateRange, MarkId, MarkKind, Month, Shift};
 
@@ -256,7 +257,7 @@ mod tests {
             .with_mark(
                 MarkKind::Vacation,
                 DateRange::new(date(2026, 6, 5), date(2026, 6, 12)).expect("range"),
-                Some("Viaje".to_owned()),
+                Some(TRIP.to_owned()),
             )
             .expect("mark")
             .0;
@@ -735,7 +736,7 @@ mod tests {
             .with_mark(
                 MarkKind::Holiday,
                 DateRange::day(date(2026, 3, 3)),
-                Some("Fiesta local".to_owned()),
+                Some(LOCAL_HOLIDAY.to_owned()),
             )
             .expect("mark")
             .0;

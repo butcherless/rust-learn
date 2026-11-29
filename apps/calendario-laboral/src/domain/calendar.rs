@@ -391,6 +391,7 @@ impl Calendar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::fixtures::TRIP;
     use crate::domain::fixtures::{calendar, date, marked, range};
 
     fn add(
@@ -441,14 +442,14 @@ mod tests {
         )
         .and_then(|(calendar, _)| {
             DateRange::new(date(2026, 6, 5), date(2026, 6, 12)).and_then(|range| {
-                calendar.with_mark(MarkKind::Vacation, range, Some("Viaje".to_owned()))
+                calendar.with_mark(MarkKind::Vacation, range, Some(TRIP.to_owned()))
             })
         });
         let expected = Mark {
             id: MarkId(2),
             kind: MarkKind::Vacation,
             range: range(date(2026, 6, 5), date(2026, 6, 12)),
-            description: Some("Viaje".to_owned()),
+            description: Some(TRIP.to_owned()),
         };
         assert_eq!(
             result.as_ref().map(|(_, marking)| marking),
@@ -561,7 +562,7 @@ mod tests {
             id: MarkId(2),
             kind: MarkKind::Vacation,
             range: range(date(2026, 6, 1), date(2026, 6, 12)),
-            description: Some("Viaje".to_owned()),
+            description: Some(TRIP.to_owned()),
         };
         let replaced = calendar.clone().with_replaced_mark(edited.clone());
         assert_eq!(

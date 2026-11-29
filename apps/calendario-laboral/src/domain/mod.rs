@@ -34,6 +34,11 @@ pub mod fixtures {
 
     use super::{Calendar, DateRange, MarkKind};
 
+    /// La descripción de una marca de festivo en los tests.
+    pub const LOCAL_HOLIDAY: &str = "Fiesta local";
+    /// La descripción de una marca de vacaciones en los tests.
+    pub const TRIP: &str = "Viaje";
+
     /// La fecha actual de los tests de las vistas: el lunes 1 de junio de 2026 (RN-30).
     pub fn today() -> Date {
         date(2026, 6, 1)

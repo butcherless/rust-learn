@@ -20,6 +20,11 @@ use serde_json::{Value, json};
 use wiremock::matchers::{body_json, header, header_exists, method, path, query_param};
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
+/// The project the tests ask about.
+const PROJECT: &str = "acme/widgets";
+/// The name of the workflow run the tests list.
+const WORKFLOW: &str = "Deploy";
+
 const PULLS_PATH: &str = "/repos/acme/widgets/pulls";
 const TOKEN: &str = "test-token";
 
@@ -37,7 +42,7 @@ fn pull(number: u64) -> MockBuilder {
 async fn fetch_at(base_url: &str) -> Result<Vec<PullRequest>, SourceError> {
     GithubClient::new(base_url, GithubToken::new(TOKEN))
         .unwrap()
-        .open_pull_requests(&project("acme/widgets"))
+        .open_pull_requests(&project(PROJECT))
         .await
 }
 
@@ -223,7 +228,7 @@ async fn merge_on(mock: Mock) -> Result<(), SourceError> {
     mock.mount(&server).await;
     GithubClient::new(&server.uri(), GithubToken::new(TOKEN))
         .unwrap()
-        .merge(&project("acme/widgets"), PrNumber::from(7))
+        .merge(&project(PROJECT), PrNumber::from(7))
         .await
 }
 
@@ -257,7 +262,7 @@ async fn close_on(mock: Mock) -> Result<(), SourceError> {
     mock.mount(&server).await;
     GithubClient::new(&server.uri(), GithubToken::new(TOKEN))
         .unwrap()
-        .close(&project("acme/widgets"), PrNumber::from(7))
+        .close(&project(PROJECT), PrNumber::from(7))
         .await
 }
 
@@ -295,7 +300,7 @@ async fn lists_the_unfinished_workflow_runs_of_the_newest_page() {
             "total_count": 3,
             "workflow_runs": [
                 run_json("CI", "in_progress"),
-                run_json("Deploy", "queued"),
+                run_json(WORKFLOW, "queued"),
                 run_json("Old", "completed"),
             ],
         })))
@@ -305,14 +310,14 @@ async fn lists_the_unfinished_workflow_runs_of_the_newest_page() {
 
     let runs = GithubClient::new(&server.uri(), GithubToken::new(TOKEN))
         .unwrap()
-        .running_workflows(&project("acme/widgets"))
+        .running_workflows(&project(PROJECT))
         .await;
 
     assert_eq!(
         runs,
         Ok(vec![
             workflow_run("CI", RunStatus::InProgress),
-            workflow_run("Deploy", RunStatus::Queued),
+            workflow_run(WORKFLOW, RunStatus::Queued),
         ])
     );
 }
@@ -328,7 +333,7 @@ async fn workflow_runs_map_error_statuses() {
 
     let runs = GithubClient::new(&server.uri(), GithubToken::new(TOKEN))
         .unwrap()
-        .running_workflows(&project("acme/widgets"))
+        .running_workflows(&project(PROJECT))
         .await;
 
     assert_eq!(runs, Err(SourceError::NotFound));
@@ -350,7 +355,7 @@ async fn requests_wait_in_a_queue_beyond_the_in_flight_limit() {
         .mount(&server)
         .await;
     let client = GithubClient::new(&server.uri(), GithubToken::new(TOKEN)).unwrap();
-    let widgets = project("acme/widgets");
+    let widgets = project(PROJECT);
 
     let started = Instant::now();
     let results =
