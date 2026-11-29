@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use clap::Parser;
+use escrutinio_contrato::STATIONS_TOPIC;
 
 use crate::domain::station::Summary;
 
@@ -20,7 +21,7 @@ pub struct Args {
     pub kafka: String,
 
     /// Topic donde se publican las mesas.
-    #[arg(long, default_value = "escrutinio.mesas")]
+    #[arg(long, default_value = STATIONS_TOPIC)]
     pub topic: String,
 
     /// Cuánto dura el escrutinio: un número con h, m o s (2h, 90m, 30s).

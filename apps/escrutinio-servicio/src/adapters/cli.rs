@@ -1,6 +1,7 @@
 //! Los argumentos de la línea de órdenes y los textos de la consola.
 
 use clap::{Parser, Subcommand};
+use escrutinio_contrato::{DEAD_LETTER_TOPIC, STATIONS_TOPIC};
 
 use crate::application::{Tally, Wiped};
 
@@ -22,11 +23,11 @@ pub struct Args {
     pub kafka: String,
 
     /// Topic de las mesas.
-    #[arg(long, default_value = "escrutinio.mesas", global = true)]
+    #[arg(long, default_value = STATIONS_TOPIC, global = true)]
     pub topic: String,
 
     /// Topic del dead letter.
-    #[arg(long, default_value = "escrutinio.mesas.dlq", global = true)]
+    #[arg(long, default_value = DEAD_LETTER_TOPIC, global = true)]
     pub topic_dlq: String,
 
     /// Grupo de consumidores de Kafka.

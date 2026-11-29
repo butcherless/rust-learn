@@ -9,6 +9,13 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+/// El topic de Kafka por el que viajan las mesas; lo crea `compose/escrutinio.yaml`. El simulador
+/// publica en él y el servicio lo consume, así que su nombre es del contrato.
+pub const STATIONS_TOPIC: &str = "escrutinio.mesas";
+
+/// El dead letter de [`STATIONS_TOPIC`]: lo que el servicio no puede contar.
+pub const DEAD_LETTER_TOPIC: &str = "escrutinio.mesas.dlq";
+
 /// Una mesa escrutada, tal como viaja en `escrutinio.mesas`. La clave del mensaje es `province`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StationMessage {
@@ -226,6 +233,14 @@ pub struct CandidacyTotal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_topics_are_the_ones_of_the_compose_file() {
+        assert_eq!(
+            (STATIONS_TOPIC, DEAD_LETTER_TOPIC),
+            ("escrutinio.mesas", "escrutinio.mesas.dlq")
+        );
+    }
 
     fn station(census: u32) -> StationMessage {
         StationMessage {
