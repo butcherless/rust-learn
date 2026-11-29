@@ -47,6 +47,8 @@ const BLINK: Duration = Duration::from_millis(500);
 const POLL: Duration = Duration::from_millis(100);
 /// Cuánto se espera una tecla cuando ya no llegan respuestas; al pasar, solo se redibuja.
 const IDLE: Duration = Duration::from_secs(60);
+/// Las teclas que siempre se ofrecen en la ayuda de la pantalla (RN-22).
+pub const RELOAD_HELP: &str = "r: recargar · Esc o q: salir";
 
 /// Dónde pueden mostrarse los informes: en la ventana, o solo en la consola si la salida no es un
 /// terminal o se ha pedido `--no-tui` (RN-22).
@@ -232,7 +234,7 @@ impl Viewer {
         error
             .into_iter()
             .chain(scroll)
-            .chain(iter::once("r: recargar · Esc o q: salir".to_owned()))
+            .chain(iter::once(RELOAD_HELP.to_owned()))
             .collect::<Vec<_>>()
             .join(" · ")
     }
@@ -474,9 +476,10 @@ mod tests {
         );
         assert_eq!(
             viewer.help(3),
-            "Líneas 3–5 de 10 · ↑ ↓ RePág AvPág Inicio Fin: desplazar · r: recargar · Esc o q: salir"
+            format!("Líneas 3–5 de 10 · ↑ ↓ RePág AvPág Inicio Fin: desplazar · {RELOAD_HELP}")
         );
-        assert_eq!(numbered(3).help(3), "r: recargar · Esc o q: salir");
+        assert_eq!(numbered(3).help(3), RELOAD_HELP);
+        assert_eq!(RELOAD_HELP, "r: recargar · Esc o q: salir");
     }
 
     #[test]
@@ -539,11 +542,11 @@ mod tests {
         );
         assert_eq!(
             failed.help(3),
-            "No se ha podido recargar: JSON no válido · r: recargar · Esc o q: salir"
+            format!("No se ha podido recargar: JSON no válido · {RELOAD_HELP}")
         );
         assert_eq!(
             failed.reloaded(Ok("nueva\n".to_owned())).help(3),
-            "r: recargar · Esc o q: salir"
+            RELOAD_HELP
         );
     }
 
@@ -635,7 +638,7 @@ mod tests {
                 .iter()
                 .map(|row| anstream::adapter::strip_str(row).to_string())
                 .collect::<Vec<_>>(),
-            ["línea 1", "línea 2", "", "r: recargar · Esc o q: salir"]
+            ["línea 1", "línea 2", "", RELOAD_HELP]
         );
     }
 
