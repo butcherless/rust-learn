@@ -25,13 +25,20 @@ use values::{date_arg, hours_arg, mark_kind_arg, month_arg, shift_arg, weekday_a
 /// La plantilla de la ayuda, con encabezados en español en lugar de los de clap.
 const HELP: &str = "{about-with-newline}\nUso: {usage}\n\n{all-args}{after-help}";
 
+/// Los encabezados de la ayuda y los nombres de los valores que se repiten en los comandos.
+const ARGUMENTS_HEADING: &str = "Argumentos";
+const OPTIONS_HEADING: &str = "Opciones";
+const DATE_VALUE: &str = "FECHA";
+const KIND_VALUE: &str = "TIPO";
+const TEXT_VALUE: &str = "TEXTO";
+
 /// Gestiona el calendario laboral de uno o varios años.
 #[derive(Debug, Parser)]
 #[command(
     name = "calendario",
     version,
     help_template = HELP,
-    next_help_heading = "Opciones",
+    next_help_heading = OPTIONS_HEADING,
     disable_help_flag = true,
     disable_version_flag = true,
     disable_help_subcommand = true,
@@ -92,52 +99,52 @@ pub struct WeekdaysArg {
     )]
     days: Vec<Weekday>,
     /// Ningún día.
-    #[arg(long = "ninguno", help_heading = "Opciones")]
+    #[arg(long = "ninguno", help_heading = OPTIONS_HEADING)]
     none: bool,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum CommandArg {
     /// Añade un año al calendario.
-    #[command(help_template = HELP, next_help_heading = "Argumentos")]
+    #[command(help_template = HELP, next_help_heading = ARGUMENTS_HEADING)]
     AddYear {
         /// Año, por ejemplo 2027.
         #[arg(value_name = "AÑO")]
         year: i16,
         /// Copia los festivos de este año, con la misma fecha.
-        #[arg(long = "festivos-de", value_name = "AÑO", help_heading = "Opciones")]
+        #[arg(long = "festivos-de", value_name = "AÑO", help_heading = OPTIONS_HEADING)]
         holidays_from: Option<i16>,
     },
     /// Elimina un año con sus marcas; si tiene marcas, hay que confirmarlo.
-    #[command(help_template = HELP, next_help_heading = "Argumentos")]
+    #[command(help_template = HELP, next_help_heading = ARGUMENTS_HEADING)]
     RemoveYear {
         /// Año.
         #[arg(value_name = "AÑO")]
         year: i16,
         /// Confirma que se eliminan también sus marcas.
-        #[arg(long = "confirmar", help_heading = "Opciones")]
+        #[arg(long = "confirmar", help_heading = OPTIONS_HEADING)]
         confirmed: bool,
     },
     /// Marca un día o un rango de días.
-    #[command(help_template = HELP, next_help_heading = "Argumentos")]
+    #[command(help_template = HELP, next_help_heading = ARGUMENTS_HEADING)]
     Mark {
         /// Tipo de marca.
-        #[arg(value_name = "TIPO", value_parser = mark_kind_arg(), display_order = 1)]
+        #[arg(value_name = KIND_VALUE, value_parser = mark_kind_arg(), display_order = 1)]
         kind: MarkKind,
         /// Día, o primer día del rango (AAAA-MM-DD).
-        #[arg(value_name = "FECHA", value_parser = date_arg, display_order = 2)]
+        #[arg(value_name = DATE_VALUE, value_parser = date_arg, display_order = 2)]
         from: Date,
         /// Último día del rango (AAAA-MM-DD).
         #[arg(value_name = "HASTA", value_parser = date_arg, display_order = 3)]
         to: Option<Date>,
         /// Descripción de la marca.
-        #[arg(long = "desc", value_name = "TEXTO", help_heading = "Opciones")]
+        #[arg(long = "desc", value_name = TEXT_VALUE, help_heading = OPTIONS_HEADING)]
         description: Option<String>,
     },
     /// Modifica una marca y conserva su id; lo que no se indica se mantiene.
     #[command(
         help_template = HELP,
-        next_help_heading = "Argumentos",
+        next_help_heading = ARGUMENTS_HEADING,
         group(
             clap::ArgGroup::new("changes")
                 .required(true)
@@ -150,43 +157,43 @@ pub enum CommandArg {
         #[arg(value_name = "ID")]
         id: u32,
         /// Tipo de marca nuevo.
-        #[arg(long = "tipo", value_name = "TIPO", value_parser = mark_kind_arg(), help_heading = "Opciones")]
+        #[arg(long = "tipo", value_name = KIND_VALUE, value_parser = mark_kind_arg(), help_heading = OPTIONS_HEADING)]
         kind: Option<MarkKind>,
         /// Primer día nuevo (AAAA-MM-DD).
-        #[arg(long = "desde", value_name = "FECHA", value_parser = date_arg, help_heading = "Opciones")]
+        #[arg(long = "desde", value_name = DATE_VALUE, value_parser = date_arg, help_heading = OPTIONS_HEADING)]
         from: Option<Date>,
         /// Último día nuevo (AAAA-MM-DD).
-        #[arg(long = "hasta", value_name = "FECHA", value_parser = date_arg, help_heading = "Opciones")]
+        #[arg(long = "hasta", value_name = DATE_VALUE, value_parser = date_arg, help_heading = OPTIONS_HEADING)]
         to: Option<Date>,
         /// Descripción nueva; "" la quita.
-        #[arg(long = "desc", value_name = "TEXTO", help_heading = "Opciones")]
+        #[arg(long = "desc", value_name = TEXT_VALUE, help_heading = OPTIONS_HEADING)]
         description: Option<String>,
     },
     /// Elimina una o varias marcas; si una no existe, no elimina ninguna.
-    #[command(help_template = HELP, next_help_heading = "Argumentos")]
+    #[command(help_template = HELP, next_help_heading = ARGUMENTS_HEADING)]
     Unmark {
         /// Ids de las marcas, como los muestra «list».
         #[arg(value_name = "ID", required = true)]
         ids: Vec<u32>,
     },
     /// Lista las marcas de todos los años o de uno.
-    #[command(help_template = HELP, next_help_heading = "Argumentos")]
+    #[command(help_template = HELP, next_help_heading = ARGUMENTS_HEADING)]
     List {
         /// Solo las marcas de este año.
         #[arg(value_name = "AÑO")]
         year: Option<i16>,
     },
     /// Muestra el tipo y las horas de un día.
-    #[command(help_template = HELP, next_help_heading = "Argumentos")]
+    #[command(help_template = HELP, next_help_heading = ARGUMENTS_HEADING)]
     Day {
         /// Fecha (AAAA-MM-DD) [por defecto: hoy].
-        #[arg(value_name = "FECHA", value_parser = date_arg)]
+        #[arg(value_name = DATE_VALUE, value_parser = date_arg)]
         date: Option<Date>,
     },
     /// Muestra un mes [por defecto: el actual; con solo el mes, del año actual].
     #[command(
         help_template = HELP,
-        next_help_heading = "Argumentos",
+        next_help_heading = ARGUMENTS_HEADING,
         allow_missing_positional = true
     )]
     Month {
@@ -203,14 +210,14 @@ pub enum CommandArg {
         month: Option<Month>,
     },
     /// Muestra un año completo [por defecto: el actual].
-    #[command(help_template = HELP, next_help_heading = "Argumentos")]
+    #[command(help_template = HELP, next_help_heading = ARGUMENTS_HEADING)]
     Year {
         /// Año.
         #[arg(value_name = "AÑO")]
         year: Option<i16>,
     },
     /// Resume un año [por defecto: el actual].
-    #[command(help_template = HELP, next_help_heading = "Argumentos")]
+    #[command(help_template = HELP, next_help_heading = ARGUMENTS_HEADING)]
     Summary {
         /// Año.
         #[arg(value_name = "AÑO")]
@@ -220,19 +227,19 @@ pub enum CommandArg {
     #[command(help_template = HELP)]
     Config,
     /// Configura los días del fin de semana de todos los años [por defecto: sábado y domingo].
-    #[command(help_template = HELP, next_help_heading = "Argumentos")]
+    #[command(help_template = HELP, next_help_heading = ARGUMENTS_HEADING)]
     Weekend {
         #[command(flatten)]
         days: WeekdaysArg,
     },
     /// Configura los días de jornada reducida de todos los años [por defecto: viernes].
-    #[command(help_template = HELP, next_help_heading = "Argumentos")]
+    #[command(help_template = HELP, next_help_heading = ARGUMENTS_HEADING)]
     ReducedDays {
         #[command(flatten)]
         days: WeekdaysArg,
     },
     /// Configura las horas de una jornada en un año.
-    #[command(help_template = HELP, next_help_heading = "Argumentos")]
+    #[command(help_template = HELP, next_help_heading = ARGUMENTS_HEADING)]
     Hours {
         /// Año, con sus propias horas (RN-25).
         #[arg(value_name = "AÑO", display_order = 1)]
@@ -245,7 +252,7 @@ pub enum CommandArg {
         hours: f64,
     },
     /// Configura el cupo de vacaciones de un año.
-    #[command(help_template = HELP, next_help_heading = "Argumentos")]
+    #[command(help_template = HELP, next_help_heading = ARGUMENTS_HEADING)]
     Quota {
         /// Año.
         #[arg(value_name = "AÑO", display_order = 1)]
