@@ -49,7 +49,8 @@ cargo esc-borrar     # vacía escrutinio.mesas, su dead letter y las tablas de P
 ```
 
 Hazlo con el simulador parado; el servicio puede seguir arrancado. Muestra lo borrado:
-`Escrutinio borrado: 60314 mensajes en Kafka y 60310 mesas en PostgreSQL.` Admite las mismas
+`Escrutinio borrado: 60318 mensajes en Kafka y 60314 mesas en PostgreSQL.` (las mesas incluyen las 4
+rechazadas, y los mensajes, además, sus 4 del dead letter). Admite las mismas
 opciones de Kafka, topics y PostgreSQL que el servicio (`cargo esc-borrar --topic otro`).
 
 `docker compose -f compose/escrutinio.yaml down` también lo borra todo, pero para Kafka y PostgreSQL.
