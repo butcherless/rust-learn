@@ -464,7 +464,8 @@ footer { font-size: .8rem; color: var(--muted); border-top: 1px solid var(--line
   <ul>
     <li><code>mesa</code>: una fila por mesa, con su clave como clave primaria, válida o rechazada: <code>motivo</code> está vacío en las válidas. Un índice parcial sobre las rechazadas sirve para contarlas por provincia.</li>
     <li><code>provincia_snapshot</code>: una fila por circunscripción, creada con su primera mesa y con la hora de la última (<code>actualizada</code>), de donde sale el piloto.</li>
-    <li><code>votos_provincia</code>: votos por provincia y candidatura.</li>
+    <li><code>votos_provincia</code>: votos por provincia y candidatura, con clave foránea a <code>provincia_snapshot</code>.</li>
+    <li>La base también comprueba los datos (<code>CHECK</code>): ningún número es negativo, y ni las mesas válidas ni las provincias tienen más votantes que censo.</li>
   </ul>
   <figure class="diagram" aria-labelledby="d-tablas">
     <figcaption id="d-tablas"><strong>Modelo relacional.</strong> Las tres tablas de PostgreSQL; las de provincia son acumulados que se suman con cada mesa.</figcaption>
@@ -515,7 +516,8 @@ footer { font-size: .8rem; color: var(--muted); border-top: 1px solid var(--line
 <text class="d-label" x="254" y="49" text-anchor="middle">N : 1</text>
 <path class="d-arrow" d="M510 56 L462 56" marker-end="url(#d-tablas-tip)"/>
 <text class="d-label" x="486" y="49" text-anchor="middle">N : 1</text>
-<text class="d-muted" x="10" y="238">PK: clave primaria · ?: vacío en las válidas · las relaciones son por provincia, sin clave foránea</text>
+<text class="d-label" x="486" y="72" text-anchor="middle">FK</text>
+<text class="d-muted" x="10" y="238">PK: clave primaria · ?: vacío en las válidas · FK: clave foránea · las relaciones son por provincia</text>
     </svg>
   </figure>
 

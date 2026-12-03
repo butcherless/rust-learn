@@ -6,6 +6,7 @@ use escrutinio_contrato::{CandidacyTotal, Pulse, StationMessage, VoteMessage};
 use escrutinio_servicio::adapters::postgres::{OLD_SCHEMA_MESSAGE, PgSnapshots, PgStore};
 use escrutinio_servicio::application::{Recorded, SnapshotSource, StationStore, Wipe, snapshots};
 use escrutinio_servicio::domain::snapshot::ProvinceTotals;
+use tokio_postgres::error::SqlState;
 
 #[tokio::test]
 async fn records_each_station_once_and_adds_it_to_its_province() {
@@ -186,6 +187,51 @@ async fn a_valid_station_wins_over_a_rejection_in_any_order() {
             .collect::<Vec<_>>(),
         [(2, 0, 106)]
     );
+    common::drop_schema(&url).await;
+}
+
+#[tokio::test]
+async fn the_database_refuses_incoherent_rows() {
+    if !common::enabled("the_database_refuses_incoherent_rows") {
+        return;
+    }
+    let url = common::schema("checks").await;
+    PgStore::connect(&url).await.expect("store");
+    let client = common::client(&url).await;
+    for (case, statement, expected) in [
+        (
+            "censo negativo",
+            "INSERT INTO mesa VALUES ('51','1','1','1','A', -1, 0, 'malformed')",
+            SqlState::CHECK_VIOLATION,
+        ),
+        (
+            "mesa válida con más votantes que censo",
+            "INSERT INTO mesa VALUES ('51','1','1','1','A', 10, 11, NULL)",
+            SqlState::CHECK_VIOLATION,
+        ),
+        (
+            "provincia con más votantes que censo",
+            "INSERT INTO provincia_snapshot VALUES ('51', 1, 10, 11, 0, 0)",
+            SqlState::CHECK_VIOLATION,
+        ),
+        (
+            "votos negativos",
+            "INSERT INTO votos_provincia VALUES ('51', 1, 'AAA', -1)",
+            SqlState::CHECK_VIOLATION,
+        ),
+        (
+            "votos de una provincia sin acumulado",
+            "INSERT INTO votos_provincia VALUES ('51', 1, 'AAA', 1)",
+            SqlState::FOREIGN_KEY_VIOLATION,
+        ),
+    ] {
+        let error = client.execute(statement, &[]).await.err();
+        assert_eq!(
+            error.as_ref().and_then(|e| e.code()),
+            Some(&expected),
+            "{case}"
+        );
+    }
     common::drop_schema(&url).await;
 }
 

@@ -26,7 +26,9 @@ CREATE TABLE IF NOT EXISTS mesa (
     votantes  bigint NOT NULL,
     motivo    text,
     recibida  timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (provincia, municipio, distrito, seccion, mesa)
+    PRIMARY KEY (provincia, municipio, distrito, seccion, mesa),
+    CHECK (censo >= 0 AND votantes >= 0),
+    CHECK (motivo IS NOT NULL OR votantes <= censo)
 );
 CREATE INDEX IF NOT EXISTS mesa_rechazada_idx ON mesa (provincia) WHERE motivo IS NOT NULL;
 CREATE TABLE IF NOT EXISTS provincia_snapshot (
@@ -36,13 +38,15 @@ CREATE TABLE IF NOT EXISTS provincia_snapshot (
     votantes  bigint NOT NULL,
     blancos   bigint NOT NULL,
     nulos     bigint NOT NULL,
-    actualizada timestamptz NOT NULL DEFAULT now()
+    actualizada timestamptz NOT NULL DEFAULT now(),
+    CHECK (mesas >= 0 AND censo >= 0 AND blancos >= 0 AND nulos >= 0),
+    CHECK (votantes >= 0 AND votantes <= censo)
 );
 CREATE TABLE IF NOT EXISTS votos_provincia (
-    provincia   text NOT NULL,
+    provincia   text NOT NULL REFERENCES provincia_snapshot (provincia),
     candidatura bigint NOT NULL,
     siglas      text NOT NULL,
-    votos       bigint NOT NULL,
+    votos       bigint NOT NULL CHECK (votos >= 0),
     PRIMARY KEY (provincia, candidatura)
 );
 ";
