@@ -373,7 +373,7 @@ footer { font-size: .8rem; color: var(--muted); border-top: 1px solid var(--line
 <text class="d-muted" x="500.0" y="127.0" text-anchor="middle" dominant-baseline="middle">valida y calcula</text>
 <rect class="d-box" x="610" y="20" width="120" height="50" rx="8"/>
 <text class="d-title" x="670.0" y="41.0" text-anchor="middle" dominant-baseline="middle">PostgreSQL</text>
-<text class="d-muted" x="670.0" y="57.0" text-anchor="middle" dominant-baseline="middle">4 tablas</text>
+<text class="d-muted" x="670.0" y="57.0" text-anchor="middle" dominant-baseline="middle">3 tablas</text>
 <rect class="d-box" x="610" y="160" width="120" height="50" rx="8"/>
 <text class="d-title" x="670.0" y="181.0" text-anchor="middle" dominant-baseline="middle">TUI</text>
 <text class="d-muted" x="670.0" y="197.0" text-anchor="middle" dominant-baseline="middle">escrutinio</text>
@@ -462,19 +462,18 @@ footer { font-size: .8rem; color: var(--muted); border-top: 1px solid var(--line
 
   <h3>PostgreSQL</h3>
   <ul>
-    <li><code>mesa_escrutada</code>: una fila por mesa, con su clave como clave primaria.</li>
-    <li><code>mesa_rechazada</code>: una fila por mesa rechazada, con su clave y su motivo.</li>
+    <li><code>mesa</code>: una fila por mesa, con su clave como clave primaria, válida o rechazada: <code>motivo</code> está vacío en las válidas. Un índice parcial sobre las rechazadas sirve para contarlas por provincia.</li>
     <li><code>provincia_snapshot</code>: una fila por circunscripción, creada con su primera mesa y con la hora de la última (<code>actualizada</code>), de donde sale el piloto.</li>
     <li><code>votos_provincia</code>: votos por provincia y candidatura.</li>
   </ul>
   <figure class="diagram" aria-labelledby="d-tablas">
-    <figcaption id="d-tablas"><strong>Modelo relacional.</strong> Las cuatro tablas de PostgreSQL; las de provincia son acumulados que se suman con cada mesa.</figcaption>
-    <svg viewBox="0 0 730 384" role="img" aria-labelledby="d-tablas">
+    <figcaption id="d-tablas"><strong>Modelo relacional.</strong> Las tres tablas de PostgreSQL; las de provincia son acumulados que se suman con cada mesa.</figcaption>
+    <svg viewBox="0 0 730 250" role="img" aria-labelledby="d-tablas">
 <defs><marker id="d-tablas-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="d-tipfill" d="M0 0 L10 5 L0 10 z"/></marker></defs>
-<rect class="d-box" x="10" y="20" width="220" height="178" rx="6"/>
+<rect class="d-box" x="10" y="20" width="220" height="196" rx="6"/>
 <rect class="d-head" x="10" y="20" width="220" height="26" rx="6"/>
 <rect class="d-head" x="10" y="40" width="220" height="6"/>
-<text class="d-title" x="20" y="37">mesa_escrutada</text>
+<text class="d-title" x="20" y="37">mesa</text>
 <text class="d-mark" x="20" y="61">PK</text>
 <text class="d-text" x="48" y="61">provincia</text>
 <text class="d-mark" x="20" y="79">PK</text>
@@ -487,7 +486,9 @@ footer { font-size: .8rem; color: var(--muted); border-top: 1px solid var(--line
 <text class="d-text" x="48" y="133">mesa</text>
 <text class="d-text" x="48" y="151">censo</text>
 <text class="d-text" x="48" y="169">votantes</text>
-<text class="d-text" x="48" y="187">recibida</text>
+<text class="d-mark" x="20" y="187">?</text>
+<text class="d-text" x="48" y="187">motivo</text>
+<text class="d-text" x="48" y="205">recibida</text>
 <rect class="d-box" x="280" y="20" width="180" height="160" rx="6"/>
 <rect class="d-head" x="280" y="20" width="180" height="26" rx="6"/>
 <rect class="d-head" x="280" y="40" width="180" height="6"/>
@@ -510,45 +511,27 @@ footer { font-size: .8rem; color: var(--muted); border-top: 1px solid var(--line
 <text class="d-text" x="548" y="79">candidatura</text>
 <text class="d-text" x="548" y="97">siglas</text>
 <text class="d-text" x="548" y="115">votos</text>
-<rect class="d-box" x="280" y="190" width="180" height="160" rx="6"/>
-<rect class="d-head" x="280" y="190" width="180" height="26" rx="6"/>
-<rect class="d-head" x="280" y="210" width="180" height="6"/>
-<text class="d-title" x="290" y="207">mesa_rechazada</text>
-<text class="d-mark" x="290" y="231">PK</text>
-<text class="d-text" x="318" y="231">provincia</text>
-<text class="d-mark" x="290" y="249">PK</text>
-<text class="d-text" x="318" y="249">municipio</text>
-<text class="d-mark" x="290" y="267">PK</text>
-<text class="d-text" x="318" y="267">distrito</text>
-<text class="d-mark" x="290" y="285">PK</text>
-<text class="d-text" x="318" y="285">seccion</text>
-<text class="d-mark" x="290" y="303">PK</text>
-<text class="d-text" x="318" y="303">mesa</text>
-<text class="d-text" x="318" y="321">motivo</text>
-<text class="d-text" x="318" y="339">recibida</text>
 <path class="d-arrow" d="M230 56 L278 56" marker-end="url(#d-tablas-tip)"/>
 <text class="d-label" x="254" y="49" text-anchor="middle">N : 1</text>
 <path class="d-arrow" d="M510 56 L462 56" marker-end="url(#d-tablas-tip)"/>
 <text class="d-label" x="486" y="49" text-anchor="middle">N : 1</text>
-<path class="d-arrow" d="M370 188 L370 164" marker-end="url(#d-tablas-tip)"/>
-<text class="d-label" x="396" y="178" text-anchor="start">N : 1</text>
-<text class="d-muted" x="10" y="372">PK: clave primaria · las relaciones son por provincia, sin clave foránea válidas</text>
+<text class="d-muted" x="10" y="238">PK: clave primaria · ?: vacío en las válidas · las relaciones son por provincia, sin clave foránea</text>
     </svg>
   </figure>
 
   <p>Cada mesa válida, en una transacción:</p>
   <ol>
-    <li><code>INSERT INTO mesa_escrutada … ON CONFLICT DO NOTHING</code>. Si no inserta, la mesa ya estaba contada y termina.</li>
+    <li><code>INSERT INTO mesa … ON CONFLICT DO UPDATE … WHERE motivo IS NOT NULL</code>. Si no inserta ni actualiza, la mesa ya estaba contada y termina. Si estaba rechazada, pasa a válida: una mesa válida gana a un rechazo, lleguen en el orden que lleguen.</li>
     <li><code>INSERT INTO provincia_snapshot … ON CONFLICT DO UPDATE</code>, sumando solo en la fila de su provincia.</li>
     <li><code>INSERT INTO votos_provincia … ON CONFLICT DO UPDATE</code>, sumando los votos.</li>
     <li><code>COMMIT</code>; después se guarda el offset, que Kafka confirma en los 5 s siguientes.</li>
   </ol>
-  <p>Una mesa rechazada se anota con un solo <code>INSERT INTO mesa_rechazada … ON CONFLICT DO NOTHING</code> y después se envía al dead letter. Si el servicio cae entre las dos cosas, la recibe otra vez: no se cuenta dos veces, y el dead letter puede recibirla dos.</p>
-  <p>Si el servicio cae antes de que se confirme el offset, recibe esas mesas otra vez y el paso 1 las descarta. No hay que recalcular nada: cada snapshot ya está en su fila. Las tablas se crean al arrancar si no existen. La API lee los snapshots con otra conexión y en una sola sentencia, así que ve un estado coherente sin esperar al consumidor.</p>
+  <p>Una mesa rechazada se anota con un solo <code>INSERT INTO mesa … ON CONFLICT DO NOTHING</code>, con su motivo, que no cambia una mesa ya anotada, y después se envía al dead letter. Si el servicio cae entre las dos cosas, la recibe otra vez: no se cuenta dos veces, y el dead letter puede recibirla dos.</p>
+  <p>Si el servicio cae antes de que se confirme el offset, recibe esas mesas otra vez y el paso 1 las descarta. No hay que recalcular nada: cada snapshot ya está en su fila. Las tablas se crean al arrancar si no existen. No hay migraciones: con las tablas de una versión anterior (<code>mesa_escrutada</code>), el servicio termina con error y hay que borrar la base (<code>docker compose … down</code>). La API lee los snapshots con otra conexión y en una sola sentencia, así que ve un estado coherente sin esperar al consumidor.</p>
   <p>Las transacciones son cortas, de 1 a 5 ms: nada de Kafka ni de red dentro de ellas, y una mesa por transacción. La sesión del servicio limita <code>transaction_timeout</code> a 5 s, <code>statement_timeout</code> a 2 s e <code>idle_in_transaction_session_timeout</code> a 1 s. Si salta un límite o falla PostgreSQL, la transacción se deshace, el offset no se guarda y el servicio termina con error; al arrancarlo de nuevo, Kafka le entrega otra vez las mesas sin confirmar.</p>
 
   <h3>Borrar el escrutinio</h3>
-  <p><code>escrutinio-servicio borrar</code> vacía los dos topics (<code>delete_records</code> hasta el final de cada partición) y las cuatro tablas (<code>TRUNCATE</code> en una transacción), para que los escrutinios sucesivos no se acumulen. Primero Kafka, para que nada borrado vuelva a contarse. Se lanza con el simulador parado y muestra cuántos mensajes y mesas ha borrado.</p>
+  <p><code>escrutinio-servicio borrar</code> vacía los dos topics (<code>delete_records</code> hasta el final de cada partición) y las tres tablas (<code>TRUNCATE</code> en una transacción), para que los escrutinios sucesivos no se acumulen. Primero Kafka, para que nada borrado vuelva a contarse. Se lanza con el simulador parado y muestra cuántos mensajes y mesas ha borrado.</p>
 
   <h3>TUI</h3>
   <p><code>escrutinio --servicio http://localhost:8080</code> (<code>cargo esc-seguir</code>) sigue al servicio con el censo de 2023 (RN-10, RN-11), y su luz de estado avisa de cada consulta (RN-14); sin la opción, es la maqueta de 2026 (RN-06). Pinta lo que trae el servicio (RN-12, RN-13); solo suma el censo, el estimado y el escrutado del total (RN-07).</p>

@@ -22,13 +22,14 @@ pub enum Recorded {
 pub trait StationStore {
     type Error: Error + Send + Sync + 'static;
 
+    /// Una mesa válida gana a un rechazo anterior con su misma clave.
     fn record(
         &mut self,
         station: &StationMessage,
     ) -> impl Future<Output = Result<Recorded, Self::Error>> + Send;
 
     /// Anota una mesa rechazada y su motivo, una sola vez: cuenta para saber cuántas mesas posibles
-    /// le quedan a su provincia.
+    /// le quedan a su provincia. No cambia una mesa ya anotada.
     fn reject(
         &mut self,
         station: &StationMessage,

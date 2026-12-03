@@ -51,6 +51,15 @@ pub async fn schema(name: &str) -> String {
     format!("{POSTGRES}?options=-c%20search_path%3D{schema}")
 }
 
+/// Una conexión propia a `url`, para ejecutar SQL a mano.
+pub async fn client(url: &str) -> tokio_postgres::Client {
+    let (client, connection) = tokio_postgres::connect(url, tokio_postgres::NoTls)
+        .await
+        .expect("PostgreSQL del compose");
+    tokio::spawn(connection);
+    client
+}
+
 /// Borra el esquema de `url`, el que creó `schema`, con todas sus tablas.
 pub async fn drop_schema(url: &str) {
     let schema = url.rsplit("%3D").next().expect("schema in the url");

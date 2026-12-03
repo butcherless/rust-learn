@@ -3,7 +3,7 @@
 mod common;
 
 use escrutinio_contrato::{CandidacyTotal, Pulse, StationMessage, VoteMessage};
-use escrutinio_servicio::adapters::postgres::{PgSnapshots, PgStore};
+use escrutinio_servicio::adapters::postgres::{OLD_SCHEMA_MESSAGE, PgSnapshots, PgStore};
 use escrutinio_servicio::application::{Recorded, SnapshotSource, StationStore, Wipe, snapshots};
 use escrutinio_servicio::domain::snapshot::ProvinceTotals;
 
@@ -145,6 +145,73 @@ async fn notes_rejected_stations_once_and_calculates_the_snapshot() {
     assert_eq!(province("01").map(|p| p.possible), Some(427));
     assert_eq!((snapshots.total.stations, snapshots.total.rejected), (1, 3));
     common::drop_schema(&url).await;
+}
+
+#[tokio::test]
+async fn a_valid_station_wins_over_a_rejection_in_any_order() {
+    if !common::enabled("a_valid_station_wins_over_a_rejection_in_any_order") {
+        return;
+    }
+    let url = common::schema("both").await;
+    let mut store = PgStore::connect(&url).await.expect("store");
+    let source = PgSnapshots::connect(&url).await.expect("snapshots");
+    // La mesa A llega rechazada y después válida; la B, al revés.
+    store
+        .reject(&common::station("51", "A"), "voters_over_census")
+        .await
+        .expect("rejected");
+    let outcomes = [
+        store.record(&common::station("51", "A")).await,
+        store.record(&common::station("51", "B")).await,
+    ]
+    .map(|result| result.expect("recorded"));
+    assert_eq!(outcomes, [Recorded::New, Recorded::New]);
+    store
+        .reject(&common::station("51", "B"), "voters_over_census")
+        .await
+        .expect("ignored");
+    assert_eq!(
+        store
+            .record(&common::station("51", "A"))
+            .await
+            .expect("again"),
+        Recorded::Duplicate
+    );
+
+    let totals = source.totals().await.expect("totals");
+    assert_eq!(
+        totals
+            .iter()
+            .map(|t| (t.stations, t.rejected, t.voters))
+            .collect::<Vec<_>>(),
+        [(2, 0, 106)]
+    );
+    common::drop_schema(&url).await;
+}
+
+#[tokio::test]
+async fn refuses_the_tables_of_a_previous_version() {
+    if !common::enabled("refuses_the_tables_of_a_previous_version") {
+        return;
+    }
+    let url = common::schema("old").await;
+    common::client(&url)
+        .await
+        .batch_execute("CREATE TABLE mesa_escrutada (provincia text)")
+        .await
+        .expect("old table");
+    let error = PgStore::connect(&url).await.err().map(|e| e.to_string());
+    assert_eq!(error.as_deref(), Some(OLD_SCHEMA_MESSAGE));
+    common::drop_schema(&url).await;
+}
+
+#[test]
+fn the_old_schema_error_says_how_to_recreate_the_database() {
+    assert_eq!(
+        OLD_SCHEMA_MESSAGE,
+        "la base tiene las tablas de una versión anterior; \
+         bórrala con `docker compose -f compose/escrutinio.yaml down`"
+    );
 }
 
 #[tokio::test]

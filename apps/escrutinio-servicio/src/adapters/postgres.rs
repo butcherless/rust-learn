@@ -3,8 +3,8 @@
 //!
 //! `PgStore` y `PgSnapshots` usan conexiones distintas: la transacción necesita la conexión en
 //! exclusiva y las lecturas de la API no deben esperarla. La lectura es una sola sentencia, así que
-//! ve un estado coherente aunque el consumidor esté escribiendo. Sin tests contra una base de datos
-//! real: la conversión de filas (`SnapshotRow`) es pura y sí se prueba.
+//! ve un estado coherente aunque el consumidor esté escribiendo. La conversión de filas
+//! (`TotalsRow`) es pura y se prueba aquí; el resto, en `tests/postgres.rs`.
 
 use escrutinio_contrato::{CandidacyTotal, StationMessage};
 use thiserror::Error;
@@ -13,9 +13,10 @@ use tokio_postgres::{Client, NoTls};
 use crate::application::{Recorded, SnapshotSource, StationStore, Wipe};
 use crate::domain::snapshot::ProvinceTotals;
 
-/// Las tablas, si no existen.
+/// Las tablas, si no existen. En `mesa`, `motivo` es `NULL` en las válidas y el índice parcial
+/// sirve para contar las rechazadas sin recorrer las demás.
 const SCHEMA: &str = "
-CREATE TABLE IF NOT EXISTS mesa_escrutada (
+CREATE TABLE IF NOT EXISTS mesa (
     provincia text NOT NULL,
     municipio text NOT NULL,
     distrito  text NOT NULL,
@@ -23,19 +24,11 @@ CREATE TABLE IF NOT EXISTS mesa_escrutada (
     mesa      text NOT NULL,
     censo     bigint NOT NULL,
     votantes  bigint NOT NULL,
+    motivo    text,
     recibida  timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (provincia, municipio, distrito, seccion, mesa)
 );
-CREATE TABLE IF NOT EXISTS mesa_rechazada (
-    provincia text NOT NULL,
-    municipio text NOT NULL,
-    distrito  text NOT NULL,
-    seccion   text NOT NULL,
-    mesa      text NOT NULL,
-    motivo    text NOT NULL,
-    recibida  timestamptz NOT NULL DEFAULT now(),
-    PRIMARY KEY (provincia, municipio, distrito, seccion, mesa)
-);
+CREATE INDEX IF NOT EXISTS mesa_rechazada_idx ON mesa (provincia) WHERE motivo IS NOT NULL;
 CREATE TABLE IF NOT EXISTS provincia_snapshot (
     provincia text PRIMARY KEY,
     mesas     bigint NOT NULL,
@@ -45,7 +38,6 @@ CREATE TABLE IF NOT EXISTS provincia_snapshot (
     nulos     bigint NOT NULL,
     actualizada timestamptz NOT NULL DEFAULT now()
 );
-ALTER TABLE provincia_snapshot ADD COLUMN IF NOT EXISTS actualizada timestamptz NOT NULL DEFAULT now();
 CREATE TABLE IF NOT EXISTS votos_provincia (
     provincia   text NOT NULL,
     candidatura bigint NOT NULL,
@@ -55,6 +47,12 @@ CREATE TABLE IF NOT EXISTS votos_provincia (
 );
 ";
 
+/// Si el esquema actual tiene las tablas de una versión anterior. No hay migraciones: crear `mesa`
+/// junto a unos acumulados ya sumados contaría otra vez las mesas que volvieran a llegar.
+const OLD_SCHEMA: &str = "
+SELECT EXISTS (SELECT 1 FROM information_schema.tables
+               WHERE table_schema = current_schema() AND table_name = 'mesa_escrutada')";
+
 /// Los límites de la sesión que escribe (requisitos, «PostgreSQL»): transacciones cortas.
 const LIMITS: &str = "
 SET transaction_timeout = '5s';
@@ -62,14 +60,20 @@ SET statement_timeout = '2s';
 SET idle_in_transaction_session_timeout = '1s';
 ";
 
+/// Inserta la mesa o, si estaba rechazada, la pasa a válida. No toca una que ya es válida.
 const INSERT_STATION: &str = "
-INSERT INTO mesa_escrutada (provincia, municipio, distrito, seccion, mesa, censo, votantes)
+INSERT INTO mesa (provincia, municipio, distrito, seccion, mesa, censo, votantes)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
-ON CONFLICT DO NOTHING";
+ON CONFLICT (provincia, municipio, distrito, seccion, mesa) DO UPDATE SET
+    censo    = EXCLUDED.censo,
+    votantes = EXCLUDED.votantes,
+    motivo   = NULL,
+    recibida = now()
+WHERE mesa.motivo IS NOT NULL";
 
 const INSERT_REJECTED: &str = "
-INSERT INTO mesa_rechazada (provincia, municipio, distrito, seccion, mesa, motivo)
-VALUES ($1, $2, $3, $4, $5, $6)
+INSERT INTO mesa (provincia, municipio, distrito, seccion, mesa, censo, votantes, motivo)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT DO NOTHING";
 
 const UPSERT_SNAPSHOT: &str = "
@@ -100,7 +104,8 @@ WITH valid AS (
     FROM provincia_snapshot p LEFT JOIN votos_provincia v USING (provincia)
     GROUP BY p.provincia, p.mesas, p.censo, p.votantes, p.blancos, p.nulos, p.actualizada
 ), rejected AS (
-    SELECT provincia, count(*) AS rechazadas FROM mesa_rechazada GROUP BY provincia
+    SELECT provincia, count(*) AS rechazadas FROM mesa
+    WHERE motivo IS NOT NULL GROUP BY provincia
 )
 SELECT COALESCE(valid.provincia, rejected.provincia),
        COALESCE(valid.mesas, 0), COALESCE(rejected.rechazadas, 0),
@@ -112,6 +117,10 @@ SELECT COALESCE(valid.provincia, rejected.provincia),
 FROM valid FULL JOIN rejected ON rejected.provincia = valid.provincia
 ORDER BY 1";
 
+/// El error de [`PgError::OldSchema`].
+pub const OLD_SCHEMA_MESSAGE: &str = "la base tiene las tablas de una versión anterior; \
+     bórrala con `docker compose -f compose/escrutinio.yaml down`";
+
 #[derive(Debug, Error)]
 pub enum PgError {
     #[error("no se pudo conectar con PostgreSQL")]
@@ -120,6 +129,8 @@ pub enum PgError {
     Query(#[from] tokio_postgres::Error),
     #[error("la fila de {0} tiene un número fuera de rango")]
     OutOfRange(String),
+    #[error("{OLD_SCHEMA_MESSAGE}")]
+    OldSchema,
 }
 
 /// Abre una conexión y la atiende en una tarea de tokio.
@@ -141,9 +152,13 @@ pub struct PgStore {
 }
 
 impl PgStore {
-    /// Conecta, crea las tablas si faltan y fija los límites de la sesión.
+    /// Conecta, crea las tablas si faltan y fija los límites de la sesión. Falla si están las de
+    /// una versión anterior.
     pub async fn connect(url: &str) -> Result<Self, PgError> {
         let client = connect(url).await?;
+        if client.query_one(OLD_SCHEMA, &[]).await?.try_get(0)? {
+            return Err(PgError::OldSchema);
+        }
         client.batch_execute(SCHEMA).await?;
         client.batch_execute(LIMITS).await?;
         Ok(Self { client })
@@ -212,6 +227,8 @@ impl StationStore for PgStore {
                     &station.district,
                     &station.section,
                     &station.table,
+                    &i64::from(station.census),
+                    &i64::from(station.voters()),
                     &reason,
                 ],
             )
@@ -227,19 +244,14 @@ impl Wipe for PgStore {
     async fn wipe(&mut self) -> Result<u64, PgError> {
         let transaction = self.client.transaction().await?;
         let stations: i64 = transaction
-            .query_one(
-                "SELECT (SELECT count(*) FROM mesa_escrutada) + (SELECT count(*) FROM mesa_rechazada)",
-                &[],
-            )
+            .query_one("SELECT count(*) FROM mesa", &[])
             .await?
             .try_get(0)?;
         transaction
-            .batch_execute(
-                "TRUNCATE mesa_escrutada, mesa_rechazada, provincia_snapshot, votos_provincia",
-            )
+            .batch_execute("TRUNCATE mesa, provincia_snapshot, votos_provincia")
             .await?;
         transaction.commit().await?;
-        u64::try_from(stations).map_err(|_| PgError::OutOfRange("mesa_escrutada".to_owned()))
+        u64::try_from(stations).map_err(|_| PgError::OutOfRange("mesa".to_owned()))
     }
 }
 

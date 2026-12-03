@@ -33,6 +33,10 @@ destello rojo en cada consulta.
 
 `Ctrl+C` para el servicio; al volver a arrancarlo, sigue donde lo dejó.
 
+Si la base tiene las tablas de una versión anterior, el servicio y `borrar` terminan con un error:
+no hay migraciones. Bórrala con `docker compose -f compose/escrutinio.yaml down`, que también borra
+los mensajes de Kafka, y vuelve a arrancar el compose.
+
 Para ver en el navegador los mensajes que consume y su retraso, arranca el compose con el
 [visor web de Kafka](../escrutinio-simulador/README.md#visor-web-de-kafka).
 
