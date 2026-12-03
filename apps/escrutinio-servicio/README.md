@@ -3,7 +3,7 @@
 Consume las mesas que publica [escrutinio-simulador](../escrutinio-simulador) en Kafka, las guarda en
 PostgreSQL y sirve el acumulado de cada circunscripción en `GET /snapshots`, para la TUI y la web. Cada mesa
 se cuenta una sola vez, aunque llegue repetida, y lo que no es una mesa válida (más votantes que
-censo, una provincia que no existe, un mensaje ilegible) va al dead letter. Es quien calcula: cuántas
+censo, una provincia que no existe, una candidatura repetida, un mensaje ilegible) va al dead letter. Es quien calcula: cuántas
 mesas se han escrutado de las posibles y si cada provincia, y España, está completa.
 
 El diseño (tablas, transacción, offsets y API) está en los

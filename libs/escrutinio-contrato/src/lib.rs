@@ -5,6 +5,7 @@
 
 pub mod districts;
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -69,6 +70,8 @@ pub enum Rejection {
     VotersOverCensus { voters: u32, census: u32 },
     /// De una provincia que no está entre las 52 circunscripciones.
     UnknownProvince { province: String },
+    /// La misma candidatura aparece dos veces en la mesa.
+    DuplicateCandidacy { candidacy: u32 },
     /// El mensaje no es una mesa válida en JSON.
     Malformed { detail: String },
 }
@@ -79,6 +82,7 @@ impl Rejection {
         match self {
             Rejection::VotersOverCensus { .. } => "voters_over_census",
             Rejection::UnknownProvince { .. } => "unknown_province",
+            Rejection::DuplicateCandidacy { .. } => "duplicate_candidacy",
             Rejection::Malformed { .. } => "malformed",
         }
     }
@@ -92,6 +96,9 @@ impl fmt::Display for Rejection {
             )),
             Rejection::UnknownProvince { province } => {
                 f.pad(&format!("la provincia {province} no existe"))
+            }
+            Rejection::DuplicateCandidacy { candidacy } => {
+                f.pad(&format!("la candidatura {candidacy} está repetida"))
             }
             Rejection::Malformed { detail } => f.pad(&format!("mensaje no válido: {detail}")),
         }
@@ -107,9 +114,22 @@ pub fn check_voters(voters: u32, census: u32) -> Result<(), Rejection> {
     }
 }
 
+/// Cada candidatura aparece una sola vez.
+fn check_candidacies(votes: &[VoteMessage]) -> Result<(), Rejection> {
+    let mut seen = BTreeSet::new();
+    votes
+        .iter()
+        .find(|v| !seen.insert(v.candidacy))
+        .map_or(Ok(()), |v| {
+            Err(Rejection::DuplicateCandidacy {
+                candidacy: v.candidacy,
+            })
+        })
+}
+
 /// `Ok` si la mesa se puede contar; si no, el motivo.
 pub fn validate(station: &StationMessage) -> Result<(), Rejection> {
-    check_voters(station.voters(), station.census)
+    check_candidacies(&station.votes).and_then(|()| check_voters(station.voters(), station.census))
 }
 
 /// Un mensaje de `escrutinio.mesas.dlq`: el motivo, su texto y la mesa o, si no se pudo leer, el
@@ -310,6 +330,20 @@ mod tests {
     }
 
     #[test]
+    fn a_candidacy_cannot_be_repeated_in_a_station() {
+        let mut repeated = station(100);
+        repeated.votes.push(VoteMessage {
+            candidacy: 1,
+            acronym: "AAA".to_owned(),
+            votes: 5,
+        });
+        assert_eq!(
+            validate(&repeated),
+            Err(Rejection::DuplicateCandidacy { candidacy: 1 })
+        );
+    }
+
+    #[test]
     fn rejections_have_a_code_and_a_text() {
         [
             (
@@ -326,6 +360,11 @@ mod tests {
                 },
                 "unknown_province",
                 "la provincia 99 no existe",
+            ),
+            (
+                Rejection::DuplicateCandidacy { candidacy: 1 },
+                "duplicate_candidacy",
+                "la candidatura 1 está repetida",
             ),
             (
                 Rejection::Malformed {
