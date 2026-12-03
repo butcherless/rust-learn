@@ -53,13 +53,14 @@ impl StationMessage {
         )
     }
 
-    pub fn candidacy_votes(&self) -> u32 {
-        self.votes.iter().map(|v| v.votes).sum()
+    /// En `u64`: la suma de varios `u32` de un mensaje puede no caber en un `u32`.
+    pub fn candidacy_votes(&self) -> u64 {
+        self.votes.iter().map(|v| u64::from(v.votes)).sum()
     }
 
     /// Votantes = blancos + nulos + votos a candidaturas.
-    pub fn voters(&self) -> u32 {
-        self.blank + self.invalid + self.candidacy_votes()
+    pub fn voters(&self) -> u64 {
+        u64::from(self.blank) + u64::from(self.invalid) + self.candidacy_votes()
     }
 }
 
@@ -67,7 +68,7 @@ impl StationMessage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rejection {
     /// Más votantes que censo de escrutinio (4 mesas de León en 2023).
-    VotersOverCensus { voters: u32, census: u32 },
+    VotersOverCensus { voters: u64, census: u32 },
     /// De una provincia que no está entre las 52 circunscripciones.
     UnknownProvince { province: String },
     /// La misma candidatura aparece dos veces en la mesa.
@@ -106,8 +107,8 @@ impl fmt::Display for Rejection {
 }
 
 /// La regla de los votantes: no pueden pasar del censo de escrutinio.
-pub fn check_voters(voters: u32, census: u32) -> Result<(), Rejection> {
-    if voters > census {
+pub fn check_voters(voters: u64, census: u32) -> Result<(), Rejection> {
+    if voters > u64::from(census) {
         Err(Rejection::VotersOverCensus { voters, census })
     } else {
         Ok(())
@@ -327,6 +328,24 @@ mod tests {
         .for_each(|(census, expected)| {
             assert_eq!(validate(&station(census)), expected, "{census}")
         });
+    }
+
+    #[test]
+    fn the_voters_of_a_station_do_not_overflow() {
+        let huge = StationMessage {
+            blank: u32::MAX,
+            invalid: u32::MAX,
+            ..station(100)
+        };
+        let voters = 2 * u64::from(u32::MAX) + 50;
+        assert_eq!(huge.voters(), voters);
+        assert_eq!(
+            validate(&huge),
+            Err(Rejection::VotersOverCensus {
+                voters,
+                census: 100
+            })
+        );
     }
 
     #[test]

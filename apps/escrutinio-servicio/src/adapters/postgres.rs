@@ -165,6 +165,11 @@ async fn connect(url: &str) -> Result<Client, PgError> {
     Ok(client)
 }
 
+/// Los votantes de una mesa como `bigint`.
+fn voters(station: &StationMessage) -> Result<i64, PgError> {
+    i64::try_from(station.voters()).map_err(|_| PgError::OutOfRange(station.id()))
+}
+
 /// La conexión que registra las mesas.
 pub struct PgStore {
     client: Client,
@@ -188,6 +193,7 @@ impl StationStore for PgStore {
     type Error = PgError;
 
     async fn record(&mut self, station: &StationMessage) -> Result<Recorded, PgError> {
+        let voters = voters(station)?;
         let transaction = self.client.transaction().await?;
         let inserted = transaction
             .execute(
@@ -199,7 +205,7 @@ impl StationStore for PgStore {
                     &station.section,
                     &station.table,
                     &i64::from(station.census),
-                    &i64::from(station.voters()),
+                    &voters,
                 ],
             )
             .await?;
@@ -213,7 +219,7 @@ impl StationStore for PgStore {
                 &[
                     &station.province,
                     &i64::from(station.census),
-                    &i64::from(station.voters()),
+                    &voters,
                     &i64::from(station.blank),
                     &i64::from(station.invalid),
                 ],
@@ -237,6 +243,7 @@ impl StationStore for PgStore {
     }
 
     async fn reject(&mut self, station: &StationMessage, reason: &str) -> Result<(), PgError> {
+        let voters = voters(station)?;
         self.client
             .execute(
                 INSERT_REJECTED,
@@ -247,7 +254,7 @@ impl StationStore for PgStore {
                     &station.section,
                     &station.table,
                     &i64::from(station.census),
-                    &i64::from(station.voters()),
+                    &voters,
                     &reason,
                 ],
             )

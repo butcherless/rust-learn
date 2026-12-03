@@ -85,8 +85,10 @@ pub struct Station {
 
 impl Station {
     /// Votantes = blancos + nulos + votos a candidaturas: el fichero no los trae.
-    pub fn voters(&self) -> u32 {
-        self.blank + self.invalid + self.votes.iter().map(|v| v.votes).sum::<u32>()
+    pub fn voters(&self) -> u64 {
+        u64::from(self.blank)
+            + u64::from(self.invalid)
+            + self.votes.iter().map(|v| u64::from(v.votes)).sum::<u64>()
     }
 }
 
@@ -125,7 +127,7 @@ impl Dataset {
                 .collect::<BTreeSet<_>>()
                 .len(),
             census: self.stations.iter().map(|s| u64::from(s.census)).sum(),
-            voters: self.stations.iter().map(|s| u64::from(s.voters())).sum(),
+            voters: self.stations.iter().map(Station::voters).sum(),
         }
     }
 }
@@ -149,7 +151,7 @@ pub enum CheckError {
     VotesMismatch {
         key: Box<StationKey>,
         expected: u32,
-        sum: u32,
+        sum: u64,
     },
     #[error("la provincia {province} tiene {found} mesas, y no {expected}")]
     StationCount {
@@ -229,8 +231,8 @@ fn station(
             candidacy: unknown.candidacy,
         });
     }
-    let sum = votes.iter().map(|v| v.votes).sum::<u32>();
-    if sum != row.candidacy_votes {
+    let sum = votes.iter().map(|v| u64::from(v.votes)).sum::<u64>();
+    if sum != u64::from(row.candidacy_votes) {
         return Err(CheckError::VotesMismatch {
             key: Box::new(row.key),
             expected: row.candidacy_votes,
