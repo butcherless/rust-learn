@@ -191,6 +191,42 @@ async fn a_valid_station_wins_over_a_rejection_in_any_order() {
 }
 
 #[tokio::test]
+async fn a_candidacy_keeps_its_first_acronym_in_every_province() {
+    if !common::enabled("a_candidacy_keeps_its_first_acronym_in_every_province") {
+        return;
+    }
+    let url = common::schema("acronym").await;
+    let mut store = PgStore::connect(&url).await.expect("store");
+    let source = PgSnapshots::connect(&url).await.expect("snapshots");
+    let renamed = StationMessage {
+        votes: vec![VoteMessage {
+            candidacy: 1,
+            acronym: "OTRA".to_owned(),
+            votes: 10,
+        }],
+        ..common::station("28", "A")
+    };
+    for station in [common::station("51", "A"), renamed] {
+        store.record(&station).await.expect("recorded");
+    }
+    let acronyms: Vec<_> = source
+        .totals()
+        .await
+        .expect("totals")
+        .into_iter()
+        .map(|t| (t.province, t.votes.first().map(|v| v.acronym.clone())))
+        .collect();
+    assert_eq!(
+        acronyms,
+        [
+            ("28".to_owned(), Some("AAA".to_owned())),
+            ("51".to_owned(), Some("AAA".to_owned())),
+        ]
+    );
+    common::drop_schema(&url).await;
+}
+
+#[tokio::test]
 async fn the_database_refuses_incoherent_rows() {
     if !common::enabled("the_database_refuses_incoherent_rows") {
         return;
@@ -198,6 +234,13 @@ async fn the_database_refuses_incoherent_rows() {
     let url = common::schema("checks").await;
     PgStore::connect(&url).await.expect("store");
     let client = common::client(&url).await;
+    client
+        .batch_execute(
+            "INSERT INTO candidatura VALUES (1, 'AAA');
+             INSERT INTO provincia_snapshot VALUES ('28', 1, 10, 1, 0, 0)",
+        )
+        .await
+        .expect("referenced rows");
     for (case, statement, expected) in [
         (
             "censo negativo",
@@ -216,12 +259,17 @@ async fn the_database_refuses_incoherent_rows() {
         ),
         (
             "votos negativos",
-            "INSERT INTO votos_provincia VALUES ('51', 1, 'AAA', -1)",
+            "INSERT INTO votos_provincia VALUES ('28', 1, -1)",
             SqlState::CHECK_VIOLATION,
         ),
         (
             "votos de una provincia sin acumulado",
-            "INSERT INTO votos_provincia VALUES ('51', 1, 'AAA', 1)",
+            "INSERT INTO votos_provincia VALUES ('51', 1, 1)",
+            SqlState::FOREIGN_KEY_VIOLATION,
+        ),
+        (
+            "votos de una candidatura desconocida",
+            "INSERT INTO votos_provincia VALUES ('28', 2, 1)",
             SqlState::FOREIGN_KEY_VIOLATION,
         ),
     ] {
@@ -240,15 +288,20 @@ async fn refuses_the_tables_of_a_previous_version() {
     if !common::enabled("refuses_the_tables_of_a_previous_version") {
         return;
     }
-    let url = common::schema("old").await;
-    common::client(&url)
-        .await
-        .batch_execute("CREATE TABLE mesa_escrutada (provincia text)")
-        .await
-        .expect("old table");
-    let error = PgStore::connect(&url).await.err().map(|e| e.to_string());
-    assert_eq!(error.as_deref(), Some(OLD_SCHEMA_MESSAGE));
-    common::drop_schema(&url).await;
+    for (case, table) in [
+        ("dos tablas de mesas", "mesa_escrutada (provincia text)"),
+        ("siglas en los votos", "votos_provincia (siglas text)"),
+    ] {
+        let url = common::schema("old").await;
+        common::client(&url)
+            .await
+            .batch_execute(&format!("CREATE TABLE {table}"))
+            .await
+            .expect("old table");
+        let error = PgStore::connect(&url).await.err().map(|e| e.to_string());
+        assert_eq!(error.as_deref(), Some(OLD_SCHEMA_MESSAGE), "{case}");
+        common::drop_schema(&url).await;
+    }
 }
 
 #[test]

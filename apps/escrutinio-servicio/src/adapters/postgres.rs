@@ -42,10 +42,13 @@ CREATE TABLE IF NOT EXISTS provincia_snapshot (
     CHECK (mesas >= 0 AND censo >= 0 AND blancos >= 0 AND nulos >= 0),
     CHECK (votantes >= 0 AND votantes <= censo)
 );
+CREATE TABLE IF NOT EXISTS candidatura (
+    codigo bigint PRIMARY KEY,
+    siglas text NOT NULL
+);
 CREATE TABLE IF NOT EXISTS votos_provincia (
     provincia   text NOT NULL REFERENCES provincia_snapshot (provincia),
-    candidatura bigint NOT NULL,
-    siglas      text NOT NULL,
+    candidatura bigint NOT NULL REFERENCES candidatura (codigo),
     votos       bigint NOT NULL CHECK (votos >= 0),
     PRIMARY KEY (provincia, candidatura)
 );
@@ -54,8 +57,12 @@ CREATE TABLE IF NOT EXISTS votos_provincia (
 /// Si el esquema actual tiene las tablas de una versión anterior. No hay migraciones: crear `mesa`
 /// junto a unos acumulados ya sumados contaría otra vez las mesas que volvieran a llegar.
 const OLD_SCHEMA: &str = "
-SELECT EXISTS (SELECT 1 FROM information_schema.tables
-               WHERE table_schema = current_schema() AND table_name = 'mesa_escrutada')";
+SELECT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND (table_name = 'mesa_escrutada'
+           OR (table_name = 'votos_provincia' AND column_name = 'siglas'))
+)";
 
 /// Los límites de la sesión que escribe (requisitos, «PostgreSQL»): transacciones cortas.
 const LIMITS: &str = "
@@ -91,9 +98,15 @@ ON CONFLICT (provincia) DO UPDATE SET
     nulos    = provincia_snapshot.nulos + EXCLUDED.nulos,
     actualizada = now()";
 
+/// Las candidaturas de la mesa que aún no estaban: valen las primeras siglas de cada código.
+const INSERT_CANDIDACIES: &str = "
+INSERT INTO candidatura (codigo, siglas)
+SELECT c, s FROM unnest($1::bigint[], $2::text[]) AS t(c, s)
+ON CONFLICT DO NOTHING";
+
 const UPSERT_VOTES: &str = "
-INSERT INTO votos_provincia (provincia, candidatura, siglas, votos)
-SELECT $1, c, s, v FROM unnest($2::bigint[], $3::text[], $4::bigint[]) AS t(c, s, v)
+INSERT INTO votos_provincia (provincia, candidatura, votos)
+SELECT $1, c, v FROM unnest($2::bigint[], $3::bigint[]) AS t(c, v)
 ON CONFLICT (provincia, candidatura) DO UPDATE SET votos = votos_provincia.votos + EXCLUDED.votos";
 
 /// Lo acumulado de cada provincia con alguna mesa, válida o rechazada, en una sola sentencia: así
@@ -103,9 +116,11 @@ WITH valid AS (
     SELECT p.provincia, p.mesas, p.censo, p.votantes, p.blancos, p.nulos,
            floor(extract(epoch FROM now() - p.actualizada))::bigint AS segundos,
            array_remove(array_agg(v.candidatura ORDER BY v.votos DESC, v.candidatura), NULL) AS candidaturas,
-           array_remove(array_agg(v.siglas      ORDER BY v.votos DESC, v.candidatura), NULL) AS siglas,
+           array_remove(array_agg(c.siglas      ORDER BY v.votos DESC, v.candidatura), NULL) AS siglas,
            array_remove(array_agg(v.votos       ORDER BY v.votos DESC, v.candidatura), NULL) AS votos
-    FROM provincia_snapshot p LEFT JOIN votos_provincia v USING (provincia)
+    FROM provincia_snapshot p
+    LEFT JOIN votos_provincia v USING (provincia)
+    LEFT JOIN candidatura c ON c.codigo = v.candidatura
     GROUP BY p.provincia, p.mesas, p.censo, p.votantes, p.blancos, p.nulos, p.actualizada
 ), rejected AS (
     SELECT provincia, count(*) AS rechazadas FROM mesa
@@ -212,10 +227,10 @@ impl StationStore for PgStore {
         let acronyms: Vec<&str> = station.votes.iter().map(|v| v.acronym.as_str()).collect();
         let votes: Vec<i64> = station.votes.iter().map(|v| i64::from(v.votes)).collect();
         transaction
-            .execute(
-                UPSERT_VOTES,
-                &[&station.province, &candidacies, &acronyms, &votes],
-            )
+            .execute(INSERT_CANDIDACIES, &[&candidacies, &acronyms])
+            .await?;
+        transaction
+            .execute(UPSERT_VOTES, &[&station.province, &candidacies, &votes])
             .await?;
         transaction.commit().await?;
         Ok(Recorded::New)
@@ -241,7 +256,7 @@ impl StationStore for PgStore {
     }
 }
 
-/// Vacía las tres tablas en una transacción y devuelve cuántas mesas había.
+/// Vacía las cuatro tablas en una transacción y devuelve cuántas mesas había.
 impl Wipe for PgStore {
     type Error = PgError;
 
@@ -252,7 +267,7 @@ impl Wipe for PgStore {
             .await?
             .try_get(0)?;
         transaction
-            .batch_execute("TRUNCATE mesa, provincia_snapshot, votos_provincia")
+            .batch_execute("TRUNCATE mesa, provincia_snapshot, votos_provincia, candidatura")
             .await?;
         transaction.commit().await?;
         u64::try_from(stations).map_err(|_| PgError::OutOfRange("mesa".to_owned()))
