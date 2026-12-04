@@ -25,9 +25,9 @@
           "500": {
             "description": "Falló la lectura de los datos",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -35,9 +35,9 @@
           "503": {
             "description": "No se puede acceder a los datos",
             "content": {
-              "text/plain": {
+              "application/problem+json": {
                 "schema": {
-                  "type": "string"
+                  "$ref": "#/components/schemas/Problem"
                 }
               }
             }
@@ -72,6 +72,36 @@
             "format": "int64",
             "description": "Sus votos.",
             "minimum": 0
+          }
+        }
+      },
+      "Problem": {
+        "type": "object",
+        "description": "Un error de la API (Problem Details, RFC 9457).",
+        "required": [
+          "type",
+          "title",
+          "status",
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string",
+            "description": "Qué ha pasado."
+          },
+          "status": {
+            "type": "integer",
+            "format": "int32",
+            "description": "El código de estado.",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string",
+            "description": "El nombre estándar del código de estado."
+          },
+          "type": {
+            "type": "string",
+            "description": "El tipo de problema: `about:blank`, el que no añade nada al código de estado."
           }
         }
       },

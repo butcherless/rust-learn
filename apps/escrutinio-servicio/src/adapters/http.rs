@@ -20,10 +20,17 @@ use utoipa::openapi::OpenApi as Document;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use crate::adapters::problem::{PROBLEM_JSON, Problem, problem};
 use crate::application::{SnapshotError, SnapshotSource, snapshots as consult};
 
-/// El texto de las respuestas 503 y 500, cuando no se pueden leer los snapshots.
+/// El detalle de las respuestas 503 y 500, cuando no se pueden leer los snapshots.
 pub const UNREADABLE: &str = "no se pueden leer los snapshots";
+
+/// El detalle de la respuesta 404.
+pub const NO_ROUTE: &str = "no existe la ruta";
+
+/// El detalle de la respuesta 405.
+pub const READ_ONLY: &str = "la ruta solo admite GET y HEAD";
 
 /// La web: una sola página con su JavaScript, sin dependencias.
 pub const PAGE: &str = include_str!("../../web/index.html");
@@ -51,6 +58,11 @@ pub fn router<S: SnapshotSource + Send + Sync + 'static>(source: Arc<S>) -> Rout
     api::<S>()
         .0
         .route("/", get(|| async { Html(PAGE) }))
+        .fallback(|| async { problem(StatusCode::NOT_FOUND, NO_ROUTE) })
+        // Después de las rutas: solo vale para las que ya están. axum añade `Allow`.
+        .method_not_allowed_fallback(|| async {
+            problem(StatusCode::METHOD_NOT_ALLOWED, READ_ONLY)
+        })
         .with_state(source)
 }
 
@@ -63,10 +75,10 @@ pub fn router<S: SnapshotSource + Send + Sync + 'static>(source: Arc<S>) -> Rout
     path = "/snapshots",
     responses(
         (status = 200, description = "El escrutinio en este momento", body = Snapshots),
-        (status = 500, description = "Falló la lectura de los datos", body = String,
-         content_type = "text/plain"),
-        (status = 503, description = "No se puede acceder a los datos", body = String,
-         content_type = "text/plain"),
+        (status = 500, description = "Falló la lectura de los datos", body = Problem,
+         content_type = PROBLEM_JSON),
+        (status = 503, description = "No se puede acceder a los datos", body = Problem,
+         content_type = PROBLEM_JSON),
     )
 )]
 async fn snapshots<S: SnapshotSource + Send + Sync + 'static>(
@@ -76,7 +88,7 @@ async fn snapshots<S: SnapshotSource + Send + Sync + 'static>(
         Ok(snapshots) => Json(snapshots).into_response(),
         Err(error) => {
             eprintln!("error: {UNREADABLE}: {}", chain(&error));
-            (status(&error), UNREADABLE).into_response()
+            problem(status(&error), UNREADABLE)
         }
     }
 }
@@ -283,12 +295,23 @@ mod tests {
             let is_head = method == Method::HEAD;
             let response = send(source, method, uri).await;
             assert_eq!(response.status(), expected, "{case}");
+            let is_error = expected.is_client_error() || expected.is_server_error();
+            // Todo error es un Problem Details (RFC 9457).
+            if is_error {
+                let content_type = header(&response, CONTENT_TYPE);
+                assert_eq!(content_type, Some(PROBLEM_JSON), "{case}");
+            }
             // Un 405 tiene que decir en `Allow` qué métodos se admiten.
             if expected == StatusCode::METHOD_NOT_ALLOWED {
                 assert_eq!(header(&response, ALLOW), Some("GET,HEAD"), "{case}");
             }
+            let body = body_of(response).await;
             if is_head {
-                assert_eq!(body_of(response).await, "", "{case}");
+                assert_eq!(body, "", "{case}");
+            }
+            if is_error {
+                let problem: serde_json::Value = serde_json::from_str(&body).expect("problem json");
+                assert_eq!(problem["status"], expected.as_u16(), "{case}");
             }
         }
     }
@@ -333,17 +356,39 @@ mod tests {
         assert_eq!(answered, declared, "(devueltos, declarados)");
     }
 
+    /// El cuerpo completo de cada error: es el contrato con quien consume la API.
     #[tokio::test]
-    async fn answers_with_the_reason_when_the_data_cannot_be_read() {
+    async fn answers_each_error_with_its_problem_details() {
         assert_eq!(UNREADABLE, "no se pueden leer los snapshots");
-        for (source, status) in [
-            (unreachable_store(), StatusCode::SERVICE_UNAVAILABLE),
-            (broken_store(), StatusCode::INTERNAL_SERVER_ERROR),
-        ] {
-            assert_eq!(
-                get(source, "/snapshots").await,
-                (status, UNREADABLE.to_owned())
-            );
+        let cases = [
+            (
+                unreachable_store(),
+                Method::GET,
+                "/snapshots",
+                r#"{"type":"about:blank","title":"Service Unavailable","status":503,"detail":"no se pueden leer los snapshots"}"#,
+            ),
+            (
+                broken_store(),
+                Method::GET,
+                "/snapshots",
+                r#"{"type":"about:blank","title":"Internal Server Error","status":500,"detail":"no se pueden leer los snapshots"}"#,
+            ),
+            (
+                without_stations(),
+                Method::GET,
+                "/otra",
+                r#"{"type":"about:blank","title":"Not Found","status":404,"detail":"no existe la ruta"}"#,
+            ),
+            (
+                without_stations(),
+                Method::POST,
+                "/snapshots",
+                r#"{"type":"about:blank","title":"Method Not Allowed","status":405,"detail":"la ruta solo admite GET y HEAD"}"#,
+            ),
+        ];
+        for (source, method, uri, expected) in cases {
+            let response = send(source, method, uri).await;
+            assert_eq!(body_of(response).await, expected, "{uri}");
         }
     }
 

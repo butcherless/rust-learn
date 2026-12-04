@@ -65,6 +65,8 @@ Cada capa tiene sus tipos y se traducen con `map_err` al cruzarla:
 - **Adaptadores**: `PgError`, `KafkaServiceError` y `ConsumeError`. `postgres::snapshot_error` traduce `PgError` a `SnapshotError`; qué es `Unavailable` lo decide `is_unreachable`, puro.
 - **HTTP** no tiene tipo de error: `http::status` convierte cada variante en su código, sin `_`, y el log lleva la cadena de causas.
 
+Toda respuesta de error sale de `adapters::problem::problem` (Problem Details, RFC 9457), también las de los `fallback` del router. `Problem` es el cuerpo de la respuesta, no otro tipo de error; su `detail` no lleva la causa, que solo va al log. En `#[utoipa::path]` se declara con `body = Problem, content_type = PROBLEM_JSON`.
+
 ## Librerías
 
 - **tokio-postgres 0.7**, sin TLS (`NoTls`): PostgreSQL es local. Necesita PostgreSQL 17 o posterior por `transaction_timeout`.
