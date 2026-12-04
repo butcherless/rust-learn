@@ -31,7 +31,7 @@ Los tests de integración (`tests/postgres.rs`, `tests/kafka.rs` y el recorrido 
 
 Tras tocar `postgres/`, `kafka.rs` o `main.rs`, prueba además la carga completa con los comandos de arriba. Al terminar, el `total` de `/snapshots` debe ser `60310/60310`, completo, con 4 rechazadas, 24.742.466 votantes y 35.140.508 de censo (los totales oficiales sin las 4 mesas de León), las 52 provincias completas, y relanzar el simulador no debe cambiarlo. Si ya tienes un servicio en marcha, pruébalo aparte con topics (`--topic`, `--topic-dlq`), grupo (`--grupo`), puerto y esquema de PostgreSQL propios, para no pisarlo.
 
-Si tocas la reconexión o los reintentos, para PostgreSQL durante esa carga (`docker compose -f compose/escrutinio.yaml stop postgres`, y `pause`/`unpause` para un servidor que no contesta): el servicio debe seguir en marcha y los totales deben salir igual.
+Si tocas la reconexión o los reintentos, pasa además `./scripts/outage-test.sh` (unos 3 minutos): hace esa carga parando y congelando PostgreSQL, y comprueba los códigos de la API y los totales. Necesita que los contenedores del compose no existan, y al terminar los borra con sus datos.
 
 ## Arquitectura
 
