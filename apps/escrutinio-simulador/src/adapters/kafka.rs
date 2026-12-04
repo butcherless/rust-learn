@@ -1,8 +1,8 @@
 //! El productor de Kafka (requisitos de escrutinio, «Kafka»): `BaseProducer` síncrono de
 //! rdkafka, con `acks=all` y la idempotencia activada.
 //!
-//! No tiene tests: necesita un broker. Por eso solo traduce el puerto `Publisher` a rdkafka, sin
-//! lógica propia. Al conectar pide los metadatos del topic, así que un Kafka caído o un topic que no
+//! Solo traduce el puerto `Publisher` a rdkafka, sin lógica propia; sus tests (`tests/kafka.rs`)
+//! usan el clúster simulado de rdkafka. Al conectar pide los metadatos del topic, así que un Kafka caído o un topic que no
 //! existe fallan al principio y no tras horas de publicar.
 
 use std::sync::atomic::{AtomicUsize, Ordering};

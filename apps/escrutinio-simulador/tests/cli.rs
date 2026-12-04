@@ -1,23 +1,15 @@
 //! Ejecuta el binario compilado sobre `tests/data`: las mesas de Ceuta y Melilla de los ficheros
 //! reales de Interior, más sus filas de CERA y el total de España de `07`. Nunca publica en Kafka:
-//! usa `--solo-comprobar` o argumentos que fallan antes de conectar.
+//! usa `--solo-comprobar` o argumentos que fallan antes de conectar. La publicación está en
+//! `tests/kafka.rs`.
+
+mod common;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
-const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data");
-
-fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_escrutinio-simulador"))
-        .args(args)
-        .output()
-        .expect("binary runs")
-}
-
-fn stderr(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
+use common::{DATA, run, stderr};
 
 /// Una copia de `tests/data` en una carpeta temporal, con `change` aplicado a sus ficheros.
 fn broken_copy(name: &str, change: impl Fn(&str, Vec<u8>) -> Option<Vec<u8>>) -> PathBuf {
@@ -100,7 +92,18 @@ fn fails_with_1_and_explains_why_when_the_data_is_wrong() {
     let without = |prefix: &'static str| {
         move |file: &str, bytes| (!file.starts_with(prefix)).then_some(bytes)
     };
+    let duplicated = broken_copy("duplicated", |_, bytes| Some(bytes));
+    fs::copy(
+        duplicated.join("10022307.DAT"),
+        duplicated.join("10999999.DAT"),
+    )
+    .expect("second votes file");
     let cases: Vec<(&str, PathBuf, &str)> = vec![
+        (
+            "two files of a kind",
+            duplicated,
+            "hay más de un fichero 10*.DAT",
+        ),
         (
             "missing folder",
             PathBuf::from("/no/existe"),

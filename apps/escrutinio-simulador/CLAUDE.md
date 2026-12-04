@@ -14,16 +14,18 @@ Desde la raíz del workspace:
 
 ```bash
 cargo esc-sim --solo-comprobar                # comprueba los ficheros de apps/escrutinio-simulador/datos
-cargo test -p escrutinio-simulador            # unitarios y tests/cli.rs, que ejecuta el binario
+cargo test -p escrutinio-simulador            # unitarios y tests/cli.rs y tests/kafka.rs, que ejecutan el binario
 cargo llvm-cov -p escrutinio-simulador        # cobertura; --open para el HTML
 docker compose -f compose/escrutinio.yaml up -d   # Kafka local con los dos topics
 cargo esc-sim --duracion 1m                       # la carga completa contra ese Kafka, en un minuto
 docker compose -f compose/escrutinio.yaml down    # lo para y vacía los topics
 ```
 
-El README («Kafka» y «Lanzar la carga») tiene la secuencia completa y cómo ver lo publicado. Pruébalo así tras tocar `kafka.rs`, `application.rs` o el mensaje: los tests no conectan con Kafka.
+El README («Kafka» y «Lanzar la carga») tiene la secuencia completa y cómo ver lo publicado. Pruébalo así tras tocar `kafka.rs`, `application.rs` o el mensaje: el clúster simulado de los tests no es un Kafka real.
 
-`tests/data` es un extracto real de los ficheros de Interior: las mesas de Ceuta y Melilla (183), con sus filas de CERA y, en `07`, también el total de España, para probar los filtros. Los tests nunca conectan con Kafka.
+`tests/data` es un extracto real de los ficheros de Interior: las mesas de Ceuta y Melilla (183), con sus filas de CERA y, en `07`, también el total de España, para probar los filtros.
+
+Los tests nunca conectan con un Kafka real. `tests/kafka.rs` publica el extracto en el clúster simulado de rdkafka (`MockCluster`), que vive en el proceso del test y solo escucha en `localhost`: comprueba las claves y los mensajes, el topic que no existe y las mesas que Kafka rechaza. `tests/common/mod.rs` tiene lo que comparte con `tests/cli.rs`.
 
 ## Arquitectura
 
@@ -34,9 +36,9 @@ Hexagonal ligera, con las dependencias hacia dentro: `main → adapters → appl
 - **`adapters`**: `interior` (los ficheros de ancho fijo en Latin-1), `kafka` (el productor), `clock` (duerme hasta cada mesa) y `cli` (clap y los textos).
 - **`main.rs`**: la raíz de composición; imprime el error con sus causas.
 
-`kafka.rs` y la parte de `main.rs` que publica no tienen tests, porque necesitan un broker: no les pongas lógica.
+`kafka.rs` y la parte de `main.rs` que publica solo se prueban ejecutando el binario: no les pongas lógica.
 
 ## Librerías
 
-- **rdkafka 0.40**, la del workspace, sin las features por defecto (tokio) y con `libz`: el `BaseProducer` síncrono basta. Compila librdkafka desde C (make y un compilador C; sin CMake), unos 15 s la primera vez. Al conectar pide los metadatos del topic con `allow.auto.create.topics=false`, para fallar pronto si Kafka o el topic no están.
+- **rdkafka 0.40**, la del workspace, sin las features por defecto (tokio) y con `libz`: el `BaseProducer` síncrono basta. Compila librdkafka desde C (make y un compilador C; sin CMake), unos 15 s la primera vez. Al conectar pide los metadatos del topic con `allow.auto.create.topics=false`, para fallar pronto si Kafka o el topic no están. Su módulo `mocking` (API experimental) solo se usa en los tests.
 - **serde_json**: el mensaje. **clap 4.6** y **thiserror**, como en el resto del workspace.
