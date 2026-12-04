@@ -22,6 +22,8 @@ cargo esc-srv                                              # el servicio contra 
 cargo esc-borrar                                           # vacía los topics y las tablas antes de otra carga
 cargo esc-sim --duracion 1m                                # la carga completa en un minuto
 curl -s localhost:8080/snapshots                           # el resultado
+cargo test -p escrutinio-servicio openapi                  # valida el OpenAPI y comprueba api/openapi.json
+ACTUALIZAR_OPENAPI=1 cargo test -p escrutinio-servicio openapi  # lo regenera tras cambiar la interfaz
 docker compose -f compose/escrutinio.yaml down             # lo para y borra los datos
 ```
 
@@ -40,8 +42,22 @@ Hexagonal ligera, con las dependencias hacia dentro: `main → adapters → appl
 
 `postgres.rs`, `kafka.rs` y `main.rs` solo se prueban con los tests de integración: no les pongas lógica que se pueda sacar a una función pura.
 
+## OpenAPI (code-first)
+
+El código es la fuente de `api/openapi.json`: nunca lo edites a mano. Está versionado para que los cambios de la interfaz se vean en el diff y para leerla sin compilar.
+
+El flujo, al cambiar la API:
+
+1. Cambia el código: `#[utoipa::path]` y `ApiDoc` en `adapters/http.rs`, o los tipos de `libs/escrutinio-contrato`, cuyos `///` son las descripciones. Una operación nueva se registra además en `adapters::http::api` con `routes!`, que no admite genéricos explícitos. `GET /` (la web) no está en el documento.
+2. Regenera con `ACTUALIZAR_OPENAPI=1`. El test valida el documento antes de escribirlo.
+3. Si no es válido, `roas` da la ruta de cada error: `#/info` se corrige en `ApiDoc`, `#/paths` en `#[utoipa::path]` y `#/components/schemas` en el contrato. No desactives comprobaciones (`Options` de `roas`) para que pase.
+
+También hay que regenerarlo al cambiar la versión del workspace, que es la del documento. La CI ejecuta estos tests en el paso «Validate the OpenAPI document», con el filtro `openapi`: el nombre de un test nuevo sobre el documento debe contenerlo. Se valida contra la especificación, no que las respuestas cumplan los esquemas.
+
 ## Librerías
 
 - **tokio-postgres 0.7**, sin TLS (`NoTls`): PostgreSQL es local. Necesita PostgreSQL 17 o posterior por `transaction_timeout`.
 - **rdkafka 0.40**, la del workspace con la feature `tokio`: `StreamConsumer` y `FutureProducer`. Con autocommit, pero guardando el offset a mano tras el `COMMIT` (`enable.auto.offset.store=false` y `store_offset_from_message`). No uses `commit_message` por mensaje: con 60.000 confirmaciones asíncronas el `StreamConsumer` dejó de despertarse.
 - **axum 0.8**: el router y `axum::serve`. **tower 0.5** solo en los tests.
+- **utoipa 6** y **utoipa-axum 0.3**: generan el documento OpenAPI 3.1. `escrutinio-contrato` deriva `ToSchema` con su feature `openapi`.
+- **roas 0.24**, solo en los tests y con la feature `v3_1`: valida el documento. Su ejecutable (`roas-cli`, `roas openapi validate`) sirve para comprobarlo a mano, pero ni los tests ni la CI lo necesitan.

@@ -58,7 +58,8 @@ opciones de Kafka, topics y PostgreSQL que el servicio (`cargo esc-borrar --topi
 ## API
 
 `GET /snapshots` devuelve siempre las 52 circunscripciones en el orden de la tabla, con su código y
-su nombre (con ceros las que aún no tienen mesas), y el total de España, con todo calculado:
+su nombre (con ceros las que aún no tienen mesas), y el total de España, con todo calculado. La
+interfaz, con todos los campos, está en [`api/openapi.json`](api/openapi.json) (OpenAPI 3.1). Un ejemplo:
 
 ```json
 {"provinces":[{"province":"24","name":"León","stations":718,"possible":718,"rejected":4,
@@ -69,14 +70,11 @@ su nombre (con ceros las que aún no tienen mesas), y el total de España, con t
           "electorate":35141198,"estimated":24598816,"pulse":"complete"}}
 ```
 
-- `stations` son las mesas válidas escrutadas, N', y `possible`, las que se pueden escrutar, N: todas
-  las de la circunscripción menos las `rejected`. Se pinta `N'/N`, como `718/718`.
-- `complete` es que se han escrutado todas las posibles. Mientras llegan las rechazadas, `possible`
-  baja: León empieza en 722 y acaba en 718.
-- `census` es el de las mesas escrutadas; `electorate`, el de toda la circunscripción (2023), y
-  `estimated`, la participación estimada al 70 % de ese censo. Los `votes` van de más a menos.
-- `pulse` es el piloto: `complete`, `updated` (recibió una mesa en los últimos 15 s), `steady` (con
-  mesas, ninguna reciente) o `no_data`. El del total sigue a sus circunscripciones.
+- `stations` y `possible` se pintan como `N'/N`, por ejemplo `718/718`.
+- Mientras llegan las rechazadas, `possible` baja: León empieza en 722 y acaba en 718.
+- `electorate` es el censo de 2023, y `estimated`, la participación estimada al 70 % de ese censo.
+- `pulse`, el piloto, es `updated` si recibió una mesa en los últimos 15 s. El del total sigue a sus
+  circunscripciones.
 
 Si PostgreSQL no responde, contesta 503.
 

@@ -170,6 +170,7 @@ impl DeadLetterMessage {
 
 /// Lo que sirve `GET /snapshots`: las 52 circunscripciones y el total de España. Todo está
 /// calculado: quien lo pinta no suma ni compara nada.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshots {
     /// En el orden de la tabla (RN-03).
@@ -179,6 +180,7 @@ pub struct Snapshots {
 
 /// El piloto de una circunscripción o del total (RN-12): qué pasó con su escrutado hace poco. Lo
 /// decide el servicio, igual para todos los clientes.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Pulse {
@@ -194,6 +196,7 @@ pub enum Pulse {
 }
 
 /// Las mesas del total de España. `stations` de `possible` es el N'/N' que se pinta.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Total {
     /// Mesas escrutadas, válidas.
@@ -215,6 +218,7 @@ pub struct Total {
 
 /// El acumulado de una circunscripción: siempre están las 52, también sin mesas, en el orden de la
 /// tabla (RN-03).
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProvinceSnapshot {
     /// El código de provincia del INE.
@@ -235,8 +239,11 @@ pub struct ProvinceSnapshot {
     pub electorate: u64,
     /// Los votos que se estiman en ella (RN-04).
     pub estimated: u64,
+    /// Votantes de las mesas escrutadas.
     pub voters: u64,
+    /// Votos en blanco.
     pub blank: u64,
+    /// Votos nulos.
     pub invalid: u64,
     pub pulse: Pulse,
     /// De más a menos votos.
@@ -244,10 +251,14 @@ pub struct ProvinceSnapshot {
 }
 
 /// Los votos de una candidatura en una circunscripción.
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CandidacyTotal {
+    /// El código de la candidatura.
     pub candidacy: u32,
+    /// Sus siglas.
     pub acronym: String,
+    /// Sus votos.
     pub votes: u64,
 }
 

@@ -1,0 +1,257 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "escrutinio-servicio",
+    "description": "El escrutinio por circunscripción y el total de España.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/snapshots": {
+      "get": {
+        "summary": "Consultar el escrutinio",
+        "description": "Las 52 circunscripciones, siempre y en el orden de la tabla, y el total de España, con todo\ncalculado.",
+        "operationId": "snapshots",
+        "responses": {
+          "200": {
+            "description": "El escrutinio en este momento",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Snapshots"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No se pueden leer los datos",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CandidacyTotal": {
+        "type": "object",
+        "description": "Los votos de una candidatura en una circunscripción.",
+        "required": [
+          "candidacy",
+          "acronym",
+          "votes"
+        ],
+        "properties": {
+          "acronym": {
+            "type": "string",
+            "description": "Sus siglas."
+          },
+          "candidacy": {
+            "type": "integer",
+            "format": "int32",
+            "description": "El código de la candidatura.",
+            "minimum": 0
+          },
+          "votes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Sus votos.",
+            "minimum": 0
+          }
+        }
+      },
+      "ProvinceSnapshot": {
+        "type": "object",
+        "description": "El acumulado de una circunscripción: siempre están las 52, también sin mesas, en el orden de la\ntabla (RN-03).",
+        "required": [
+          "province",
+          "name",
+          "stations",
+          "possible",
+          "rejected",
+          "complete",
+          "census",
+          "electorate",
+          "estimated",
+          "voters",
+          "blank",
+          "invalid",
+          "pulse",
+          "votes"
+        ],
+        "properties": {
+          "blank": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Votos en blanco.",
+            "minimum": 0
+          },
+          "census": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Censo de las mesas escrutadas.",
+            "minimum": 0
+          },
+          "complete": {
+            "type": "boolean",
+            "description": "Se escrutaron todas las posibles."
+          },
+          "electorate": {
+            "type": "integer",
+            "format": "int64",
+            "description": "El censo de escrutinio de la circunscripción entera (RN-10).",
+            "minimum": 0
+          },
+          "estimated": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Los votos que se estiman en ella (RN-04).",
+            "minimum": 0
+          },
+          "invalid": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Votos nulos.",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string",
+            "description": "El nombre oficial: `A Coruña`."
+          },
+          "possible": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Las que se pueden escrutar: todas las de la circunscripción menos las rechazadas.",
+            "minimum": 0
+          },
+          "province": {
+            "type": "string",
+            "description": "El código de provincia del INE."
+          },
+          "pulse": {
+            "$ref": "#/components/schemas/Pulse"
+          },
+          "rejected": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Las rechazadas, que van al dead letter.",
+            "minimum": 0
+          },
+          "stations": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Mesas escrutadas, válidas.",
+            "minimum": 0
+          },
+          "voters": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Votantes de las mesas escrutadas.",
+            "minimum": 0
+          },
+          "votes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CandidacyTotal"
+            },
+            "description": "De más a menos votos."
+          }
+        }
+      },
+      "Pulse": {
+        "type": "string",
+        "description": "El piloto de una circunscripción o del total (RN-12): qué pasó con su escrutado hace poco. Lo\ndecide el servicio, igual para todos los clientes.",
+        "enum": [
+          "no_data",
+          "updated",
+          "steady",
+          "complete"
+        ]
+      },
+      "Snapshots": {
+        "type": "object",
+        "description": "Lo que sirve `GET /snapshots`: las 52 circunscripciones y el total de España. Todo está\ncalculado: quien lo pinta no suma ni compara nada.",
+        "required": [
+          "provinces",
+          "total"
+        ],
+        "properties": {
+          "provinces": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProvinceSnapshot"
+            },
+            "description": "En el orden de la tabla (RN-03)."
+          },
+          "total": {
+            "$ref": "#/components/schemas/Total"
+          }
+        }
+      },
+      "Total": {
+        "type": "object",
+        "description": "Las mesas del total de España. `stations` de `possible` es el N'/N' que se pinta.",
+        "required": [
+          "stations",
+          "possible",
+          "rejected",
+          "complete",
+          "voters",
+          "electorate",
+          "estimated",
+          "pulse"
+        ],
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "description": "Se escrutaron todas las posibles."
+          },
+          "electorate": {
+            "type": "integer",
+            "format": "int64",
+            "description": "El censo de escrutinio de las 52 circunscripciones (RN-10).",
+            "minimum": 0
+          },
+          "estimated": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Los votos que se estiman en España (RN-04).",
+            "minimum": 0
+          },
+          "possible": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Las que se pueden escrutar: todas menos las rechazadas.",
+            "minimum": 0
+          },
+          "pulse": {
+            "$ref": "#/components/schemas/Pulse"
+          },
+          "rejected": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Las rechazadas, que van al dead letter.",
+            "minimum": 0
+          },
+          "stations": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Mesas escrutadas, válidas.",
+            "minimum": 0
+          },
+          "voters": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Votantes de las mesas escrutadas.",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  }
+}

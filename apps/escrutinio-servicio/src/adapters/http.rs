@@ -1,6 +1,9 @@
 //! La API para la TUI y la web (requisitos de escrutinio, «Servicio»): `GET /snapshots` devuelve en
 //! JSON las 52 circunscripciones, en el orden de la tabla, y el total de España, con todo calculado.
 //! `GET /` sirve la web (RN-15): una página estática que pide ese JSON cada 10 s.
+//!
+//! La interfaz de `GET /snapshots` es `api/openapi.json`: se genera de las anotaciones de este módulo
+//! y de los tipos del contrato, y los tests la validan y comprueban que está al día.
 
 use std::sync::Arc;
 
@@ -10,6 +13,11 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
+use escrutinio_contrato::Snapshots;
+use utoipa::OpenApi;
+use utoipa::openapi::OpenApi as Document;
+use utoipa_axum::router::OpenApiRouter;
+use utoipa_axum::routes;
 
 use crate::application::{SnapshotSource, snapshots as consult};
 
@@ -19,13 +27,45 @@ pub const UNAVAILABLE: &str = "no se pueden leer los snapshots";
 /// La web: una sola página con su JavaScript, sin dependencias.
 pub const PAGE: &str = include_str!("../../web/index.html");
 
+/// Los datos generales del documento OpenAPI; las operaciones las añade [`api`].
+#[derive(OpenApi)]
+#[openapi(info(
+    title = "escrutinio-servicio",
+    description = "El escrutinio por circunscripción y el total de España."
+))]
+struct ApiDoc;
+
+/// Las operaciones de la API, cada una con su ruta y su descripción OpenAPI.
+fn api<S: SnapshotSource + Send + Sync + 'static>() -> (Router<Arc<S>>, Document) {
+    // `routes!` no admite `snapshots::<S>`: `S` se infiere del tipo que devuelve la función.
+    let (router, mut document) = OpenApiRouter::with_openapi(ApiDoc::openapi())
+        .routes(routes!(snapshots))
+        .split_for_parts();
+    // El proyecto no tiene licencia: sin esto, utoipa escribe una con el nombre vacío.
+    document.info.license = None;
+    (router, document)
+}
+
 pub fn router<S: SnapshotSource + Send + Sync + 'static>(source: Arc<S>) -> Router {
-    Router::new()
+    api::<S>()
+        .0
         .route("/", get(|| async { Html(PAGE) }))
-        .route("/snapshots", get(snapshots::<S>))
         .with_state(source)
 }
 
+/// Consultar el escrutinio
+///
+/// Las 52 circunscripciones, siempre y en el orden de la tabla, y el total de España, con todo
+/// calculado.
+#[utoipa::path(
+    get,
+    path = "/snapshots",
+    responses(
+        (status = 200, description = "El escrutinio en este momento", body = Snapshots),
+        (status = 503, description = "No se pueden leer los datos", body = String,
+         content_type = "text/plain"),
+    )
+)]
 async fn snapshots<S: SnapshotSource + Send + Sync + 'static>(
     State(source): State<Arc<S>>,
 ) -> Response {
@@ -42,7 +82,8 @@ async fn snapshots<S: SnapshotSource + Send + Sync + 'static>(
 mod tests {
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
-    use escrutinio_contrato::Snapshots;
+    use roas::v3_1::spec::Spec;
+    use roas::validation::Validate;
     use tower::ServiceExt;
 
     use super::*;
@@ -59,6 +100,54 @@ mod tests {
             .await
             .unwrap_or_default();
         (status, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    /// El documento OpenAPI del código, tal como se guarda en `api/openapi.json`.
+    fn openapi_of_the_code() -> String {
+        api::<FakeSnapshots>()
+            .1
+            .to_pretty_json()
+            .expect("openapi json")
+            + "\n"
+    }
+
+    /// Los errores de un documento según la especificación OpenAPI 3.1, cada uno con su ruta.
+    fn validate(document: &str) -> Result<(), String> {
+        let spec: Spec = serde_json::from_str(document).map_err(|error| error.to_string())?;
+        spec.validate(Default::default(), None)
+            .map_err(|error| error.to_string())
+    }
+
+    /// Valida el documento antes de compararlo o escribirlo: nunca se guarda uno inválido. Si no
+    /// coincide con `api/openapi.json`, se regenera con `ACTUALIZAR_OPENAPI=1`.
+    #[test]
+    fn the_openapi_file_is_valid_and_the_one_of_the_code() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/api/openapi.json");
+        let generated = openapi_of_the_code();
+        if let Err(errors) = validate(&generated) {
+            panic!("el OpenAPI no es válido, corrige el código:\n{errors}");
+        }
+        if std::env::var_os("ACTUALIZAR_OPENAPI").is_some() {
+            std::fs::write(path, &generated).expect("write openapi.json");
+        }
+        let committed = std::fs::read_to_string(path).unwrap_or_default();
+        assert!(
+            committed == generated,
+            "api/openapi.json no está al día: \
+             ACTUALIZAR_OPENAPI=1 cargo test -p escrutinio-servicio openapi"
+        );
+    }
+
+    /// Sin esto, un validador que lo aceptara todo pasaría desapercibido.
+    #[test]
+    fn the_openapi_validation_reports_a_broken_reference() {
+        let broken = openapi_of_the_code()
+            .replace("#/components/schemas/Pulse", "#/components/schemas/Otro");
+        let errors = validate(&broken).expect_err("a reference to a missing schema");
+        assert!(
+            errors.contains("`#/components/schemas/Otro` not found"),
+            "{errors}"
+        );
     }
 
     #[tokio::test]

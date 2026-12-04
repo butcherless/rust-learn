@@ -117,6 +117,12 @@ jobs:
           ${{ runner.os }}-cargo-${{ matrix.package }}-
     # The optimized binary, as the READMEs build it.
     - run: cargo build --release --locked -p "$PACKAGE"
+    # escrutinio-servicio's OpenAPI document: generated from the code, validated against the
+    # specification (roas) and compared with api/openapi.json. The coverage run repeats these
+    # tests; this step names the failure. --release reuses the dependencies just built.
+    - name: Validate the OpenAPI document
+      if: matrix.package == 'escrutinio-servicio'
+      run: cargo test --release --locked -p escrutinio-servicio --lib openapi
     - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
       with:
         # Pinned like the toolchain, so a new release can't break CI without a code change.
