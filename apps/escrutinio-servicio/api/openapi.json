@@ -3,7 +3,7 @@
   "info": {
     "title": "escrutinio-servicio",
     "description": "El escrutinio por circunscripción y el total de España.",
-    "version": "0.1.0"
+    "version": "0.2.0"
   },
   "paths": {
     "/snapshots": {
