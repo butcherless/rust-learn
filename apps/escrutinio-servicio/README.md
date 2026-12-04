@@ -59,7 +59,8 @@ opciones de Kafka, topics y PostgreSQL que el servicio (`cargo esc-borrar --topi
 
 `GET /snapshots` devuelve siempre las 52 circunscripciones en el orden de la tabla, con su código y
 su nombre (con ceros las que aún no tienen mesas), y el total de España, con todo calculado. La
-interfaz, con todos los campos, está en [`api/openapi.json`](api/openapi.json) (OpenAPI 3.1). Un ejemplo:
+interfaz, con todos los campos y un ejemplo de cada respuesta, está en [`api/openapi.json`](api/openapi.json)
+(OpenAPI 3.1), y el servicio en marcha la sirve en `GET /openapi.json`. Un ejemplo:
 
 ```json
 {"provinces":[{"province":"24","name":"León","stations":718,"possible":718,"rejected":4,

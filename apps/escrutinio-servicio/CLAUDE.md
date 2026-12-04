@@ -48,7 +48,7 @@ Hexagonal ligera, con las dependencias hacia dentro: `main → adapters → appl
 
 El código es la fuente de `api/openapi.json`: nunca lo edites a mano. Está versionado para ver en el diff los cambios de la interfaz y para leerla sin compilar. Al cambiar la API:
 
-1. Cambia el código: `#[utoipa::path]` y `ApiDoc` en `adapters/http.rs`, o los tipos de `libs/escrutinio-contrato`, cuyos `///` son las descripciones. Una operación nueva se registra además en `adapters::http::api` con `routes!`, que no admite genéricos explícitos. `GET /` (la web) no está en el documento. Cada respuesta lleva su ejemplo (`example = json!(...)`), hecho en `adapters/examples.rs` con los tipos y las funciones que usa la API, no con JSON escrito a mano; un test falla si alguna no lo tiene.
+1. Cambia el código: `#[utoipa::path]` y `ApiDoc` en `adapters/http.rs`, o los tipos de `libs/escrutinio-contrato`, cuyos `///` son las descripciones. Una operación nueva se registra además en `adapters::http::api` con `routes!`, que no admite genéricos explícitos. `GET /` (la web) y `GET /openapi.json` (que sirve el documento) no están en él. Cada respuesta lleva su ejemplo (`example = json!(...)`), hecho en `adapters/examples.rs` con los tipos y las funciones que usa la API, no con JSON escrito a mano; un test falla si alguna no lo tiene.
 2. Regenera con `ACTUALIZAR_OPENAPI=1`, también al cambiar la versión del workspace, que es la del documento. El test lo valida antes de escribirlo.
 3. Si no es válido, `roas` da la ruta de cada error: `#/info` se corrige en `ApiDoc`, `#/paths` en `#[utoipa::path]` y `#/components/schemas` en el contrato. No desactives comprobaciones (`Options` de `roas`) para que pase.
 

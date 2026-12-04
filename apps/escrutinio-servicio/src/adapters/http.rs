@@ -4,6 +4,7 @@
 //!
 //! La interfaz de `GET /snapshots` es `api/openapi.json`: se genera de las anotaciones de este módulo
 //! y de los tipos del contrato, y los tests la validan y comprueban que está al día.
+//! `GET /openapi.json` sirve ese mismo documento, el del código en ejecución.
 
 use std::error::Error;
 use std::sync::Arc;
@@ -56,9 +57,10 @@ fn api<S: SnapshotSource + Send + Sync + 'static>() -> (Router<Arc<S>>, Document
 }
 
 pub fn router<S: SnapshotSource + Send + Sync + 'static>(source: Arc<S>) -> Router {
-    api::<S>()
-        .0
+    let (router, document) = api::<S>();
+    router
         .route("/", get(|| async { Html(PAGE) }))
+        .route("/openapi.json", get(|| async move { Json(document) }))
         .fallback(|| async { problem(StatusCode::NOT_FOUND, NO_ROUTE) })
         // Después de las rutas: solo vale para las que ya están. axum añade `Allow`.
         .method_not_allowed_fallback(|| async {
@@ -290,6 +292,18 @@ mod tests {
         assert!(body.contains(r#"get("cada")) || 10"#));
     }
 
+    #[tokio::test]
+    async fn serves_the_openapi_of_the_running_code() {
+        let response = send(without_stations(), Method::GET, "/openapi.json").await;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(header(&response, CONTENT_TYPE), Some("application/json"));
+        let served: serde_json::Value =
+            serde_json::from_str(&body_of(response).await).expect("served JSON");
+        let of_the_code: serde_json::Value =
+            serde_json::from_str(&openapi_of_the_code()).expect("generated JSON");
+        assert_eq!(served, of_the_code);
+    }
+
     /// El código que corresponde a cada petición según el estándar HTTP (RFC 9110).
     #[tokio::test]
     async fn answers_with_the_status_codes_of_the_http_standard() {
@@ -303,12 +317,14 @@ mod tests {
             ("no se accede a los datos, quizá por poco tiempo: no es 500", unreachable_store(), M::GET, "/snapshots", S::SERVICE_UNAVAILABLE),
             ("falla la lectura y reintentar no lo arregla: no es 503", broken_store(), M::GET, "/snapshots", S::INTERNAL_SERVER_ERROR),
             ("la web", without_stations(), M::GET, "/", S::OK),
+            ("el OpenAPI, aunque no se acceda a los datos", unreachable_store(), M::GET, "/openapi.json", S::OK),
             ("no hay tal ruta", without_stations(), M::GET, "/otra", S::NOT_FOUND),
             ("solo se lee: no es 404", without_stations(), M::POST, "/snapshots", S::METHOD_NOT_ALLOWED),
             ("solo se lee", without_stations(), M::PUT, "/snapshots", S::METHOD_NOT_ALLOWED),
             ("solo se lee", without_stations(), M::PATCH, "/snapshots", S::METHOD_NOT_ALLOWED),
             ("solo se lee", without_stations(), M::DELETE, "/snapshots", S::METHOD_NOT_ALLOWED),
             ("la web solo se lee", without_stations(), M::POST, "/", S::METHOD_NOT_ALLOWED),
+            ("el OpenAPI solo se lee", without_stations(), M::POST, "/openapi.json", S::METHOD_NOT_ALLOWED),
         ];
         for (name, source, method, uri, expected) in cases {
             let case = format!("{method} {uri}: {name}");
