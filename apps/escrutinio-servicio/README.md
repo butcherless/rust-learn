@@ -99,5 +99,9 @@ Muestra el avance cada 5.000 mensajes: mesas registradas, repetidas y enviadas a
 
 ## Códigos de salida
 
-0 al pulsar `Ctrl+C` o al terminar `borrar`, 1 si fallan PostgreSQL, Kafka o la API (al arrancarlo de nuevo, recibe otra vez
-lo que no llegó a confirmar), y 2 si los argumentos no son válidos.
+0 al pulsar `Ctrl+C` o al terminar `borrar`, 1 si no puede conectar con PostgreSQL al arrancar o falla Kafka, la API o una
+operación de PostgreSQL que repetir no arregla (al arrancarlo de nuevo, recibe otra vez lo que no
+llegó a confirmar), y 2 si los argumentos no son válidos.
+
+Si PostgreSQL deja de estar accesible con el servicio en marcha, no termina: reintenta la misma mesa,
+con esperas de 1 a 30 s, hasta que vuelve.

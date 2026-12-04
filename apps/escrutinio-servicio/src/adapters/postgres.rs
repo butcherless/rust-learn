@@ -2,8 +2,8 @@
 //! la lectura de los snapshots.
 //!
 //! `PgStore` y `PgSnapshots` usan conexiones distintas: la transacción necesita la conexión en
-//! exclusiva y las lecturas de la API no deben esperarla. `PgSnapshots` abre otra si la pierde, y
-//! da a cada lectura el plazo `DEADLINE`. La lectura es una sola sentencia, así que
+//! exclusiva y las lecturas de la API no deben esperarla. Las dos abren otra si la pierden, y dan a
+//! cada lectura y a cada mesa el plazo `DEADLINE`. La lectura es una sola sentencia, así que
 //! ve un estado coherente aunque el consumidor esté escribiendo. La conversión de filas
 //! (`TotalsRow`) es pura y se prueba aquí; el resto, en `tests/postgres.rs`.
 
@@ -18,7 +18,7 @@ use tokio::sync::Mutex;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, NoTls};
 
-use crate::application::{Recorded, SnapshotError, SnapshotSource, StationStore, Wipe};
+use crate::application::{Recorded, SnapshotSource, StationStore, StorageError, Wipe};
 use crate::domain::snapshot::ProvinceTotals;
 
 /// Las tablas, si no existen. En `mesa`, `motivo` es `NULL` en las válidas y el índice parcial
@@ -170,18 +170,19 @@ pub enum PgError {
 }
 
 /// Si el SQLSTATE o el estado de la conexión dicen que no se puede acceder a PostgreSQL: conexión
-/// (clase 08), recursos (53) o intervención, como un apagado o una consulta cancelada (57).
+/// (clase 08), recursos (53), intervención, como un apagado o una consulta cancelada (57), o un
+/// límite de la transacción vencido (25P03 y 25P04).
 fn is_unreachable(disconnected: bool, code: Option<&SqlState>) -> bool {
     disconnected
         || code.is_some_and(|code| {
-            ["08", "53", "57"]
+            ["08", "53", "57", "25P03", "25P04"]
                 .iter()
                 .any(|class| code.code().starts_with(class))
         })
 }
 
 /// Del error de este adaptador al de la aplicación.
-fn snapshot_error(error: PgError) -> SnapshotError<PgError> {
+fn storage_error(error: PgError) -> StorageError<PgError> {
     let unavailable = match &error {
         PgError::Connect(_) | PgError::Timeout => true,
         PgError::Query(cause) => {
@@ -191,9 +192,9 @@ fn snapshot_error(error: PgError) -> SnapshotError<PgError> {
         PgError::OutOfRange(_) | PgError::OldSchema => false,
     };
     if unavailable {
-        SnapshotError::Unavailable(error)
+        StorageError::Unavailable(error)
     } else {
-        SnapshotError::Internal(error)
+        StorageError::Internal(error)
     }
 }
 
@@ -220,6 +221,13 @@ async fn within<T>(
         .unwrap_or(Err(PgError::Timeout))
 }
 
+/// Una conexión para escribir, con sus límites.
+async fn open_writer(url: &str) -> Result<Client, PgError> {
+    let client = connect(url).await?;
+    client.batch_execute(LIMITS).await?;
+    Ok(client)
+}
+
 /// Una conexión para leer, con sus límites.
 async fn open_reader(url: &str) -> Result<Client, PgError> {
     let client = connect(url).await?;
@@ -232,9 +240,10 @@ fn voters(station: &StationMessage) -> Result<i64, PgError> {
     i64::try_from(station.voters()).map_err(|_| PgError::OutOfRange(station.id()))
 }
 
-/// La conexión que registra las mesas.
+/// La conexión que registra las mesas. Es `None` cuando se descartó.
 pub struct PgStore {
-    client: Client,
+    url: String,
+    client: Option<Client>,
 }
 
 impl PgStore {
@@ -247,99 +256,168 @@ impl PgStore {
         }
         client.batch_execute(SCHEMA).await?;
         client.batch_execute(LIMITS).await?;
-        Ok(Self { client })
+        Ok(Self {
+            url: url.to_owned(),
+            client: Some(client),
+        })
     }
+
+    /// La conexión en uso o, si se perdió, una nueva. Quien la toma la devuelve; si no llega a
+    /// hacerlo porque venció el plazo, la siguiente operación abre otra.
+    async fn take_client(&mut self) -> Result<Client, PgError> {
+        match self.client.take().filter(|client| !client.is_closed()) {
+            Some(client) => Ok(client),
+            None => open_writer(&self.url).await,
+        }
+    }
+
+    async fn insert(&mut self, station: &StationMessage) -> Result<Recorded, PgError> {
+        let mut client = self.take_client().await?;
+        let result = insert_station(&mut client, station).await;
+        self.client = Some(client);
+        result
+    }
+
+    async fn insert_rejected(
+        &mut self,
+        station: &StationMessage,
+        reason: &str,
+    ) -> Result<(), PgError> {
+        let client = self.take_client().await?;
+        let result = reject_station(&client, station, reason).await;
+        self.client = Some(client);
+        result
+    }
+
+    async fn truncate(&mut self) -> Result<u64, PgError> {
+        let mut client = self.take_client().await?;
+        let result = truncate_tables(&mut client).await;
+        self.client = Some(client);
+        result
+    }
+}
+
+/// Registra una mesa y la suma a su provincia, en una transacción.
+async fn insert_station(
+    client: &mut Client,
+    station: &StationMessage,
+) -> Result<Recorded, PgError> {
+    let voters = voters(station)?;
+    let transaction = client.transaction().await?;
+    let inserted = transaction
+        .execute(
+            INSERT_STATION,
+            &[
+                &station.province,
+                &station.municipality,
+                &station.district,
+                &station.section,
+                &station.table,
+                &i64::from(station.census),
+                &voters,
+            ],
+        )
+        .await?;
+    if inserted == 0 {
+        transaction.commit().await?;
+        return Ok(Recorded::Duplicate);
+    }
+    transaction
+        .execute(
+            UPSERT_SNAPSHOT,
+            &[
+                &station.province,
+                &i64::from(station.census),
+                &voters,
+                &i64::from(station.blank),
+                &i64::from(station.invalid),
+            ],
+        )
+        .await?;
+    let candidacies: Vec<i64> = station
+        .votes
+        .iter()
+        .map(|v| i64::from(v.candidacy))
+        .collect();
+    let acronyms: Vec<&str> = station.votes.iter().map(|v| v.acronym.as_str()).collect();
+    let votes: Vec<i64> = station.votes.iter().map(|v| i64::from(v.votes)).collect();
+    transaction
+        .execute(INSERT_CANDIDACIES, &[&candidacies, &acronyms])
+        .await?;
+    transaction
+        .execute(UPSERT_VOTES, &[&station.province, &candidacies, &votes])
+        .await?;
+    transaction.commit().await?;
+    Ok(Recorded::New)
+}
+
+/// Anota una mesa rechazada, si no estaba ya.
+async fn reject_station(
+    client: &Client,
+    station: &StationMessage,
+    reason: &str,
+) -> Result<(), PgError> {
+    let voters = voters(station)?;
+    client
+        .execute(
+            INSERT_REJECTED,
+            &[
+                &station.province,
+                &station.municipality,
+                &station.district,
+                &station.section,
+                &station.table,
+                &i64::from(station.census),
+                &voters,
+                &reason,
+            ],
+        )
+        .await?;
+    Ok(())
 }
 
 impl StationStore for PgStore {
     type Error = PgError;
 
-    async fn record(&mut self, station: &StationMessage) -> Result<Recorded, PgError> {
-        let voters = voters(station)?;
-        let transaction = self.client.transaction().await?;
-        let inserted = transaction
-            .execute(
-                INSERT_STATION,
-                &[
-                    &station.province,
-                    &station.municipality,
-                    &station.district,
-                    &station.section,
-                    &station.table,
-                    &i64::from(station.census),
-                    &voters,
-                ],
-            )
-            .await?;
-        if inserted == 0 {
-            transaction.commit().await?;
-            return Ok(Recorded::Duplicate);
-        }
-        transaction
-            .execute(
-                UPSERT_SNAPSHOT,
-                &[
-                    &station.province,
-                    &i64::from(station.census),
-                    &voters,
-                    &i64::from(station.blank),
-                    &i64::from(station.invalid),
-                ],
-            )
-            .await?;
-        let candidacies: Vec<i64> = station
-            .votes
-            .iter()
-            .map(|v| i64::from(v.candidacy))
-            .collect();
-        let acronyms: Vec<&str> = station.votes.iter().map(|v| v.acronym.as_str()).collect();
-        let votes: Vec<i64> = station.votes.iter().map(|v| i64::from(v.votes)).collect();
-        transaction
-            .execute(INSERT_CANDIDACIES, &[&candidacies, &acronyms])
-            .await?;
-        transaction
-            .execute(UPSERT_VOTES, &[&station.province, &candidacies, &votes])
-            .await?;
-        transaction.commit().await?;
-        Ok(Recorded::New)
+    async fn record(
+        &mut self,
+        station: &StationMessage,
+    ) -> Result<Recorded, StorageError<PgError>> {
+        within(DEADLINE, self.insert(station))
+            .await
+            .map_err(storage_error)
     }
 
-    async fn reject(&mut self, station: &StationMessage, reason: &str) -> Result<(), PgError> {
-        let voters = voters(station)?;
-        self.client
-            .execute(
-                INSERT_REJECTED,
-                &[
-                    &station.province,
-                    &station.municipality,
-                    &station.district,
-                    &station.section,
-                    &station.table,
-                    &i64::from(station.census),
-                    &voters,
-                    &reason,
-                ],
-            )
-            .await?;
-        Ok(())
+    async fn reject(
+        &mut self,
+        station: &StationMessage,
+        reason: &str,
+    ) -> Result<(), StorageError<PgError>> {
+        within(DEADLINE, self.insert_rejected(station, reason))
+            .await
+            .map_err(storage_error)
     }
 }
 
 /// Vacía las cuatro tablas en una transacción y devuelve cuántas mesas había.
+async fn truncate_tables(client: &mut Client) -> Result<u64, PgError> {
+    let transaction = client.transaction().await?;
+    let stations: i64 = transaction
+        .query_one("SELECT count(*) FROM mesa", &[])
+        .await?
+        .try_get(0)?;
+    transaction
+        .batch_execute("TRUNCATE mesa, provincia_snapshot, votos_provincia, candidatura")
+        .await?;
+    transaction.commit().await?;
+    u64::try_from(stations).map_err(|_| PgError::OutOfRange("mesa".to_owned()))
+}
+
 impl Wipe for PgStore {
     type Error = PgError;
 
     async fn wipe(&mut self) -> Result<u64, PgError> {
-        let transaction = self.client.transaction().await?;
-        let stations: i64 = transaction
-            .query_one("SELECT count(*) FROM mesa", &[])
-            .await?
-            .try_get(0)?;
-        transaction
-            .batch_execute("TRUNCATE mesa, provincia_snapshot, votos_provincia, candidatura")
-            .await?;
-        transaction.commit().await?;
-        u64::try_from(stations).map_err(|_| PgError::OutOfRange("mesa".to_owned()))
+        self.truncate().await
     }
 }
 
@@ -398,13 +476,13 @@ impl PgSnapshots {
 impl SnapshotSource for PgSnapshots {
     type Error = PgError;
 
-    async fn totals(&self) -> Result<Vec<ProvinceTotals>, SnapshotError<PgError>> {
+    async fn totals(&self) -> Result<Vec<ProvinceTotals>, StorageError<PgError>> {
         let result = within(DEADLINE, self.read()).await;
         // Una conexión que no contesta no se cierra sola: hay que descartarla.
         if matches!(result, Err(PgError::Timeout)) {
             *self.client.lock().await = None;
         }
-        result.map_err(snapshot_error)
+        result.map_err(storage_error)
     }
 }
 
@@ -486,6 +564,9 @@ mod tests {
             ("too many connections", false, Some("53300"), true),
             ("admin shutdown", false, Some("57P01"), true),
             ("statement timeout", false, Some("57014"), true),
+            ("idle in transaction timeout", false, Some("25P03"), true),
+            ("transaction timeout", false, Some("25P04"), true),
+            ("failed transaction", false, Some("25P02"), false),
             ("undefined table", false, Some("42P01"), false),
             ("check violation", false, Some("23514"), false),
             ("decoding, without SQLSTATE", false, None, false),
@@ -503,8 +584,8 @@ mod tests {
 
     #[test]
     fn a_row_out_of_range_is_an_internal_error() {
-        let error = snapshot_error(PgError::OutOfRange("51".to_owned()));
-        assert!(matches!(error, SnapshotError::Internal(_)), "{error:?}");
+        let error = storage_error(PgError::OutOfRange("51".to_owned()));
+        assert!(matches!(error, StorageError::Internal(_)), "{error:?}");
     }
 
     #[tokio::test]
@@ -514,8 +595,8 @@ mod tests {
             .await
             .expect_err("no answer");
         assert_eq!(error.to_string(), "PostgreSQL no responde");
-        let error = snapshot_error(error);
-        assert!(matches!(error, SnapshotError::Unavailable(_)), "{error:?}");
+        let error = storage_error(error);
+        assert!(matches!(error, StorageError::Unavailable(_)), "{error:?}");
     }
 
     #[test]

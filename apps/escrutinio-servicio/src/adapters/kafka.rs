@@ -4,8 +4,8 @@
 //! El consumidor solo confirma lo procesado: `consume` guarda el offset de cada mensaje después de
 //! su `COMMIT` en PostgreSQL (`enable.auto.offset.store=false`), y Kafka confirma lo guardado cada
 //! 5 s. Si el servicio cae antes, vuelve a recibir esos mensajes y PostgreSQL los descarta. Una
-//! confirmación por mensaje (`commit_message`) dejaba el consumidor parado tras unas 50.000. Sin
-//! tests: necesita un broker, así que no tiene lógica propia más allá de ese bucle.
+//! confirmación por mensaje (`commit_message`) dejaba el consumidor parado tras unas 50.000. Casi
+//! todo necesita un broker y se prueba en `tests/kafka.rs`; la lógica propia es mínima.
 
 use std::time::Duration;
 
@@ -17,10 +17,14 @@ use rdkafka::consumer::{Consumer, StreamConsumer};
 use rdkafka::error::KafkaError;
 use rdkafka::message::Message;
 use rdkafka::producer::{FutureProducer, FutureRecord};
+use rdkafka::types::RDKafkaErrorCode;
 use rdkafka::{Offset, TopicPartitionList};
 use thiserror::Error;
 
-use crate::application::{DeadLetters, HandleError, StationStore, Tally, Wipe, handle};
+use crate::adapters::chain;
+use crate::application::{
+    DeadLetters, HandleError, StationStore, Tally, Wipe, handle_with_retries,
+};
 
 /// Cuánto se espera a Kafka: a que acepte un mensaje del dead letter o responda al administrar.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
@@ -204,8 +208,15 @@ pub enum ConsumeError<S: std::error::Error + 'static> {
     Handle(#[from] HandleError<S, KafkaServiceError>),
 }
 
+/// Si el error solo avisa de que se tardó más de `max.poll.interval.ms` (5 minutos) en pedir otro
+/// mensaje, que pasa al reintentar durante mucho: el consumidor vuelve al grupo al pedirlo.
+fn is_poll_exceeded(error: &KafkaError) -> bool {
+    error.rdkafka_error_code() == Some(RDKafkaErrorCode::PollExceeded)
+}
+
 /// Procesa los mensajes uno a uno, sin fin: registra cada mesa, confirma su offset y avisa con
-/// `on_tally`. Solo termina con un error.
+/// `on_tally`. Mientras no se accede al almacén, reintenta la misma mesa. Solo termina con un
+/// error que no sea pasajero.
 pub async fn consume<S: StationStore>(
     consumer: &StreamConsumer,
     store: &mut S,
@@ -214,12 +225,41 @@ pub async fn consume<S: StationStore>(
 ) -> Result<(), ConsumeError<S::Error>> {
     let mut tally = Tally::default();
     loop {
-        let message = consumer.recv().await.map_err(KafkaServiceError::Receive)?;
-        let outcome = handle(message.payload().unwrap_or_default(), store, dead_letters).await?;
+        let message = match consumer.recv().await {
+            Err(error) if is_poll_exceeded(&error) => {
+                eprintln!("aviso: tras los reintentos, se vuelve al grupo de consumidores");
+                continue;
+            }
+            received => received.map_err(KafkaServiceError::Receive)?,
+        };
+        let payload = message.payload().unwrap_or_default();
+        let outcome = handle_with_retries(payload, store, dead_letters, |error, delay| {
+            eprintln!(
+                "error: {}; reintento en {} s",
+                chain(error),
+                delay.as_secs()
+            );
+            tokio::time::sleep(delay)
+        })
+        .await?;
         consumer
             .store_offset_from_message(&message)
             .map_err(KafkaServiceError::StoreOffset)?;
         tally = tally.with(outcome);
         on_tally(tally);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_poll_limit_notice_is_not_a_failure() {
+        let error = |code| KafkaError::MessageConsumption(code);
+        assert!(is_poll_exceeded(&error(RDKafkaErrorCode::PollExceeded)));
+        assert!(!is_poll_exceeded(&error(
+            RDKafkaErrorCode::BrokerTransportFailure
+        )));
     }
 }

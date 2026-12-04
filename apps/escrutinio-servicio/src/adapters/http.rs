@@ -20,8 +20,9 @@ use utoipa::openapi::OpenApi as Document;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
+use crate::adapters::chain;
 use crate::adapters::problem::{PROBLEM_JSON, Problem, problem};
-use crate::application::{SnapshotError, SnapshotSource, snapshots as consult};
+use crate::application::{SnapshotSource, StorageError, snapshots as consult};
 
 /// El detalle de las respuestas 503 y 500, cuando no se pueden leer los snapshots.
 pub const UNREADABLE: &str = "no se pueden leer los snapshots";
@@ -94,19 +95,11 @@ async fn snapshots<S: SnapshotSource + Send + Sync + 'static>(
 }
 
 /// El código de cada error de la aplicación: en esta capa el código es el resultado.
-fn status<E: Error>(error: &SnapshotError<E>) -> StatusCode {
+fn status<E: Error>(error: &StorageError<E>) -> StatusCode {
     match error {
-        SnapshotError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
-        SnapshotError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        StorageError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+        StorageError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
-}
-
-/// El error con toda su cadena de causas, para el registro.
-fn chain(error: &(dyn Error + 'static)) -> String {
-    std::iter::successors(Some(error), |&error| error.source())
-        .map(ToString::to_string)
-        .collect::<Vec<_>>()
-        .join(": ")
 }
 
 #[cfg(test)]
@@ -161,11 +154,11 @@ mod tests {
     }
 
     fn unreachable_store() -> FakeSnapshots {
-        FakeSnapshots(Err(SnapshotError::Unavailable(Down)))
+        FakeSnapshots(Err(StorageError::Unavailable(Down)))
     }
 
     fn broken_store() -> FakeSnapshots {
-        FakeSnapshots(Err(SnapshotError::Internal(Down)))
+        FakeSnapshots(Err(StorageError::Internal(Down)))
     }
 
     /// El documento OpenAPI del código, tal como se guarda en `api/openapi.json`.
@@ -390,13 +383,5 @@ mod tests {
             let response = send(source, method, uri).await;
             assert_eq!(body_of(response).await, expected, "{uri}");
         }
-    }
-
-    #[test]
-    fn logs_an_error_with_its_causes() {
-        assert_eq!(
-            chain(&SnapshotError::Unavailable(Down)),
-            "no se puede acceder a los datos: caído"
-        );
     }
 }

@@ -61,8 +61,8 @@ El validador no sabe si un código de estado es el correcto, y los de `responses
 Cada capa tiene sus tipos y se traducen con `map_err` al cruzarla:
 
 - **Dominio**: rechazar una mesa no es un error sino un valor (`Rejection`, del contrato, en `Incoming::DeadLetter`). El cálculo de los snapshots no falla.
-- **Aplicación**: `SnapshotError` (`Unavailable` o `Internal`), `HandleError` y `WipeError`, genéricos sobre la causa.
-- **Adaptadores**: `PgError`, `KafkaServiceError` y `ConsumeError`. `postgres::snapshot_error` traduce `PgError` a `SnapshotError`; qué es `Unavailable` lo decide `is_unreachable`, puro.
+- **Aplicación**: `StorageError` (`Unavailable` o `Internal`, para leer y para registrar), `HandleError` y `WipeError`, genéricos sobre la causa. `handle_with_retries` repite el mensaje mientras `HandleError::is_transient`; el adaptador de Kafka solo le da la espera y el registro.
+- **Adaptadores**: `PgError`, `KafkaServiceError` y `ConsumeError`. `postgres::storage_error` traduce `PgError` a `StorageError`; qué es `Unavailable` lo decide `is_unreachable`, puro.
 - **HTTP** no tiene tipo de error: `http::status` convierte cada variante en su código, sin `_`, y el log lleva la cadena de causas.
 
 Toda respuesta de error sale de `adapters::problem::problem` (Problem Details, RFC 9457), también las de los `fallback` del router. `Problem` es el cuerpo de la respuesta, no otro tipo de error; su `detail` no lleva la causa, que solo va al log. En `#[utoipa::path]` se declara con `body = Problem, content_type = PROBLEM_JSON`.
@@ -70,7 +70,7 @@ Toda respuesta de error sale de `adapters::problem::problem` (Problem Details, R
 ## Librerías
 
 - **tokio-postgres 0.7**, sin TLS (`NoTls`): PostgreSQL es local. Necesita PostgreSQL 17 o posterior por `transaction_timeout`. No reconecta: perdida la conexión hay que crear otra (`Client::is_closed`). Los límites de sesión se aplican a cada conexión nueva, y toda operación que pueda reconectar va dentro de `within(DEADLINE, …)`.
-- **rdkafka 0.40**, la del workspace con la feature `tokio`: `StreamConsumer` y `FutureProducer`. Con autocommit, pero guardando el offset a mano tras el `COMMIT` (`enable.auto.offset.store=false` y `store_offset_from_message`). No uses `commit_message` por mensaje: con 60.000 confirmaciones asíncronas el `StreamConsumer` dejó de despertarse.
+- **rdkafka 0.40**, la del workspace con la feature `tokio`: `StreamConsumer` y `FutureProducer`. Con autocommit, pero guardando el offset a mano tras el `COMMIT` (`enable.auto.offset.store=false` y `store_offset_from_message`). Si se tarda más de `max.poll.interval.ms` en pedir un mensaje, `recv` devuelve `PollExceeded`: `consume` lo registra y sigue (`is_poll_exceeded`). Para probarlo sin esperar 5 minutos, baja temporalmente `max.poll.interval.ms` y `session.timeout.ms` a 6000 en `consumer` y para PostgreSQL durante la carga. No uses `commit_message` por mensaje: con 60.000 confirmaciones asíncronas el `StreamConsumer` dejó de despertarse.
 - **axum 0.8**: el router y `axum::serve`. **tower 0.5** solo en los tests.
 - **utoipa 6** y **utoipa-axum 0.3**: generan el documento OpenAPI 3.1. `escrutinio-contrato` deriva `ToSchema` con su feature `openapi`.
 - **roas 0.24**, solo en los tests y con la feature `v3_1`: valida el documento. Su ejecutable (`roas-cli`, `roas openapi validate`) sirve para comprobarlo a mano, pero ni los tests ni la CI lo necesitan.

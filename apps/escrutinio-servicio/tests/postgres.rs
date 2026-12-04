@@ -5,7 +5,7 @@ mod common;
 use escrutinio_contrato::{CandidacyTotal, Pulse, StationMessage, VoteMessage};
 use escrutinio_servicio::adapters::postgres::{OLD_SCHEMA_MESSAGE, PgSnapshots, PgStore};
 use escrutinio_servicio::application::{
-    Recorded, SnapshotError, SnapshotSource, StationStore, Wipe, snapshots,
+    Recorded, SnapshotSource, StationStore, StorageError, Wipe, snapshots,
 };
 use escrutinio_servicio::domain::snapshot::ProvinceTotals;
 use tokio_postgres::error::SqlState;
@@ -378,7 +378,7 @@ async fn a_query_that_does_not_fit_the_tables_is_an_internal_error() {
     let url = common::schema("errors").await;
     let source = PgSnapshots::connect(&url).await.expect("snapshots");
     let error = source.totals().await.expect_err("no tables");
-    assert!(matches!(error, SnapshotError::Internal(_)), "{error:?}");
+    assert!(matches!(error, StorageError::Internal(_)), "{error:?}");
     common::drop_schema(&url).await;
 }
 
@@ -396,10 +396,39 @@ async fn reads_again_after_losing_the_connection() {
     assert_eq!(terminate(&url, &name).await, 1);
     // La primera consulta puede caer todavía en la conexión cortada.
     if let Err(error) = source.totals().await {
-        assert!(matches!(error, SnapshotError::Unavailable(_)), "{error:?}");
+        assert!(matches!(error, StorageError::Unavailable(_)), "{error:?}");
     }
     assert_eq!(source.totals().await.expect("reconnected"), vec![]);
     // Hay otra conexión.
     assert_eq!(terminate(&url, &name).await, 1);
+    common::drop_schema(&url).await;
+}
+
+#[tokio::test]
+async fn records_again_after_losing_the_connection() {
+    if !common::enabled("records_again_after_losing_the_connection") {
+        return;
+    }
+    let url = common::schema("rewrite").await;
+    let name = common::unique("writer");
+    let mut store = PgStore::connect(&format!("{url}&application_name={name}"))
+        .await
+        .expect("store");
+    let station = common::station("51", "A");
+    assert_eq!(terminate(&url, &name).await, 1);
+    // El primer intento puede caer todavía en la conexión cortada; no registra nada.
+    let first = match store.record(&station).await {
+        Ok(recorded) => recorded,
+        Err(error) => {
+            assert!(matches!(error, StorageError::Unavailable(_)), "{error:?}");
+            store.record(&station).await.expect("reconnected")
+        }
+    };
+    assert_eq!(first, Recorded::New);
+    // Repetirla no la cuenta otra vez.
+    assert_eq!(
+        store.record(&station).await.expect("again"),
+        Recorded::Duplicate
+    );
     common::drop_schema(&url).await;
 }
