@@ -21,7 +21,7 @@ cargo test -p pr-checker --test github_client_wiremock maps_error_statuses  # on
 cargo llvm-cov -p pr-checker                                                # coverage of this project only
 ```
 
-`tui/mod.rs` (the event loop) and the success path of `main.rs` (it always calls the real API) are untested I/O shells; keep logic out of them so the 90% minimum holds.
+The event loop of `tui/mod.rs` and the success path of `main.rs` (it always calls the real API) are untested I/O shells; keep logic out of them so the 90% minimum holds. The functions beside them (`act_on`, `next_report`, `action_result`, `exit_status`) have unit tests.
 
 ## Architecture
 

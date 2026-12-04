@@ -180,3 +180,117 @@ async fn next_report<F: Stream<Item = Message> + Unpin>(fetch: &mut Option<F>) -
         None => futures::future::pending().await,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::future::{pending, ready};
+    use std::sync::Mutex;
+
+    use futures::FutureExt;
+
+    use super::*;
+    use crate::domain::error::SourceError;
+    use crate::domain::model::PrNumber;
+
+    const FAILURE: &str = "no way";
+
+    /// Records the merges and closes asked of it; all of them fail if `fails`.
+    #[derive(Default)]
+    struct FakeWriter {
+        calls: Mutex<Vec<(&'static str, String, PrNumber)>>,
+        fails: bool,
+    }
+
+    impl FakeWriter {
+        fn record(
+            &self,
+            operation: &'static str,
+            project: &Project,
+            number: PrNumber,
+        ) -> Result<(), SourceError> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push((operation, project.to_string(), number));
+            if self.fails {
+                Err(SourceError::InvalidResponse(FAILURE.to_owned()))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    impl PullRequestMerger for FakeWriter {
+        async fn merge(&self, project: &Project, number: PrNumber) -> Result<(), SourceError> {
+            self.record("merge", project, number)
+        }
+    }
+
+    impl PullRequestCloser for FakeWriter {
+        async fn close(&self, project: &Project, number: PrNumber) -> Result<(), SourceError> {
+            self.record("close", project, number)
+        }
+    }
+
+    fn pull_request() -> PrRef {
+        PrRef {
+            project: "a/b".parse().unwrap(),
+            number: PrNumber::from(7),
+            url: PrUrl::from("https://github.com/a/b/pull/7".to_owned()),
+        }
+    }
+
+    /// Merging and closing can't be undone from here: each action must ask for its own, once.
+    #[tokio::test]
+    async fn each_action_asks_only_for_its_own_operation_and_reports_the_result() {
+        let failure = || Err(SourceError::InvalidResponse(FAILURE.to_owned()));
+        let cases = [
+            (Action::Merge, false, "merge", Ok(())),
+            (Action::Close, false, "close", Ok(())),
+            (Action::Merge, true, "merge", failure()),
+            (Action::Close, true, "close", failure()),
+        ];
+        for (action, fails, operation, result) in cases {
+            let writer = FakeWriter {
+                fails,
+                ..FakeWriter::default()
+            };
+            let message = act_on(&writer, action, pull_request()).await;
+            let case = format!("{action:?}, fails: {fails}");
+            assert_eq!(
+                *writer.calls.lock().unwrap(),
+                [(operation, "a/b".to_owned(), PrNumber::from(7))],
+                "{case}"
+            );
+            assert_eq!(
+                message,
+                Message::Acted(action, pull_request(), result),
+                "{case}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn the_fetch_ends_after_its_last_report() {
+        let mut fetch = Some(stream::iter([Message::Tick, Message::Refresh]));
+        assert_eq!(next_report(&mut fetch).await, Message::Tick);
+        assert_eq!(next_report(&mut fetch).await, Message::Refresh);
+        assert!(fetch.is_some());
+        assert_eq!(next_report(&mut fetch).await, Message::Finished);
+        assert!(fetch.is_none());
+        // Without a fetch there is nothing to wait for.
+        assert_eq!(next_report(&mut fetch).now_or_never(), None);
+    }
+
+    #[tokio::test]
+    async fn the_action_ends_with_its_result() {
+        let mut acting = Some(ready(Message::Finished));
+        assert_eq!(action_result(&mut acting).await, Message::Finished);
+        assert!(acting.is_none());
+        // Without one in progress it never answers, and one in progress is kept meanwhile.
+        assert_eq!(action_result(&mut acting).now_or_never(), None);
+        let mut unfinished = Some(pending::<Message>());
+        assert_eq!(action_result(&mut unfinished).now_or_never(), None);
+        assert!(unfinished.is_some());
+    }
+}

@@ -20,7 +20,7 @@ const TOKEN_VARIABLE: &str = "GITHUB_TOKEN";
 #[tokio::main]
 async fn main() -> ExitCode {
     match run(&Args::parse()).await {
-        Ok(reports) => exit_code(&reports),
+        Ok(reports) => ExitCode::from(exit_status(&reports)),
         Err(error) => {
             eprintln!("error: {error:#}");
             ExitCode::from(EXIT_STARTUP)
@@ -42,11 +42,12 @@ async fn run(args: &Args) -> anyhow::Result<Vec<ProjectReport>> {
     }
 }
 
-fn exit_code(reports: &[ProjectReport]) -> ExitCode {
+/// The exit status of a run that showed `reports`. A number, because `ExitCode` can't be compared.
+fn exit_status(reports: &[ProjectReport]) -> u8 {
     if has_failures(reports) {
-        ExitCode::from(EXIT_FAILURES)
+        EXIT_FAILURES
     } else {
-        ExitCode::SUCCESS
+        0
     }
 }
 
@@ -65,5 +66,32 @@ fn read_token() -> anyhow::Result<GithubToken> {
         Err(env::VarError::NotUnicode(_)) => {
             bail!("the {TOKEN_VARIABLE} environment variable is not valid UTF-8")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use pr_checker::domain::error::SourceError;
+
+    use super::*;
+
+    #[test]
+    fn exits_with_1_when_any_project_failed() {
+        let report = |outcome| ProjectReport {
+            project: "a/b".parse().unwrap(),
+            outcome,
+        };
+        let ok = || report(Ok(vec![]));
+        let failed = || report(Err(SourceError::InvalidResponse("bad".to_owned())));
+        [
+            ("no projects", vec![], 0),
+            ("all listed", vec![ok(), ok()], 0),
+            ("one of them failed", vec![ok(), failed()], 1),
+            ("all failed", vec![failed()], 1),
+        ]
+        .into_iter()
+        .for_each(|(case, reports, expected)| {
+            assert_eq!(exit_status(&reports), expected, "{case}");
+        });
     }
 }
