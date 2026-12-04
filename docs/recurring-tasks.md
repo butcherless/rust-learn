@@ -80,12 +80,12 @@
   | escrutinio-contrato | 91.30 % (24/276) | 93.84 % (17/276) |
 
   1.100.0 (2026-11-15) and 1.100.1 (2026-11-28) still leave pr-checker and escrutinio-simulador below
-  the minimum, so nothing changed. Even with 1.99.1, escrutinio and escrutinio-simulador are just
-  above it: add tests there before the next measurement. On each new stable release, repeat the
-  comparison. When every package keeps its coverage, set `channel = "stable"`, update the toolchain
+  the minimum, so nothing changed. On 2026-12-04 the stable release is still 1.100.1 and, with
+  1.99.1, the lowest packages are escrutinio-simulador (92.65 %) and pr-checker (93.90 %): add tests
+  to the first before the next measurement. On each new stable release, repeat the comparison. When every package keeps its coverage, set `channel = "stable"`, update the toolchain
   in the workflow and the root `CLAUDE.md`, and remove this entry. Don't lower the minimum to get
   there.
 
 ## Last check
 
-2026-11-28
+2026-12-04
