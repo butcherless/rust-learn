@@ -1,7 +1,8 @@
 //! Lo que toca el mundo: la API HTTP (`http`, con sus errores en `problem`), PostgreSQL
-//! (`postgres`), Kafka (`kafka`) y la consola (`cli`).
+//! (`postgres`), Kafka (`kafka`) y la consola (`cli`). `examples` son los ejemplos del OpenAPI.
 
 pub mod cli;
+pub mod examples;
 pub mod http;
 pub mod kafka;
 pub mod postgres;

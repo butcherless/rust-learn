@@ -20,8 +20,8 @@ use utoipa::openapi::OpenApi as Document;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::adapters::chain;
 use crate::adapters::problem::{PROBLEM_JSON, Problem, problem};
+use crate::adapters::{chain, examples};
 use crate::application::{SnapshotSource, StorageError, snapshots as consult};
 
 /// El detalle de las respuestas 503 y 500, cuando no se pueden leer los snapshots.
@@ -75,11 +75,16 @@ pub fn router<S: SnapshotSource + Send + Sync + 'static>(source: Arc<S>) -> Rout
     get,
     path = "/snapshots",
     responses(
-        (status = 200, description = "El escrutinio en este momento", body = Snapshots),
+        (status = 200, body = Snapshots,
+         description = "El escrutinio en este momento. El ejemplo, con solo Ceuta escrutada, deja \
+                        dos de las 52 circunscripciones.",
+         example = json!(examples::snapshots())),
         (status = 500, description = "Falló la lectura de los datos", body = Problem,
-         content_type = PROBLEM_JSON),
+         content_type = PROBLEM_JSON,
+         example = json!(examples::unreadable(StatusCode::INTERNAL_SERVER_ERROR))),
         (status = 503, description = "No se puede acceder a los datos", body = Problem,
-         content_type = PROBLEM_JSON),
+         content_type = PROBLEM_JSON,
+         example = json!(examples::unreadable(StatusCode::SERVICE_UNAVAILABLE))),
     )
 )]
 async fn snapshots<S: SnapshotSource + Send + Sync + 'static>(
@@ -195,6 +200,28 @@ mod tests {
             "api/openapi.json no está al día: \
              ACTUALIZAR_OPENAPI=1 cargo test -p escrutinio-servicio openapi"
         );
+    }
+
+    #[test]
+    fn every_response_of_the_openapi_has_an_example() {
+        let document: serde_json::Value =
+            serde_json::from_str(&openapi_of_the_code()).expect("JSON document");
+        let responses = document["paths"]
+            .as_object()
+            .expect("paths")
+            .iter()
+            .flat_map(|(path, item)| {
+                let operations = item.as_object().expect("path item").values();
+                operations.flat_map(move |operation| {
+                    let responses = operation["responses"].as_object().expect("responses");
+                    responses.iter().map(move |(status, response)| {
+                        let content = response["content"].as_object().expect("content");
+                        let example = content.values().all(|media| !media["example"].is_null());
+                        (format!("{path} {status}"), example)
+                    })
+                })
+            });
+        responses.for_each(|(response, example)| assert!(example, "{response}"));
     }
 
     /// Sin esto, un validador que lo aceptara todo pasaría desapercibido.

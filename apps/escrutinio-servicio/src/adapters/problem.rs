@@ -25,14 +25,21 @@ pub struct Problem {
     detail: &'static str,
 }
 
+impl Problem {
+    /// El problema de ese código y ese detalle.
+    pub fn new(status: StatusCode, detail: &'static str) -> Self {
+        Self {
+            kind: "about:blank",
+            title: status.canonical_reason().unwrap_or_default(),
+            status: status.as_u16(),
+            detail,
+        }
+    }
+}
+
 /// La respuesta de error con ese código y ese detalle.
 pub fn problem(status: StatusCode, detail: &'static str) -> Response {
-    let body = Problem {
-        kind: "about:blank",
-        title: status.canonical_reason().unwrap_or_default(),
-        status: status.as_u16(),
-        detail,
-    };
+    let body = Problem::new(status, detail);
     // La cabecera va después de `Json`, que pondría `application/json`.
     (status, [(CONTENT_TYPE, PROBLEM_JSON)], Json(body)).into_response()
 }

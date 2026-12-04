@@ -13,11 +13,98 @@
         "operationId": "snapshots",
         "responses": {
           "200": {
-            "description": "El escrutinio en este momento",
+            "description": "El escrutinio en este momento. El ejemplo, con solo Ceuta escrutada, deja dos de las 52 circunscripciones.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Snapshots"
+                },
+                "example": {
+                  "provinces": [
+                    {
+                      "blank": 0,
+                      "census": 0,
+                      "complete": false,
+                      "electorate": 922306,
+                      "estimated": 645614,
+                      "invalid": 0,
+                      "name": "A Coruña",
+                      "possible": 1544,
+                      "province": "15",
+                      "pulse": "no_data",
+                      "rejected": 0,
+                      "stations": 0,
+                      "voters": 0,
+                      "votes": []
+                    },
+                    {
+                      "blank": 328,
+                      "census": 60335,
+                      "complete": true,
+                      "electorate": 60335,
+                      "estimated": 42234,
+                      "invalid": 352,
+                      "name": "Ceuta",
+                      "possible": 96,
+                      "province": "51",
+                      "pulse": "complete",
+                      "rejected": 0,
+                      "stations": 96,
+                      "voters": 33585,
+                      "votes": [
+                        {
+                          "acronym": "PP",
+                          "candidacy": 5,
+                          "votes": 12887
+                        },
+                        {
+                          "acronym": "PSOE",
+                          "candidacy": 2,
+                          "votes": 11299
+                        },
+                        {
+                          "acronym": "VOX",
+                          "candidacy": 6,
+                          "votes": 7742
+                        },
+                        {
+                          "acronym": "SUMAR",
+                          "candidacy": 10,
+                          "votes": 812
+                        },
+                        {
+                          "acronym": "LB",
+                          "candidacy": 8,
+                          "votes": 52
+                        },
+                        {
+                          "acronym": "FO",
+                          "candidacy": 1,
+                          "votes": 51
+                        },
+                        {
+                          "acronym": "RECORTES CERO",
+                          "candidacy": 9,
+                          "votes": 33
+                        },
+                        {
+                          "acronym": "PUM+J",
+                          "candidacy": 3,
+                          "votes": 29
+                        }
+                      ]
+                    }
+                  ],
+                  "total": {
+                    "complete": false,
+                    "electorate": 35141198,
+                    "estimated": 24598816,
+                    "possible": 60314,
+                    "pulse": "steady",
+                    "rejected": 0,
+                    "stations": 96,
+                    "voters": 33585
+                  }
                 }
               }
             }
@@ -28,6 +115,12 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "detail": "no se pueden leer los snapshots",
+                  "status": 500,
+                  "title": "Internal Server Error",
+                  "type": "about:blank"
                 }
               }
             }
@@ -38,6 +131,12 @@
               "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
+                },
+                "example": {
+                  "detail": "no se pueden leer los snapshots",
+                  "status": 503,
+                  "title": "Service Unavailable",
+                  "type": "about:blank"
                 }
               }
             }
