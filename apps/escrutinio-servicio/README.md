@@ -77,7 +77,7 @@ interfaz, con todos los campos, está en [`api/openapi.json`](api/openapi.json) 
   circunscripciones.
 
 Si no puede leer los datos, contesta 503 cuando no se puede acceder a PostgreSQL y 500 si el fallo es
-otro. Los errores, también 404 y 405, siguen Problem Details (RFC 9457), en
+otro. Cuando PostgreSQL vuelve, la API se recupera sola. Los errores, también 404 y 405, siguen Problem Details (RFC 9457), en
 `application/problem+json`:
 
 ```json

@@ -69,7 +69,7 @@ Toda respuesta de error sale de `adapters::problem::problem` (Problem Details, R
 
 ## Librerías
 
-- **tokio-postgres 0.7**, sin TLS (`NoTls`): PostgreSQL es local. Necesita PostgreSQL 17 o posterior por `transaction_timeout`.
+- **tokio-postgres 0.7**, sin TLS (`NoTls`): PostgreSQL es local. Necesita PostgreSQL 17 o posterior por `transaction_timeout`. No reconecta: perdida la conexión hay que crear otra (`Client::is_closed`). Los límites de sesión se aplican a cada conexión nueva, y toda operación que pueda reconectar va dentro de `within(DEADLINE, …)`.
 - **rdkafka 0.40**, la del workspace con la feature `tokio`: `StreamConsumer` y `FutureProducer`. Con autocommit, pero guardando el offset a mano tras el `COMMIT` (`enable.auto.offset.store=false` y `store_offset_from_message`). No uses `commit_message` por mensaje: con 60.000 confirmaciones asíncronas el `StreamConsumer` dejó de despertarse.
 - **axum 0.8**: el router y `axum::serve`. **tower 0.5** solo en los tests.
 - **utoipa 6** y **utoipa-axum 0.3**: generan el documento OpenAPI 3.1. `escrutinio-contrato` deriva `ToSchema` con su feature `openapi`.

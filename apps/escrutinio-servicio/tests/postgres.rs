@@ -355,22 +355,9 @@ async fn wipes_the_stations_and_the_snapshots() {
     common::drop_schema(&url).await;
 }
 
-#[tokio::test]
-async fn tells_a_lost_connection_from_a_failed_query() {
-    if !common::enabled("tells_a_lost_connection_from_a_failed_query") {
-        return;
-    }
-    // Un esquema sin tablas: la consulta no vale.
-    let url = common::schema("errors").await;
-    let name = common::unique("reader");
-    let source = PgSnapshots::connect(&format!("{url}&application_name={name}"))
-        .await
-        .expect("snapshots");
-    let error = source.totals().await.expect_err("no tables");
-    assert!(matches!(error, SnapshotError::Internal(_)), "{error:?}");
-
-    // Se corta su conexión, y se espera a que termine.
-    let terminated = common::client(&url)
+/// Corta las conexiones con ese `application_name`, espera a que terminen y devuelve cuántas eran.
+async fn terminate(url: &str, name: &str) -> usize {
+    common::client(url)
         .await
         .query(
             "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity \
@@ -378,10 +365,41 @@ async fn tells_a_lost_connection_from_a_failed_query() {
             &[&name],
         )
         .await
-        .expect("terminate");
-    assert_eq!(terminated.len(), 1);
-    let error = source.totals().await.expect_err("closed");
-    assert!(matches!(error, SnapshotError::Unavailable(_)), "{error:?}");
+        .expect("terminate")
+        .len()
+}
 
+#[tokio::test]
+async fn a_query_that_does_not_fit_the_tables_is_an_internal_error() {
+    if !common::enabled("a_query_that_does_not_fit_the_tables_is_an_internal_error") {
+        return;
+    }
+    // Un esquema sin tablas.
+    let url = common::schema("errors").await;
+    let source = PgSnapshots::connect(&url).await.expect("snapshots");
+    let error = source.totals().await.expect_err("no tables");
+    assert!(matches!(error, SnapshotError::Internal(_)), "{error:?}");
+    common::drop_schema(&url).await;
+}
+
+#[tokio::test]
+async fn reads_again_after_losing_the_connection() {
+    if !common::enabled("reads_again_after_losing_the_connection") {
+        return;
+    }
+    let url = common::schema("reconnect").await;
+    PgStore::connect(&url).await.expect("tables");
+    let name = common::unique("reader");
+    let source = PgSnapshots::connect(&format!("{url}&application_name={name}"))
+        .await
+        .expect("snapshots");
+    assert_eq!(terminate(&url, &name).await, 1);
+    // La primera consulta puede caer todavía en la conexión cortada.
+    if let Err(error) = source.totals().await {
+        assert!(matches!(error, SnapshotError::Unavailable(_)), "{error:?}");
+    }
+    assert_eq!(source.totals().await.expect("reconnected"), vec![]);
+    // Hay otra conexión.
+    assert_eq!(terminate(&url, &name).await, 1);
     common::drop_schema(&url).await;
 }

@@ -2,14 +2,19 @@
 //! la lectura de los snapshots.
 //!
 //! `PgStore` y `PgSnapshots` usan conexiones distintas: la transacción necesita la conexión en
-//! exclusiva y las lecturas de la API no deben esperarla. La lectura es una sola sentencia, así que
+//! exclusiva y las lecturas de la API no deben esperarla. `PgSnapshots` abre otra si la pierde, y
+//! da a cada lectura el plazo `DEADLINE`. La lectura es una sola sentencia, así que
 //! ve un estado coherente aunque el consumidor esté escribiendo. La conversión de filas
 //! (`TotalsRow`) es pura y se prueba aquí; el resto, en `tests/postgres.rs`.
 
 use std::error::Error as _;
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
 
 use escrutinio_contrato::{CandidacyTotal, StationMessage};
 use thiserror::Error;
+use tokio::sync::Mutex;
 use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, NoTls};
 
@@ -73,6 +78,13 @@ SET transaction_timeout = '5s';
 SET statement_timeout = '2s';
 SET idle_in_transaction_session_timeout = '1s';
 ";
+
+/// El límite de la sesión que lee.
+const READ_LIMITS: &str = "SET statement_timeout = '2s';";
+
+/// El plazo de una operación completa con PostgreSQL, incluida la conexión. Cubre lo que no cubren
+/// los límites de la sesión, que aplica el servidor: que este deje de contestar.
+const DEADLINE: Duration = Duration::from_secs(5);
 
 /// Inserta la mesa o, si estaba rechazada, la pasa a válida. No toca una que ya es válida.
 const INSERT_STATION: &str = "
@@ -149,6 +161,8 @@ pub enum PgError {
     Connect(#[source] tokio_postgres::Error),
     #[error("falló una sentencia de PostgreSQL")]
     Query(#[from] tokio_postgres::Error),
+    #[error("PostgreSQL no responde")]
+    Timeout,
     #[error("la fila de {0} tiene un número fuera de rango")]
     OutOfRange(String),
     #[error("{OLD_SCHEMA_MESSAGE}")]
@@ -169,7 +183,7 @@ fn is_unreachable(disconnected: bool, code: Option<&SqlState>) -> bool {
 /// Del error de este adaptador al de la aplicación.
 fn snapshot_error(error: PgError) -> SnapshotError<PgError> {
     let unavailable = match &error {
-        PgError::Connect(_) => true,
+        PgError::Connect(_) | PgError::Timeout => true,
         PgError::Query(cause) => {
             let io = cause.source().is_some_and(|s| s.is::<std::io::Error>());
             is_unreachable(cause.is_closed() || io, cause.code())
@@ -193,6 +207,23 @@ async fn connect(url: &str) -> Result<Client, PgError> {
             eprintln!("error: conexión con PostgreSQL: {error}");
         }
     });
+    Ok(client)
+}
+
+/// El resultado de `operation`, o [`PgError::Timeout`] si no llega en `deadline`.
+async fn within<T>(
+    deadline: Duration,
+    operation: impl Future<Output = Result<T, PgError>>,
+) -> Result<T, PgError> {
+    tokio::time::timeout(deadline, operation)
+        .await
+        .unwrap_or(Err(PgError::Timeout))
+}
+
+/// Una conexión para leer, con sus límites.
+async fn open_reader(url: &str) -> Result<Client, PgError> {
+    let client = connect(url).await?;
+    client.batch_execute(READ_LIMITS).await?;
     Ok(client)
 }
 
@@ -312,20 +343,35 @@ impl Wipe for PgStore {
     }
 }
 
-/// La conexión que lee los snapshots para la API.
+/// La conexión que lee los snapshots para la API. Es `None` cuando se descartó.
 pub struct PgSnapshots {
-    client: Client,
+    url: String,
+    client: Mutex<Option<Arc<Client>>>,
 }
 
 impl PgSnapshots {
     pub async fn connect(url: &str) -> Result<Self, PgError> {
+        let client = open_reader(url).await?;
         Ok(Self {
-            client: connect(url).await?,
+            url: url.to_owned(),
+            client: Mutex::new(Some(Arc::new(client))),
         })
     }
 
+    /// La conexión en uso o, si se perdió, una nueva.
+    async fn client(&self) -> Result<Arc<Client>, PgError> {
+        let mut current = self.client.lock().await;
+        if let Some(client) = current.as_ref().filter(|client| !client.is_closed()) {
+            return Ok(Arc::clone(client));
+        }
+        let client = Arc::new(open_reader(&self.url).await?);
+        *current = Some(Arc::clone(&client));
+        Ok(client)
+    }
+
     async fn read(&self) -> Result<Vec<ProvinceTotals>, PgError> {
-        self.client
+        self.client()
+            .await?
             .query(SELECT_TOTALS, &[])
             .await?
             .iter()
@@ -353,7 +399,12 @@ impl SnapshotSource for PgSnapshots {
     type Error = PgError;
 
     async fn totals(&self) -> Result<Vec<ProvinceTotals>, SnapshotError<PgError>> {
-        self.read().await.map_err(snapshot_error)
+        let result = within(DEADLINE, self.read()).await;
+        // Una conexión que no contesta no se cierra sola: hay que descartarla.
+        if matches!(result, Err(PgError::Timeout)) {
+            *self.client.lock().await = None;
+        }
+        result.map_err(snapshot_error)
     }
 }
 
@@ -454,6 +505,17 @@ mod tests {
     fn a_row_out_of_range_is_an_internal_error() {
         let error = snapshot_error(PgError::OutOfRange("51".to_owned()));
         assert!(matches!(error, SnapshotError::Internal(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn gives_up_on_an_operation_that_does_not_answer() {
+        let silent = std::future::pending::<Result<(), PgError>>();
+        let error = within(Duration::from_millis(1), silent)
+            .await
+            .expect_err("no answer");
+        assert_eq!(error.to_string(), "PostgreSQL no responde");
+        let error = snapshot_error(error);
+        assert!(matches!(error, SnapshotError::Unavailable(_)), "{error:?}");
     }
 
     #[test]
