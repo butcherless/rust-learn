@@ -27,7 +27,8 @@ pub enum PgError {
 
 /// Si el SQLSTATE o el estado de la conexión dicen que no se puede acceder a PostgreSQL: conexión
 /// (clase 08), recursos (53), intervención, como un apagado o una consulta cancelada (57), o un
-/// límite de la transacción vencido (25P03 y 25P04).
+/// límite de la transacción vencido (25P03 y 25P04). Que PostgreSQL rechace la contraseña (clase
+/// 28) o que la base no exista (3D000) no lo es: reintentar no lo arregla.
 fn is_unreachable(disconnected: bool, code: Option<&SqlState>) -> bool {
     disconnected
         || code.is_some_and(|code| {
@@ -40,8 +41,8 @@ fn is_unreachable(disconnected: bool, code: Option<&SqlState>) -> bool {
 /// Del error de este adaptador al de la aplicación.
 pub(super) fn storage_error(error: PgError) -> StorageError<PgError> {
     let unavailable = match &error {
-        PgError::Connect(_) | PgError::Timeout => true,
-        PgError::Query(cause) => {
+        PgError::Timeout => true,
+        PgError::Connect(cause) | PgError::Query(cause) => {
             let io = cause.source().is_some_and(|s| s.is::<std::io::Error>());
             is_unreachable(cause.is_closed() || io, cause.code())
         }
@@ -68,6 +69,10 @@ mod tests {
             ("statement timeout", false, Some("57014"), true),
             ("idle in transaction timeout", false, Some("25P03"), true),
             ("transaction timeout", false, Some("25P04"), true),
+            ("server starting up", false, Some("57P03"), true),
+            ("wrong password", false, Some("28P01"), false),
+            ("role that may not log in", false, Some("28000"), false),
+            ("missing database", false, Some("3D000"), false),
             ("failed transaction", false, Some("25P02"), false),
             ("undefined table", false, Some("42P01"), false),
             ("check violation", false, Some("23514"), false),

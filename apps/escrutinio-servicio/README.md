@@ -104,4 +104,5 @@ operación de PostgreSQL que repetir no arregla (al arrancarlo de nuevo, recibe 
 llegó a confirmar), y 2 si los argumentos no son válidos.
 
 Si PostgreSQL deja de estar accesible con el servicio en marcha, no termina: reintenta la misma mesa,
-con esperas de 1 a 30 s, hasta que vuelve.
+con esperas de 1 a 30 s, hasta que vuelve. Si al volver rechaza la contraseña o la base ya no existe,
+sí termina, porque reintentar no lo arregla.

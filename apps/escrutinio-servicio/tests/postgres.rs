@@ -432,3 +432,37 @@ async fn records_again_after_losing_the_connection() {
     );
     common::drop_schema(&url).await;
 }
+
+#[tokio::test]
+async fn a_database_that_is_gone_is_not_an_access_failure() {
+    if !common::enabled("a_database_that_is_gone_is_not_an_access_failure") {
+        return;
+    }
+    // Una base propia, que se borra con las dos conexiones abiertas.
+    let name = common::unique("gone");
+    let admin = common::client(common::POSTGRES).await;
+    admin
+        .batch_execute(&format!("CREATE DATABASE {name}"))
+        .await
+        .expect("create database");
+    let (server, _) = common::POSTGRES
+        .rsplit_once('/')
+        .expect("url with database");
+    let url = format!("{server}/{name}");
+    let mut store = PgStore::connect(&url).await.expect("store");
+    let source = PgSnapshots::connect(&url).await.expect("snapshots");
+    admin
+        .batch_execute(&format!("DROP DATABASE {name} WITH (FORCE)"))
+        .await
+        .expect("drop database");
+
+    // La primera operación puede caer en la conexión cortada. La siguiente intenta conectar, y
+    // PostgreSQL la rechaza: reintentar no lo arregla.
+    let _ = source.totals().await;
+    let error = source.totals().await.expect_err("no database");
+    assert!(matches!(error, StorageError::Internal(_)), "{error:?}");
+    let station = common::station("51", "A");
+    let _ = store.record(&station).await;
+    let error = store.record(&station).await.expect_err("no database");
+    assert!(matches!(error, StorageError::Internal(_)), "{error:?}");
+}
