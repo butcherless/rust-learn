@@ -80,8 +80,11 @@ async fn snapshots<S: SnapshotSource + Send + Sync + 'static>(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use axum::body::{Body, to_bytes};
-    use axum::http::Request;
+    use axum::http::header::{ALLOW, CONTENT_TYPE};
+    use axum::http::{HeaderName, Method, Request};
     use roas::v3_1::spec::Spec;
     use roas::validation::Validate;
     use tower::ServiceExt;
@@ -90,16 +93,44 @@ mod tests {
     use crate::application::fakes::FakeSnapshots;
     use crate::domain::snapshot::fixtures::totals;
 
-    async fn get(source: FakeSnapshots, uri: &str) -> (StatusCode, String) {
-        let response = router(Arc::new(source))
-            .oneshot(Request::get(uri).body(Body::empty()).unwrap_or_default())
+    async fn send(source: FakeSnapshots, method: Method, uri: &str) -> Response {
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(Body::empty())
+            .expect("request");
+        router(Arc::new(source))
+            .oneshot(request)
             .await
-            .unwrap_or_else(|never| match never {});
-        let status = response.status();
+            .unwrap_or_else(|never| match never {})
+    }
+
+    async fn body_of(response: Response) -> String {
         let body = to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap_or_default();
-        (status, String::from_utf8_lossy(&body).into_owned())
+        String::from_utf8_lossy(&body).into_owned()
+    }
+
+    fn header(response: &Response, name: HeaderName) -> Option<&str> {
+        response.headers().get(name)?.to_str().ok()
+    }
+
+    async fn get(source: FakeSnapshots, uri: &str) -> (StatusCode, String) {
+        let response = send(source, Method::GET, uri).await;
+        (response.status(), body_of(response).await)
+    }
+
+    fn with_stations() -> FakeSnapshots {
+        FakeSnapshots(Ok(vec![totals("51", 96, 0)]))
+    }
+
+    fn without_stations() -> FakeSnapshots {
+        FakeSnapshots(Ok(vec![]))
+    }
+
+    fn failing() -> FakeSnapshots {
+        FakeSnapshots(Err(()))
     }
 
     /// El documento OpenAPI del código, tal como se guarda en `api/openapi.json`.
@@ -204,16 +235,80 @@ mod tests {
         assert!(body.contains(r#"get("cada")) || 10"#));
     }
 
+    /// El código que corresponde a cada petición según el estándar HTTP (RFC 9110).
     #[tokio::test]
-    async fn answers_503_when_postgres_fails_and_404_elsewhere() {
+    async fn answers_with_the_status_codes_of_the_http_standard() {
+        use Method as M;
+        use StatusCode as S;
+        #[rustfmt::skip]
+        let cases = [
+            ("hay datos", with_stations(), M::GET, "/snapshots", S::OK),
+            ("sin mesas hay ceros que devolver: no es 204", without_stations(), M::GET, "/snapshots", S::OK),
+            ("HEAD responde como GET, sin cuerpo", with_stations(), M::HEAD, "/snapshots", S::OK),
+            ("falla una dependencia, quizá por poco tiempo: no es 500", failing(), M::GET, "/snapshots", S::SERVICE_UNAVAILABLE),
+            ("la web", without_stations(), M::GET, "/", S::OK),
+            ("no hay tal ruta", without_stations(), M::GET, "/otra", S::NOT_FOUND),
+            ("solo se lee: no es 404", without_stations(), M::POST, "/snapshots", S::METHOD_NOT_ALLOWED),
+            ("solo se lee", without_stations(), M::PUT, "/snapshots", S::METHOD_NOT_ALLOWED),
+            ("solo se lee", without_stations(), M::PATCH, "/snapshots", S::METHOD_NOT_ALLOWED),
+            ("solo se lee", without_stations(), M::DELETE, "/snapshots", S::METHOD_NOT_ALLOWED),
+            ("la web solo se lee", without_stations(), M::POST, "/", S::METHOD_NOT_ALLOWED),
+        ];
+        for (name, source, method, uri, expected) in cases {
+            let case = format!("{method} {uri}: {name}");
+            let is_head = method == Method::HEAD;
+            let response = send(source, method, uri).await;
+            assert_eq!(response.status(), expected, "{case}");
+            // Un 405 tiene que decir en `Allow` qué métodos se admiten.
+            if expected == StatusCode::METHOD_NOT_ALLOWED {
+                assert_eq!(header(&response, ALLOW), Some("GET,HEAD"), "{case}");
+            }
+            if is_head {
+                assert_eq!(body_of(response).await, "", "{case}");
+            }
+        }
+    }
+
+    /// El documento declara cada código, con su tipo de contenido, que devuelve `GET /snapshots`, y
+    /// ninguno más.
+    #[tokio::test]
+    async fn the_openapi_declares_the_status_codes_of_get_snapshots() {
+        let mut answered = BTreeSet::new();
+        for source in [with_stations(), without_stations(), failing()] {
+            let response = send(source, Method::GET, "/snapshots").await;
+            let media_type = header(&response, CONTENT_TYPE)
+                .and_then(|value| value.split(';').next())
+                .unwrap_or_default()
+                .to_owned();
+            answered.insert((response.status().as_str().to_owned(), media_type));
+        }
+        let document: serde_json::Value =
+            serde_json::from_str(&openapi_of_the_code()).expect("openapi json");
+        let declared: BTreeSet<(String, String)> =
+            document["paths"]["/snapshots"]["get"]["responses"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .flat_map(|(status, response)| {
+                    // Una respuesta declarada sin contenido también cuenta.
+                    let media_types = response["content"].as_object().map_or_else(
+                        || vec![String::new()],
+                        |content| content.keys().cloned().collect(),
+                    );
+                    media_types
+                        .into_iter()
+                        .map(|media_type| (status.clone(), media_type))
+                })
+                .collect();
+        assert_eq!(answered, declared, "(devueltos, declarados)");
+    }
+
+    #[tokio::test]
+    async fn answers_503_with_the_reason_when_postgres_fails() {
         assert_eq!(UNAVAILABLE, "no se pueden leer los snapshots");
         assert_eq!(
-            get(FakeSnapshots(Err(())), "/snapshots").await,
+            get(failing(), "/snapshots").await,
             (StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE.to_owned())
-        );
-        assert_eq!(
-            get(FakeSnapshots(Ok(vec![])), "/otra").await.0,
-            StatusCode::NOT_FOUND
         );
     }
 }

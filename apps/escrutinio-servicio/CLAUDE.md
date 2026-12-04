@@ -54,6 +54,8 @@ El flujo, al cambiar la API:
 
 También hay que regenerarlo al cambiar la versión del workspace, que es la del documento. La CI ejecuta estos tests en el paso «Validate the OpenAPI document», con el filtro `openapi`: el nombre de un test nuevo sobre el documento debe contenerlo. Se valida contra la especificación, no que las respuestas cumplan los esquemas.
 
+El validador no sabe si un código de estado es el correcto, y los de `responses(...)` se escriben a mano. Lo comprueban dos tests de `adapters::http`: `answers_with_the_status_codes_of_the_http_standard`, la tabla de lo que debe devolver cada petición según RFC 9110, y `the_openapi_declares_the_status_codes_of_get_snapshots`, que compara los devueltos con los declarados. Un caso de respuesta nuevo se añade a los dos.
+
 ## Librerías
 
 - **tokio-postgres 0.7**, sin TLS (`NoTls`): PostgreSQL es local. Necesita PostgreSQL 17 o posterior por `transaction_timeout`.
