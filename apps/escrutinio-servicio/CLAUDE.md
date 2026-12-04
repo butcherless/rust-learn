@@ -56,6 +56,15 @@ También hay que regenerarlo al cambiar la versión del workspace, que es la del
 
 El validador no sabe si un código de estado es el correcto, y los de `responses(...)` se escriben a mano. Lo comprueban dos tests de `adapters::http`: `answers_with_the_status_codes_of_the_http_standard`, la tabla de lo que debe devolver cada petición según RFC 9110, y `the_openapi_declares_the_status_codes_of_get_snapshots`, que compara los devueltos con los declarados. Un caso de respuesta nuevo se añade a los dos.
 
+## Errores
+
+Cada capa tiene sus tipos y se traducen con `map_err` al cruzarla:
+
+- **Dominio**: rechazar una mesa no es un error sino un valor (`Rejection`, del contrato, en `Incoming::DeadLetter`). El cálculo de los snapshots no falla.
+- **Aplicación**: `SnapshotError` (`Unavailable` o `Internal`), `HandleError` y `WipeError`, genéricos sobre la causa.
+- **Adaptadores**: `PgError`, `KafkaServiceError` y `ConsumeError`. `postgres::snapshot_error` traduce `PgError` a `SnapshotError`; qué es `Unavailable` lo decide `is_unreachable`, puro.
+- **HTTP** no tiene tipo de error: `http::status` convierte cada variante en su código, sin `_`, y el log lleva la cadena de causas.
+
 ## Librerías
 
 - **tokio-postgres 0.7**, sin TLS (`NoTls`): PostgreSQL es local. Necesita PostgreSQL 17 o posterior por `transaction_timeout`.

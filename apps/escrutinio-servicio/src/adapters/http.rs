@@ -5,6 +5,7 @@
 //! La interfaz de `GET /snapshots` es `api/openapi.json`: se genera de las anotaciones de este módulo
 //! y de los tipos del contrato, y los tests la validan y comprueban que está al día.
 
+use std::error::Error;
 use std::sync::Arc;
 
 use axum::Json;
@@ -19,10 +20,10 @@ use utoipa::openapi::OpenApi as Document;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_axum::routes;
 
-use crate::application::{SnapshotSource, snapshots as consult};
+use crate::application::{SnapshotError, SnapshotSource, snapshots as consult};
 
-/// El texto de la respuesta 503 cuando no se pueden leer los snapshots.
-pub const UNAVAILABLE: &str = "no se pueden leer los snapshots";
+/// El texto de las respuestas 503 y 500, cuando no se pueden leer los snapshots.
+pub const UNREADABLE: &str = "no se pueden leer los snapshots";
 
 /// La web: una sola página con su JavaScript, sin dependencias.
 pub const PAGE: &str = include_str!("../../web/index.html");
@@ -62,7 +63,9 @@ pub fn router<S: SnapshotSource + Send + Sync + 'static>(source: Arc<S>) -> Rout
     path = "/snapshots",
     responses(
         (status = 200, description = "El escrutinio en este momento", body = Snapshots),
-        (status = 503, description = "No se pueden leer los datos", body = String,
+        (status = 500, description = "Falló la lectura de los datos", body = String,
+         content_type = "text/plain"),
+        (status = 503, description = "No se puede acceder a los datos", body = String,
          content_type = "text/plain"),
     )
 )]
@@ -72,10 +75,26 @@ async fn snapshots<S: SnapshotSource + Send + Sync + 'static>(
     match consult(&*source).await {
         Ok(snapshots) => Json(snapshots).into_response(),
         Err(error) => {
-            eprintln!("error: {UNAVAILABLE}: {error}");
-            (StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE).into_response()
+            eprintln!("error: {UNREADABLE}: {}", chain(&error));
+            (status(&error), UNREADABLE).into_response()
         }
     }
+}
+
+/// El código de cada error de la aplicación: en esta capa el código es el resultado.
+fn status<E: Error>(error: &SnapshotError<E>) -> StatusCode {
+    match error {
+        SnapshotError::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+        SnapshotError::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+/// El error con toda su cadena de causas, para el registro.
+fn chain(error: &(dyn Error + 'static)) -> String {
+    std::iter::successors(Some(error), |&error| error.source())
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(": ")
 }
 
 #[cfg(test)]
@@ -90,7 +109,7 @@ mod tests {
     use tower::ServiceExt;
 
     use super::*;
-    use crate::application::fakes::FakeSnapshots;
+    use crate::application::fakes::{Down, FakeSnapshots};
     use crate::domain::snapshot::fixtures::totals;
 
     async fn send(source: FakeSnapshots, method: Method, uri: &str) -> Response {
@@ -129,8 +148,12 @@ mod tests {
         FakeSnapshots(Ok(vec![]))
     }
 
-    fn failing() -> FakeSnapshots {
-        FakeSnapshots(Err(()))
+    fn unreachable_store() -> FakeSnapshots {
+        FakeSnapshots(Err(SnapshotError::Unavailable(Down)))
+    }
+
+    fn broken_store() -> FakeSnapshots {
+        FakeSnapshots(Err(SnapshotError::Internal(Down)))
     }
 
     /// El documento OpenAPI del código, tal como se guarda en `api/openapi.json`.
@@ -245,7 +268,8 @@ mod tests {
             ("hay datos", with_stations(), M::GET, "/snapshots", S::OK),
             ("sin mesas hay ceros que devolver: no es 204", without_stations(), M::GET, "/snapshots", S::OK),
             ("HEAD responde como GET, sin cuerpo", with_stations(), M::HEAD, "/snapshots", S::OK),
-            ("falla una dependencia, quizá por poco tiempo: no es 500", failing(), M::GET, "/snapshots", S::SERVICE_UNAVAILABLE),
+            ("no se accede a los datos, quizá por poco tiempo: no es 500", unreachable_store(), M::GET, "/snapshots", S::SERVICE_UNAVAILABLE),
+            ("falla la lectura y reintentar no lo arregla: no es 503", broken_store(), M::GET, "/snapshots", S::INTERNAL_SERVER_ERROR),
             ("la web", without_stations(), M::GET, "/", S::OK),
             ("no hay tal ruta", without_stations(), M::GET, "/otra", S::NOT_FOUND),
             ("solo se lee: no es 404", without_stations(), M::POST, "/snapshots", S::METHOD_NOT_ALLOWED),
@@ -274,7 +298,13 @@ mod tests {
     #[tokio::test]
     async fn the_openapi_declares_the_status_codes_of_get_snapshots() {
         let mut answered = BTreeSet::new();
-        for source in [with_stations(), without_stations(), failing()] {
+        let sources = [
+            with_stations(),
+            without_stations(),
+            unreachable_store(),
+            broken_store(),
+        ];
+        for source in sources {
             let response = send(source, Method::GET, "/snapshots").await;
             let media_type = header(&response, CONTENT_TYPE)
                 .and_then(|value| value.split(';').next())
@@ -304,11 +334,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn answers_503_with_the_reason_when_postgres_fails() {
-        assert_eq!(UNAVAILABLE, "no se pueden leer los snapshots");
+    async fn answers_with_the_reason_when_the_data_cannot_be_read() {
+        assert_eq!(UNREADABLE, "no se pueden leer los snapshots");
+        for (source, status) in [
+            (unreachable_store(), StatusCode::SERVICE_UNAVAILABLE),
+            (broken_store(), StatusCode::INTERNAL_SERVER_ERROR),
+        ] {
+            assert_eq!(
+                get(source, "/snapshots").await,
+                (status, UNREADABLE.to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn logs_an_error_with_its_causes() {
         assert_eq!(
-            get(failing(), "/snapshots").await,
-            (StatusCode::SERVICE_UNAVAILABLE, UNAVAILABLE.to_owned())
+            chain(&SnapshotError::Unavailable(Down)),
+            "no se puede acceder a los datos: caído"
         );
     }
 }

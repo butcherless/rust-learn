@@ -4,7 +4,9 @@ mod common;
 
 use escrutinio_contrato::{CandidacyTotal, Pulse, StationMessage, VoteMessage};
 use escrutinio_servicio::adapters::postgres::{OLD_SCHEMA_MESSAGE, PgSnapshots, PgStore};
-use escrutinio_servicio::application::{Recorded, SnapshotSource, StationStore, Wipe, snapshots};
+use escrutinio_servicio::application::{
+    Recorded, SnapshotError, SnapshotSource, StationStore, Wipe, snapshots,
+};
 use escrutinio_servicio::domain::snapshot::ProvinceTotals;
 use tokio_postgres::error::SqlState;
 
@@ -350,5 +352,36 @@ async fn wipes_the_stations_and_the_snapshots() {
             .expect("again"),
         Recorded::New
     );
+    common::drop_schema(&url).await;
+}
+
+#[tokio::test]
+async fn tells_a_lost_connection_from_a_failed_query() {
+    if !common::enabled("tells_a_lost_connection_from_a_failed_query") {
+        return;
+    }
+    // Un esquema sin tablas: la consulta no vale.
+    let url = common::schema("errors").await;
+    let name = common::unique("reader");
+    let source = PgSnapshots::connect(&format!("{url}&application_name={name}"))
+        .await
+        .expect("snapshots");
+    let error = source.totals().await.expect_err("no tables");
+    assert!(matches!(error, SnapshotError::Internal(_)), "{error:?}");
+
+    // Se corta su conexión, y se espera a que termine.
+    let terminated = common::client(&url)
+        .await
+        .query(
+            "SELECT pg_terminate_backend(pid, 5000) FROM pg_stat_activity \
+             WHERE application_name = $1",
+            &[&name],
+        )
+        .await
+        .expect("terminate");
+    assert_eq!(terminated.len(), 1);
+    let error = source.totals().await.expect_err("closed");
+    assert!(matches!(error, SnapshotError::Unavailable(_)), "{error:?}");
+
     common::drop_schema(&url).await;
 }

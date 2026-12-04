@@ -76,7 +76,8 @@ interfaz, con todos los campos, está en [`api/openapi.json`](api/openapi.json) 
 - `pulse`, el piloto, es `updated` si recibió una mesa en los últimos 15 s. El del total sigue a sus
   circunscripciones.
 
-Si PostgreSQL no responde, contesta 503.
+Si no puede leer los datos, contesta 503 cuando no se puede acceder a PostgreSQL y 500 si el fallo es
+otro.
 
 ## Opciones
 

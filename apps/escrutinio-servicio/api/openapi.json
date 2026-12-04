@@ -22,8 +22,18 @@
               }
             }
           },
+          "500": {
+            "description": "Falló la lectura de los datos",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
           "503": {
-            "description": "No se pueden leer los datos",
+            "description": "No se puede acceder a los datos",
             "content": {
               "text/plain": {
                 "schema": {

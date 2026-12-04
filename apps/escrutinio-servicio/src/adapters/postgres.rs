@@ -6,11 +6,14 @@
 //! ve un estado coherente aunque el consumidor esté escribiendo. La conversión de filas
 //! (`TotalsRow`) es pura y se prueba aquí; el resto, en `tests/postgres.rs`.
 
+use std::error::Error as _;
+
 use escrutinio_contrato::{CandidacyTotal, StationMessage};
 use thiserror::Error;
+use tokio_postgres::error::SqlState;
 use tokio_postgres::{Client, NoTls};
 
-use crate::application::{Recorded, SnapshotSource, StationStore, Wipe};
+use crate::application::{Recorded, SnapshotError, SnapshotSource, StationStore, Wipe};
 use crate::domain::snapshot::ProvinceTotals;
 
 /// Las tablas, si no existen. En `mesa`, `motivo` es `NULL` en las válidas y el índice parcial
@@ -150,6 +153,34 @@ pub enum PgError {
     OutOfRange(String),
     #[error("{OLD_SCHEMA_MESSAGE}")]
     OldSchema,
+}
+
+/// Si el SQLSTATE o el estado de la conexión dicen que no se puede acceder a PostgreSQL: conexión
+/// (clase 08), recursos (53) o intervención, como un apagado o una consulta cancelada (57).
+fn is_unreachable(disconnected: bool, code: Option<&SqlState>) -> bool {
+    disconnected
+        || code.is_some_and(|code| {
+            ["08", "53", "57"]
+                .iter()
+                .any(|class| code.code().starts_with(class))
+        })
+}
+
+/// Del error de este adaptador al de la aplicación.
+fn snapshot_error(error: PgError) -> SnapshotError<PgError> {
+    let unavailable = match &error {
+        PgError::Connect(_) => true,
+        PgError::Query(cause) => {
+            let io = cause.source().is_some_and(|s| s.is::<std::io::Error>());
+            is_unreachable(cause.is_closed() || io, cause.code())
+        }
+        PgError::OutOfRange(_) | PgError::OldSchema => false,
+    };
+    if unavailable {
+        SnapshotError::Unavailable(error)
+    } else {
+        SnapshotError::Internal(error)
+    }
 }
 
 /// Abre una conexión y la atiende en una tarea de tokio.
@@ -292,12 +323,8 @@ impl PgSnapshots {
             client: connect(url).await?,
         })
     }
-}
 
-impl SnapshotSource for PgSnapshots {
-    type Error = PgError;
-
-    async fn totals(&self) -> Result<Vec<ProvinceTotals>, PgError> {
+    async fn read(&self) -> Result<Vec<ProvinceTotals>, PgError> {
         self.client
             .query(SELECT_TOTALS, &[])
             .await?
@@ -319,6 +346,14 @@ impl SnapshotSource for PgSnapshots {
                 .and_then(ProvinceTotals::try_from)
             })
             .collect()
+    }
+}
+
+impl SnapshotSource for PgSnapshots {
+    type Error = PgError;
+
+    async fn totals(&self) -> Result<Vec<ProvinceTotals>, SnapshotError<PgError>> {
+        self.read().await.map_err(snapshot_error)
     }
 }
 
@@ -390,6 +425,35 @@ mod tests {
             acronyms: vec!["AAA".to_owned(), "BBB".to_owned()],
             votes: vec![60, 40],
         }
+    }
+
+    #[test]
+    fn only_access_failures_are_unreachable() {
+        [
+            ("closed connection", true, None, true),
+            ("connection failure", false, Some("08006"), true),
+            ("too many connections", false, Some("53300"), true),
+            ("admin shutdown", false, Some("57P01"), true),
+            ("statement timeout", false, Some("57014"), true),
+            ("undefined table", false, Some("42P01"), false),
+            ("check violation", false, Some("23514"), false),
+            ("decoding, without SQLSTATE", false, None, false),
+        ]
+        .into_iter()
+        .for_each(|(case, disconnected, code, expected)| {
+            let code = code.map(SqlState::from_code);
+            assert_eq!(
+                is_unreachable(disconnected, code.as_ref()),
+                expected,
+                "{case}"
+            );
+        });
+    }
+
+    #[test]
+    fn a_row_out_of_range_is_an_internal_error() {
+        let error = snapshot_error(PgError::OutOfRange("51".to_owned()));
+        assert!(matches!(error, SnapshotError::Internal(_)), "{error:?}");
     }
 
     #[test]

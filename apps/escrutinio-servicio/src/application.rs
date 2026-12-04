@@ -48,17 +48,33 @@ pub trait DeadLetters {
     ) -> impl Future<Output = Result<(), Self::Error>> + Send;
 }
 
+/// Por qué no se pueden consultar los snapshots, en términos de la aplicación. La causa es el error
+/// del adaptador, que decide la variante.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum SnapshotError<E: Error + 'static> {
+    /// El almacén no está accesible: puede pasarse.
+    #[error("no se puede acceder a los datos")]
+    Unavailable(#[source] E),
+    /// Cualquier otro fallo: reintentar no lo arregla.
+    #[error("falló la lectura de los datos")]
+    Internal(#[source] E),
+}
+
 /// De donde se leen los snapshots.
 pub trait SnapshotSource {
     type Error: Error + Send + Sync + 'static;
 
     /// Lo acumulado de las provincias que tienen alguna mesa, válida o rechazada.
-    fn totals(&self) -> impl Future<Output = Result<Vec<ProvinceTotals>, Self::Error>> + Send;
+    fn totals(
+        &self,
+    ) -> impl Future<Output = Result<Vec<ProvinceTotals>, SnapshotError<Self::Error>>> + Send;
 }
 
 /// Consultar los snapshots: las 52 circunscripciones y el total, con todo calculado, para que quien
 /// los pinte no sume ni compare nada.
-pub async fn snapshots<S: SnapshotSource>(source: &S) -> Result<Snapshots, S::Error> {
+pub async fn snapshots<S: SnapshotSource>(
+    source: &S,
+) -> Result<Snapshots, SnapshotError<S::Error>> {
     source.totals().await.map(build_snapshots)
 }
 
@@ -177,7 +193,7 @@ pub(crate) mod fakes {
 
     use super::*;
 
-    #[derive(Debug, PartialEq, Eq)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Down;
 
     impl fmt::Display for Down {
@@ -259,13 +275,13 @@ pub(crate) mod fakes {
     }
 
     /// Devuelve siempre los mismos totales, o falla.
-    pub struct FakeSnapshots(pub Result<Vec<ProvinceTotals>, ()>);
+    pub struct FakeSnapshots(pub Result<Vec<ProvinceTotals>, SnapshotError<Down>>);
 
     impl SnapshotSource for FakeSnapshots {
         type Error = Down;
 
-        async fn totals(&self) -> Result<Vec<ProvinceTotals>, Down> {
-            self.0.clone().map_err(|()| Down)
+        async fn totals(&self) -> Result<Vec<ProvinceTotals>, SnapshotError<Down>> {
+            self.0.clone()
         }
     }
 }
@@ -351,11 +367,14 @@ mod tests {
             Some((96, 96, true))
         );
         assert_eq!(snapshots.map(|s| s.provinces.len()).ok(), Some(52));
-        assert_eq!(snapshots_error().await, Some(Down));
-    }
-
-    async fn snapshots_error() -> Option<Down> {
-        snapshots(&FakeSnapshots(Err(()))).await.err()
+        // El caso de uso no cambia el error del puerto.
+        for error in [
+            SnapshotError::Unavailable(Down),
+            SnapshotError::Internal(Down),
+        ] {
+            let result = super::snapshots(&FakeSnapshots(Err(error.clone()))).await;
+            assert_eq!(result.err(), Some(error));
+        }
     }
 
     #[tokio::test]
