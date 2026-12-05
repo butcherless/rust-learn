@@ -6,7 +6,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-      day: "monday"
+      day: "friday"
+      time: "16:00"
+      timezone: "Europe/Madrid"
     # A release must be a week old before it's proposed, so a compromised one is likely caught first.
     cooldown:
       default-days: 7
@@ -19,7 +21,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-      day: "monday"
+      day: "friday"
+      time: "16:00"
+      timezone: "Europe/Madrid"
     # A release must be a week old before it's proposed, so a compromised one is likely caught first.
     cooldown:
       default-days: 7
