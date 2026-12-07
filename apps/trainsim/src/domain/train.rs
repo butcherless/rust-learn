@@ -1,0 +1,1028 @@
+//! El tren: física, maquinista y PZB a bordo (especificación, c; COM-05 a COM-09).
+//!
+//! [`Train::tick`] es una iteración del bucle de control:
+//!
+//! 1. Atiende las órdenes de radio, descarta los duplicados por secuencia y las repite como acuse
+//!    (COM-08, TMP-04).
+//! 2. Observa: la siguiente señal si está a distancia de visibilidad, y si no lo que anunció la
+//!    anterior (COM-05); en marcha a la vista, la cola del tren de delante (COM-07).
+//! 3. Conduce: la velocidad objetivo es el mínimo de todas las restricciones ([`Train::target`])
+//!    y se integra con tracción, freno de servicio o de urgencia.
+//! 4. Detecta lo que ha cruzado: imanes de 500, 1000 y 2000 Hz según el estado real de la señal
+//!    (COM-06), y juntas, que cuentan el primer eje con la cabeza y el resto con la cola
+//!    (COM-02).
+//! 5. Vigila con la PZB ([`Pzb::supervise`]) y llama por radio en los casos de COM-09.
+//! 6. Al llegar, cierra la cuenta de sus ejes y termina (TRN-05).
+
+use super::interlocking::{AxlePulse, Passage, TrainSpec};
+use super::line::{CantonId, Line, Signal, Track};
+use super::pzb::{CURVE_500, ForcedCause, MAGNET_500, Pzb, PzbEvent};
+use super::radio::{Call, Order, OrderMessage};
+use super::rolling_stock::{Consist, TrainKind, TrainType, acceleration, effective_vmax};
+use super::signals::{Aspect, SignalState, Trackside};
+use super::train_id::{TrainNumber, label};
+use super::units::{Meters, Mps, kmh, mps};
+
+/// El maquinista conduce 5 km/h por debajo de las curvas de la PZB.
+pub const DRIVER_MARGIN_KMH: f64 = 5.0;
+/// Se detiene 40 m antes de una señal en Hp 0.
+pub const STOP_BEFORE_SIGNAL: Meters = 40.0;
+/// La marcha a la vista: 40 km/h y parada a 200 m del obstáculo.
+pub const SIGHT_KMH: f64 = 40.0;
+pub const SIGHT_GAP: Meters = 200.0;
+/// Por encima del objetivo en más de esto, frena con la deceleración de urgencia.
+pub const EMERGENCY_EXCESS_KMH: f64 = 10.0;
+/// Por debajo de esto, con objetivo 0, el tren se detiene.
+pub const STOP_SPEED: Mps = 0.3;
+/// La distancia a la señal por debajo de la cual un tren detenido está esperando ante ella.
+const WAITING_DISTANCE: Meters = 300.0;
+
+/// Lo que el maquinista y la física necesitan saber del simulador.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DriverParams {
+    /// A qué distancia ve una señal (COM-05).
+    pub signal_sighting: Meters,
+    /// A qué distancia ve la cola del tren de delante (COM-07).
+    pub obstacle_sighting: Meters,
+    /// Lo que tarda en pulsar la tecla de vigilancia (PZB-02).
+    pub reaction: f64,
+    /// Tras cuánto tiempo detenido ante un Hp 0 llama al puesto (COM-09).
+    pub waiting_call: f64,
+}
+
+impl Default for DriverParams {
+    fn default() -> DriverParams {
+        DriverParams {
+            signal_sighting: 1_000.0,
+            obstacle_sighting: 500.0,
+            reaction: 1.5,
+            waiting_call: 180.0,
+        }
+    }
+}
+
+/// Lo que el maquinista sabe de la siguiente señal antes de verla (COM-05).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Announcement {
+    /// Tras un Ks 2, tras un Hp 0 o al empezar: la siguiente está en Hp 0.
+    Hp0,
+    /// Tras un Ks 1: la siguiente no está en Hp 0, pero puede estar en Ks 2.
+    NotHp0,
+}
+
+/// El estado de conducción, por prioridad (especificación, c).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DrivingStatus {
+    /// Zwangsbremsung de 2000 Hz: espera una orden escrita.
+    AwaitingOrder,
+    Forced(ForcedCause),
+    StopOrder,
+    Sight,
+    Hp0,
+    Ks2,
+    Ks1,
+}
+
+impl DrivingStatus {
+    /// El texto de la tabla de trenes; `stopped` distingue «detenido» de «frenando».
+    pub fn text(self, stopped: bool) -> String {
+        match (self, stopped) {
+            (DrivingStatus::AwaitingOrder, _) => {
+                String::from("Zwangsbremsung 2000 Hz · espera orden")
+            }
+            (DrivingStatus::Forced(cause), _) => format!("Zwangsbremsung {}", cause.text()),
+            (DrivingStatus::StopOrder, true) => String::from("Parado por orden"),
+            (DrivingStatus::StopOrder, false) => String::from("Parando por orden"),
+            (DrivingStatus::Sight, _) => String::from("Marcha a la vista"),
+            (DrivingStatus::Hp0, true) => String::from("Detenido ante Hp 0"),
+            (DrivingStatus::Hp0, false) => String::from("Frenando ante Hp 0"),
+            (DrivingStatus::Ks2, _) => String::from("Halt erwarten"),
+            (DrivingStatus::Ks1, _) => String::from("Fahrt"),
+        }
+    }
+}
+
+/// Lo que el tren publica en cada iteración para la instrumentación y el mundo (COM-11).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Body {
+    pub number: TrainNumber,
+    pub kind: TrainKind,
+    pub track: Track,
+    pub head: Meters,
+    pub tail: Meters,
+    pub v: Mps,
+    pub status: DrivingStatus,
+    pub pzb: String,
+}
+
+/// Lo que produce una iteración.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Step {
+    /// Por cable, desde los contadores que ha cruzado (COM-02).
+    pub pulses: Vec<AxlePulse>,
+    /// Por radio (COM-08, COM-09).
+    pub calls: Vec<Call>,
+    /// Para el registro, por el canal informativo (COM-11).
+    pub notes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Train {
+    pub number: TrainNumber,
+    pub kind: TrainKind,
+    pub track: Track,
+    pub consist: Consist,
+    pub head: Meters,
+    pub v: Mps,
+    pub pzb: Pzb,
+    pub status: DrivingStatus,
+    announced: Announcement,
+    /// Pasó un Ks 2 y aún no ha visto la siguiente fuera de Hp 0: no acelera.
+    after_ks2: bool,
+    /// El cantón autorizado en marcha a la vista.
+    sight: Option<CantonId>,
+    stop_order: bool,
+    last_order: u64,
+    waiting_for: f64,
+    called_waiting: bool,
+    pub finished: bool,
+}
+
+/// La siguiente señal y la distancia hasta ella.
+#[derive(Clone, Copy, Debug)]
+struct Ahead {
+    signal: Signal,
+    distance: Meters,
+}
+
+impl Train {
+    /// El tren recién reservado: la primera señal vale Hp 0 hasta que la vea (COM-05).
+    pub fn new(spec: &TrainSpec) -> Train {
+        Train {
+            number: spec.number,
+            kind: spec.kind,
+            track: spec.track,
+            consist: spec.consist.clone(),
+            head: spec.head,
+            v: spec.speed,
+            pzb: Pzb::new(spec.kind.spec().zugart),
+            status: DrivingStatus::Hp0,
+            announced: Announcement::Hp0,
+            after_ks2: false,
+            sight: None,
+            stop_order: false,
+            last_order: 0,
+            waiting_for: 0.0,
+            called_waiting: false,
+            finished: false,
+        }
+    }
+
+    pub fn label(&self) -> String {
+        label(self.kind, self.number)
+    }
+
+    pub fn tail(&self) -> Meters {
+        self.head - self.track.direction() * self.consist.length
+    }
+
+    pub fn body(&self) -> Body {
+        Body {
+            number: self.number,
+            kind: self.kind,
+            track: self.track,
+            head: self.head,
+            tail: self.tail(),
+            v: self.v,
+            status: self.status,
+            pzb: self.pzb.summary(),
+        }
+    }
+
+    fn ahead(&self, line: &Line) -> Option<Ahead> {
+        line.canton_at(self.track, self.head)
+            .and_then(|c| line.exit_signal(self.track, c))
+            .map(|signal| Ahead {
+                signal,
+                distance: (signal.position - self.head) * self.track.direction(),
+            })
+    }
+
+    /// Atiende una orden: un duplicado solo se vuelve a repetir (TMP-04, COM-08).
+    fn receive(mut self, message: &OrderMessage, line: &Line) -> (Train, Call) {
+        let ack = Call::Ack {
+            seq: message.seq,
+            order: message.order,
+        };
+        if message.seq <= self.last_order {
+            return (self, ack);
+        }
+        self.last_order = message.seq;
+        match message.order {
+            Order::Stop => self.stop_order = true,
+            Order::Proceed => self.stop_order = false,
+            Order::WrittenOrder => {
+                if self.pzb.awaiting_order() {
+                    self.pzb = self.pzb.written_order();
+                    self.sight = line.canton_at(self.track, self.head);
+                }
+            }
+            Order::Withdraw => self.finished = true,
+        }
+        (self, ack)
+    }
+
+    /// Una iteración del bucle de control de `dt` segundos.
+    pub fn tick(
+        self,
+        line: &Line,
+        params: &DriverParams,
+        dt: f64,
+        orders: &[OrderMessage],
+        trackside: &Trackside,
+        tail_ahead: Option<Meters>,
+    ) -> (Train, Step) {
+        let (mut train, acks) =
+            orders
+                .iter()
+                .fold((self, Vec::new()), |(train, mut calls), message| {
+                    let (train, ack) = train.receive(message, line);
+                    calls.push(ack);
+                    (train, calls)
+                });
+        let mut step = Step {
+            calls: acks,
+            ..Step::default()
+        };
+        if train.finished {
+            step.calls.push(Call::Left { pk: train.head });
+            step.notes
+                .push(format!("{} retirado de la línea", train.label()));
+            return (train, step);
+        }
+        let spec = train.kind.spec();
+        let dir = train.track.direction();
+
+        // Observar (COM-05, COM-07).
+        let ahead = train.ahead(line);
+        let seen = ahead
+            .filter(|a| a.distance <= params.signal_sighting)
+            .map(|a| trackside.signal(train.track, a.signal.protects));
+        if seen.is_some_and(|s| s.aspect != Aspect::Hp0) {
+            train.after_ks2 = false;
+        }
+        let gap = tail_ahead
+            .map(|tail| ((tail - train.head) * dir).max(0.0))
+            .filter(|&gap| gap <= params.obstacle_sighting);
+
+        // Conducir.
+        let target = train.target(&spec, ahead, seen, gap);
+        let excess = train.v > target + mps(EMERGENCY_EXCESS_KMH);
+        let deceleration = if train.pzb.forced.is_some() || excess {
+            spec.emergency_brake
+        } else {
+            spec.service_brake
+        };
+        let v = if train.v < target {
+            (train.v + acceleration(&spec, &train.consist, train.v) * dt).min(target)
+        } else {
+            (train.v - deceleration * dt).max(target)
+        };
+        let v = if target == 0.0 && v < STOP_SPEED {
+            0.0
+        } else {
+            v
+        };
+        let terminus = line.terminus(train.track).map_or(line.end(), |s| s.pk);
+        let moved = train.head + dir * v * dt;
+        let arrived = (moved - terminus) * dir >= 0.0;
+        let head = if arrived { terminus } else { moved };
+        let (before, before_tail) = (train.head, train.tail());
+        let was_stopped = train.v == 0.0;
+        train.head = head;
+        train.v = v;
+        let crossed = |p: Meters| (p - before) * dir > 0.0 && (p - head) * dir <= 0.0;
+
+        // Imanes (COM-06, PZB-01, PZB-04, PZB-05, PZB-08).
+        if let Some(a) = ahead {
+            let actual = trackside.signal(train.track, a.signal.protects);
+            if crossed(a.signal.position - dir * MAGNET_500) && actual.aspect == Aspect::Hp0 {
+                train.pzb = train.pzb.influence_500();
+            }
+            if crossed(a.signal.position) {
+                train = train.pass_signal(actual, a.signal.protects, line, &mut step);
+            }
+        }
+
+        // Juntas (COM-02) y fin de la marcha a la vista.
+        let axles = train.consist.axles;
+        for j in line.crossed_junctions(train.track, before, head) {
+            step.pulses.push(AxlePulse {
+                track: train.track,
+                junction: j,
+                axles: 1,
+                passage: Passage::First,
+            });
+            let (_, entered) = line.junction_cantons(train.track, j);
+            if let Some(a) = train.sight.filter(|&a| entered.is_some_and(|c| c != a)) {
+                train.sight = None;
+                train.pzb = train.pzb.end_befehl();
+                step.notes.push(format!(
+                    "{}: fin de la marcha a la vista tras {}",
+                    train.label(),
+                    line.canton_name(a)
+                ));
+            }
+        }
+        let tail = train.tail();
+        let rest = |j| AxlePulse {
+            track: train.track,
+            junction: j,
+            axles: axles.saturating_sub(1),
+            passage: Passage::Rest,
+        };
+        step.pulses.extend(
+            line.crossed_junctions(train.track, before_tail, tail)
+                .into_iter()
+                .map(rest),
+        );
+
+        // Vigilar (PZB-02, PZB-03, PZB-06, PZB-07).
+        let next_clear = train
+            .ahead(line)
+            .filter(|a| a.distance <= params.signal_sighting)
+            .is_some_and(|a| {
+                trackside.signal(train.track, a.signal.protects).aspect != Aspect::Hp0
+            });
+        let (pzb, event) =
+            train
+                .pzb
+                .supervise(v, dt, (head - before).abs(), next_clear, params.reaction);
+        train.pzb = pzb;
+        let canton = line.canton_at(train.track, train.head);
+        match event {
+            Some(PzbEvent::Forced {
+                cause,
+                v_kmh,
+                limit_kmh,
+            }) => {
+                step.calls.push(Call::Forced { cause, canton });
+                if cause == ForcedCause::Magnet2000 {
+                    step.calls.push(Call::RequestWrittenOrder { canton });
+                }
+                step.notes.push(format!(
+                    "{}: Zwangsbremsung por {} a {v_kmh:.0} km/h (límite {limit_kmh:.0})",
+                    train.label(),
+                    cause.text()
+                ));
+            }
+            Some(PzbEvent::Released) => step.notes.push(format!(
+                "{}: Zwangsbremsung liberada (Freitaste)",
+                train.label()
+            )),
+            None => {}
+        }
+
+        // Estado, paradas y llamadas (COM-09).
+        let seen_now = train
+            .ahead(line)
+            .filter(|a| a.distance <= params.signal_sighting)
+            .map(|a| trackside.signal(train.track, a.signal.protects));
+        train.status = train.status_for(seen_now, train.ahead(line).is_some());
+        let name = canton.map_or_else(String::new, |c| line.canton_name(c));
+        if v == 0.0 && !was_stopped {
+            step.notes.push(format!(
+                "{} detenido en {name}: {}",
+                train.label(),
+                train.status.text(true)
+            ));
+        } else if v > 0.0 && was_stopped {
+            step.notes
+                .push(format!("{} reanuda la marcha en {name}", train.label()));
+        }
+        let waiting = v == 0.0
+            && train.status == DrivingStatus::Hp0
+            && train
+                .ahead(line)
+                .is_some_and(|a| a.distance <= WAITING_DISTANCE);
+        train.waiting_for = if waiting { train.waiting_for + dt } else { 0.0 };
+        if !waiting {
+            train.called_waiting = false;
+        } else if train.waiting_for >= params.waiting_call && !train.called_waiting {
+            train.called_waiting = true;
+            step.calls.push(Call::WaitingAtSignal { canton });
+        }
+
+        // Llegada (TRN-05).
+        if arrived {
+            step.pulses.extend(
+                line.crossed_junctions(train.track, train.tail(), train.head)
+                    .into_iter()
+                    .map(rest),
+            );
+            let station = line.terminus(train.track).map_or("?", |s| s.code);
+            step.calls.push(Call::Arrived { station });
+            step.notes
+                .push(format!("{} llega a {station}", train.label()));
+            train.finished = true;
+        }
+        (train, step)
+    }
+
+    /// Pasa una señal con su estado real: 1000 Hz en Ks 2, tecla de orden con Zs 1,
+    /// Zwangsbremsung de 2000 Hz en Hp 0 sin ella; y aprende lo que anuncia (COM-05, COM-06).
+    fn pass_signal(
+        mut self,
+        actual: SignalState,
+        protects: CantonId,
+        line: &Line,
+        step: &mut Step,
+    ) -> Train {
+        self.pzb = self.pzb.signal_passed();
+        match actual.aspect {
+            Aspect::Ks1 => {
+                self.announced = Announcement::NotHp0;
+                self.after_ks2 = false;
+            }
+            Aspect::Ks2 => {
+                self.pzb = self.pzb.influence_1000();
+                self.announced = Announcement::Hp0;
+                self.after_ks2 = true;
+            }
+            Aspect::Hp0 if actual.zs1 => {
+                self.pzb = self.pzb.befehl();
+                self.announced = Announcement::Hp0;
+                self.sight = Some(protects);
+                step.notes.push(format!(
+                    "{} rebasa con Zs 1 la señal de {}: marcha a la vista",
+                    self.label(),
+                    line.canton_name(protects)
+                ));
+            }
+            Aspect::Hp0 => {
+                let (pzb, event) = self.pzb.influence_2000(self.v);
+                self.pzb = pzb;
+                self.announced = Announcement::Hp0;
+                let PzbEvent::Forced { cause, v_kmh, .. } = event else {
+                    return self;
+                };
+                let canton = Some(protects);
+                step.calls.push(Call::Forced { cause, canton });
+                step.calls.push(Call::RequestWrittenOrder { canton });
+                step.notes.push(format!(
+                    "{} rebasa en Hp 0 la señal de {} a {v_kmh:.0} km/h: Zwangsbremsung 2000 Hz",
+                    self.label(),
+                    line.canton_name(protects)
+                ));
+            }
+        }
+        self
+    }
+
+    /// El aspecto con el que conduce: el que ve o, si no lo ve, el anunciado; tras un Ks 1, como
+    /// ante un Ks 2 (COM-05).
+    fn expected(&self, seen: Option<SignalState>) -> SignalState {
+        seen.unwrap_or(SignalState {
+            aspect: match self.announced {
+                Announcement::Hp0 => Aspect::Hp0,
+                Announcement::NotHp0 => Aspect::Ks2,
+            },
+            zs1: false,
+        })
+    }
+
+    fn status_for(&self, seen: Option<SignalState>, has_signal: bool) -> DrivingStatus {
+        let expected = self.expected(seen);
+        if self.pzb.awaiting_order() {
+            DrivingStatus::AwaitingOrder
+        } else if let Some(forced) = self.pzb.forced {
+            DrivingStatus::Forced(forced.cause)
+        } else if self.stop_order {
+            DrivingStatus::StopOrder
+        } else if self.sight.is_some() || (expected.aspect == Aspect::Hp0 && expected.zs1) {
+            DrivingStatus::Sight
+        } else if !has_signal {
+            DrivingStatus::Ks1
+        } else {
+            match (seen.map(|s| s.aspect), self.announced) {
+                (Some(Aspect::Ks1), _) | (None, Announcement::NotHp0) => DrivingStatus::Ks1,
+                (Some(Aspect::Ks2), _) => DrivingStatus::Ks2,
+                (Some(Aspect::Hp0), _) | (None, Announcement::Hp0) => DrivingStatus::Hp0,
+            }
+        }
+    }
+
+    /// La velocidad objetivo: el mínimo de todas las restricciones (especificación, c).
+    fn target(
+        &self,
+        spec: &TrainType,
+        ahead: Option<Ahead>,
+        seen: Option<SignalState>,
+        gap: Option<Meters>,
+    ) -> Mps {
+        if self.pzb.forced.is_some() || self.stop_order {
+            return 0.0;
+        }
+        let b = spec.service_brake;
+        let margin = DRIVER_MARGIN_KMH;
+        // curva(vt, d) = √(vt² + 2·b·d), con vt en km/h.
+        let curve =
+            |vt_kmh: f64, d: Meters| (mps(vt_kmh.max(0.0)).powi(2) + 2.0 * b * d.max(0.0)).sqrt();
+        let c1000 = spec.zugart.curve_1000();
+        let c500 = spec.zugart.curve_500();
+        let expected = self.expected(seen);
+        let signal = ahead.map(|a| {
+            let d = a.distance;
+            let approach_500 = if d > MAGNET_500 {
+                curve(c500.from - margin, d - MAGNET_500)
+                    .min(curve(c500.to - margin, d - (MAGNET_500 - CURVE_500)))
+            } else {
+                f64::INFINITY
+            };
+            match expected.aspect {
+                Aspect::Ks1 => f64::INFINITY,
+                Aspect::Ks2 => {
+                    // Llegar a la señal a vm para seguir bajo la curva de 1000 Hz.
+                    let vm = if 3.6 * b >= (c1000.from - c1000.to) / c1000.seconds {
+                        c1000.from - margin
+                    } else {
+                        c1000.to - margin + 3.6 * b * c1000.seconds
+                    };
+                    curve(vm, d)
+                }
+                Aspect::Hp0 if expected.zs1 => curve(SIGHT_KMH, d).min(approach_500),
+                Aspect::Hp0 => curve(0.0, d - STOP_BEFORE_SIGNAL).min(approach_500),
+            }
+        });
+        let m1000 = self.pzb.m1000.map(|m| {
+            if m.restrictive {
+                mps(40.0)
+            } else if m.elapsed < c1000.seconds {
+                let limit = self.pzb.limit_1000().unwrap_or(c1000.to);
+                mps((limit - margin).min(c1000.to - margin + 3.6 * b * (c1000.seconds - m.elapsed)))
+            } else {
+                mps(c1000.to - margin)
+            }
+        });
+        let m500 = self.pzb.m500.map(|m| {
+            if m.restrictive {
+                mps(20.0)
+            } else {
+                let limit = mps(self.pzb.limit_500().unwrap_or(c500.to) - margin);
+                if m.distance < CURVE_500 {
+                    limit.min(curve(c500.to - margin, CURVE_500 - m.distance))
+                } else {
+                    limit
+                }
+            }
+        });
+        let sight = (self.sight.is_some() || self.pzb.befehl).then(|| {
+            gap.map_or(mps(SIGHT_KMH), |g| {
+                mps(SIGHT_KMH).min(curve(0.0, g - SIGHT_GAP))
+            })
+        });
+        let target = [Some(effective_vmax(spec)), signal, m1000, m500, sight]
+            .into_iter()
+            .flatten()
+            .fold(f64::INFINITY, f64::min);
+        if self.after_ks2 && expected.aspect == Aspect::Hp0 {
+            target.min(self.v)
+        } else {
+            target
+        }
+    }
+}
+
+/// La velocidad de un tren en km/h, redondeada, para la pantalla.
+pub fn speed_kmh(v: Mps) -> f64 {
+    kmh(v).round()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::interlocking::{Command, Input, Interlocking, Output};
+    use crate::domain::line::JunctionId;
+    use crate::domain::line::fixtures::line;
+    use crate::domain::rolling_stock::{DEFAULT_GRADE, consist};
+    use crate::domain::signals::DARK;
+    use jiff::Timestamp;
+    use std::sync::Arc;
+
+    const DT: f64 = 0.2;
+
+    fn spec(kind: TrainKind, track: Track, head: Meters, speed_kmh: f64) -> TrainSpec {
+        TrainSpec {
+            number: TrainNumber(if track == Track::V1 { 101 } else { 102 }),
+            kind,
+            track,
+            consist: consist(kind, DEFAULT_GRADE),
+            head,
+            speed: mps(speed_kmh),
+        }
+    }
+
+    fn clear(line: &Line) -> Trackside {
+        Interlocking::new(Arc::new(line.clone())).trackside()
+    }
+
+    /// Una vía con todas las señales en Ks 1 salvo las indicadas.
+    fn trackside(line: &Line, overrides: &[(Track, usize, SignalState)]) -> Trackside {
+        let n = line.cantons().len();
+        let mut tracks = [
+            vec![
+                SignalState {
+                    aspect: Aspect::Ks1,
+                    zs1: false
+                };
+                n
+            ],
+            vec![
+                SignalState {
+                    aspect: Aspect::Ks1,
+                    zs1: false
+                };
+                n
+            ],
+        ];
+        overrides
+            .iter()
+            .for_each(|&(track, b, s)| tracks[track.index()][b] = s);
+        Trackside::new(tracks)
+    }
+
+    fn hp0(zs1: bool) -> SignalState {
+        SignalState {
+            aspect: Aspect::Hp0,
+            zs1,
+        }
+    }
+
+    /// Hace correr un tren `seconds` con una vía fija, y junta lo que produce.
+    fn run(train: Train, line: &Line, side: &Trackside, seconds: f64) -> (Train, Step) {
+        let params = DriverParams::default();
+        let steps = (seconds / DT).round() as usize;
+        (0..steps).fold((train, Step::default()), |(train, mut all), _| {
+            if train.finished {
+                return (train, all);
+            }
+            let (train, step) = train.tick(line, &params, DT, &[], side, None);
+            all.pulses.extend(step.pulses);
+            all.calls.extend(step.calls);
+            all.notes.extend(step.notes);
+            (train, all)
+        })
+    }
+
+    #[test]
+    fn accelerates_to_the_line_maximum_on_a_clear_line() {
+        let line = line();
+        let train = Train::new(&spec(TrainKind::Intercity, Track::V1, 314.5, 60.0));
+        let (train, step) = run(train, &line, &clear(&line), 180.0);
+        assert!(
+            (speed_kmh(train.v) - 160.0).abs() < 1e-9,
+            "{}",
+            kmh(train.v)
+        );
+        assert_eq!(train.status, DrivingStatus::Ks1);
+        assert!(step.calls.is_empty());
+        assert!(step.pulses.iter().all(|p| p.track == Track::V1));
+        let firsts = step
+            .pulses
+            .iter()
+            .filter(|p| p.passage == Passage::First)
+            .count();
+        let rests = step
+            .pulses
+            .iter()
+            .filter(|p| p.passage == Passage::Rest)
+            .count();
+        assert!(firsts >= rests && firsts - rests <= 1, "{firsts} / {rests}");
+        assert!(
+            step.pulses
+                .iter()
+                .filter(|p| p.passage == Passage::Rest)
+                .all(|p| p.axles == 47)
+        );
+    }
+
+    #[test]
+    fn com_05_the_first_signal_counts_as_hp0_until_the_driver_sees_it() {
+        let line = line();
+        let train = Train::new(&spec(TrainKind::Intercity, Track::V1, 314.5, 0.0));
+        assert_eq!(train.status, DrivingStatus::Hp0);
+        let side = trackside(&line, &[(Track::V1, 1, hp0(false))]);
+        let (train, step) = run(train, &line, &side, 300.0);
+        assert_eq!(train.v, 0.0);
+        let gap = 2_500.0 - train.head;
+        assert!(
+            (35.0..=45.0).contains(&gap),
+            "se detiene a {gap} m de la señal"
+        );
+        assert_eq!(train.status, DrivingStatus::Hp0);
+        assert!(
+            step.notes
+                .iter()
+                .any(|n| n == "IC 101 detenido en MPA–ARJ C01: Detenido ante Hp 0"),
+            "{:?}",
+            step.notes
+        );
+        assert!(train.pzb.m500.is_some_and(|m| m.restrictive));
+        assert!(step.calls.iter().all(|c| !matches!(c, Call::Forced { .. })));
+    }
+
+    #[test]
+    fn com_09_a_driver_waiting_at_hp0_calls_once() {
+        let line = line();
+        let train = Train::new(&spec(TrainKind::Regional, Track::V2, 2_600.0, 0.0));
+        let side = trackside(&line, &[(Track::V2, 0, hp0(false))]);
+        let (_, step) = run(train, &line, &side, 400.0);
+        let calls: Vec<&Call> = step
+            .calls
+            .iter()
+            .filter(|c| matches!(c, Call::WaitingAtSignal { .. }))
+            .collect();
+        assert_eq!(
+            calls,
+            vec![&Call::WaitingAtSignal {
+                canton: Some(CantonId(1))
+            }]
+        );
+    }
+
+    #[test]
+    fn pzb_01_a_ks2_starts_the_1000_hz_monitor_and_the_train_stops_at_the_next_hp0() {
+        let line = line();
+        let train = Train::new(&spec(TrainKind::Intercity, Track::V1, 314.5, 0.0));
+        let ks2 = SignalState {
+            aspect: Aspect::Ks2,
+            zs1: false,
+        };
+        let side = trackside(&line, &[(Track::V1, 2, ks2), (Track::V1, 3, hp0(false))]);
+        let (train, step) = run(train, &line, &side, 400.0);
+        assert_eq!(train.v, 0.0);
+        let gap = 7_500.0 - train.head;
+        assert!((35.0..=45.0).contains(&gap), "{gap}");
+        assert!(
+            step.calls.iter().all(|c| !matches!(c, Call::Forced { .. })),
+            "{:?}",
+            step.notes
+        );
+    }
+
+    #[test]
+    fn com_06_a_signal_that_drops_to_hp0_too_late_brakes_the_train_at_2000_hz() {
+        let line = line();
+        let train = Train::new(&spec(TrainKind::Intercity, Track::V1, 1_900.0, 160.0));
+        let train = Train {
+            announced: Announcement::NotHp0,
+            ..train
+        };
+        let (train, _) = run(train, &line, &clear(&line), 0.2);
+        let (train, step) = run(
+            train,
+            &line,
+            &trackside(&line, &[(Track::V1, 1, hp0(false))]),
+            60.0,
+        );
+        assert!(train.pzb.awaiting_order());
+        assert_eq!(train.status, DrivingStatus::AwaitingOrder);
+        assert_eq!(train.v, 0.0);
+        assert!(step.calls.contains(&Call::RequestWrittenOrder {
+            canton: Some(CantonId(1))
+        }));
+        assert!(
+            step.notes
+                .iter()
+                .any(|n| n.starts_with("IC 101 rebasa en Hp 0 la señal de MPA–ARJ C02")),
+            "{:?}",
+            step.notes
+        );
+        let written = OrderMessage {
+            seq: 1,
+            order: Order::WrittenOrder,
+        };
+        let (train, step) = train.tick(
+            &line,
+            &DriverParams::default(),
+            DT,
+            &[written],
+            &clear(&line),
+            None,
+        );
+        assert_eq!(
+            step.calls[0],
+            Call::Ack {
+                seq: 1,
+                order: Order::WrittenOrder
+            }
+        );
+        assert!(!train.pzb.awaiting_order());
+        assert_eq!(train.status, DrivingStatus::Sight);
+        let (train, step) = run(train, &line, &clear(&line), 400.0);
+        assert!(
+            train.sight.is_none(),
+            "la marcha a la vista acaba en el cantón siguiente"
+        );
+        assert!(
+            step.notes
+                .iter()
+                .any(|n| n == "IC 101: fin de la marcha a la vista tras MPA–ARJ C02")
+        );
+    }
+
+    #[test]
+    fn pzb_08_with_zs1_the_train_passes_hp0_at_sight_speed() {
+        let line = line();
+        let train = Train::new(&spec(TrainKind::Regional, Track::V1, 1_000.0, 100.0));
+        let side = trackside(&line, &[(Track::V1, 1, hp0(true))]);
+        let (train, step) = run(train, &line, &side, 90.0);
+        assert!(train.head > 2_500.0, "{}", train.head);
+        assert!(kmh(train.v) <= 40.5, "{}", kmh(train.v));
+        assert_eq!(train.status, DrivingStatus::Sight);
+        assert!(train.pzb.befehl);
+        assert!(
+            step.calls.iter().all(|c| !matches!(c, Call::Forced { .. })),
+            "{:?}",
+            step.notes
+        );
+        assert!(
+            step.notes
+                .iter()
+                .any(|n| n == "RE 101 rebasa con Zs 1 la señal de MPA–ARJ C02: marcha a la vista")
+        );
+    }
+
+    #[test]
+    fn com_07_in_sight_running_the_driver_stops_200_m_behind_the_train_ahead() {
+        let line = line();
+        let train = Train {
+            sight: Some(CantonId(1)),
+            ..Train::new(&spec(TrainKind::Regional, Track::V1, 2_600.0, 40.0))
+        };
+        let params = DriverParams::default();
+        let side = clear(&line);
+        let tail_ahead = 3_400.0;
+        let (train, _) = (0..1_000).fold((train, Step::default()), |(t, s), _| {
+            let (t, _) = t.tick(&line, &params, DT, &[], &side, Some(tail_ahead));
+            (t, s)
+        });
+        assert_eq!(train.v, 0.0);
+        let gap = tail_ahead - train.head;
+        assert!((195.0..=205.0).contains(&gap), "{gap}");
+    }
+
+    #[test]
+    fn com_08_orders_are_acknowledged_and_duplicates_only_repeated() {
+        let line = line();
+        let side = clear(&line);
+        let params = DriverParams::default();
+        let train = Train::new(&spec(TrainKind::Alvia, Track::V1, 30_000.0, 100.0));
+        let stop = OrderMessage {
+            seq: 7,
+            order: Order::Stop,
+        };
+        let (train, step) = train.tick(&line, &params, DT, &[stop], &side, None);
+        assert_eq!(
+            step.calls,
+            vec![Call::Ack {
+                seq: 7,
+                order: Order::Stop
+            }]
+        );
+        assert_eq!(train.status, DrivingStatus::StopOrder);
+        let (train, step) = run(train, &line, &side, 60.0);
+        assert_eq!(train.v, 0.0);
+        assert!(step.notes.iter().any(|n| n.ends_with("Parado por orden")));
+        let proceed = OrderMessage {
+            seq: 8,
+            order: Order::Proceed,
+        };
+        let (train, step) = train.tick(&line, &params, DT, &[proceed, stop], &side, None);
+        assert!(
+            !train.stop_order,
+            "la parada repetida no se ejecuta otra vez"
+        );
+        assert!(train.v > 0.0);
+        assert!(
+            step.notes
+                .iter()
+                .any(|n| n.starts_with("AV 101 reanuda la marcha"))
+        );
+    }
+
+    #[test]
+    fn com_10_a_withdrawn_train_leaves_without_counting_its_axles() {
+        let line = line();
+        let train = Train::new(&spec(TrainKind::Coal, Track::V2, 100_000.0, 50.0));
+        let withdraw = OrderMessage {
+            seq: 1,
+            order: Order::Withdraw,
+        };
+        let (train, step) = train.tick(
+            &line,
+            &DriverParams::default(),
+            DT,
+            &[withdraw],
+            &clear(&line),
+            None,
+        );
+        assert!(train.finished);
+        assert!(step.pulses.is_empty());
+        assert_eq!(
+            step.calls,
+            vec![
+                Call::Ack {
+                    seq: 1,
+                    order: Order::Withdraw
+                },
+                Call::Left { pk: 100_000.0 }
+            ]
+        );
+        assert_eq!(
+            step.notes,
+            vec![String::from("CAR 102 retirado de la línea")]
+        );
+    }
+
+    #[test]
+    fn trn_05_arriving_closes_the_count_and_ends_the_train() {
+        let line = line();
+        let train = Train::new(&spec(TrainKind::Regional, Track::V2, 1_000.0, 100.0));
+        let (train, step) = run(train, &line, &clear(&line), 120.0);
+        assert!(train.finished);
+        assert_eq!(train.head, 0.0);
+        assert!(step.calls.contains(&Call::Arrived { station: "MPA" }));
+        let last: Vec<&AxlePulse> = step
+            .pulses
+            .iter()
+            .filter(|p| p.junction == JunctionId(0))
+            .collect();
+        assert_eq!(last.len(), 2, "primer eje y resto en la junta del extremo");
+        assert_eq!(last[1].axles, 9);
+    }
+
+    #[test]
+    fn com_04_a_dark_line_stops_every_train() {
+        let line = line();
+        let train = Train::new(&spec(TrainKind::Coal, Track::V1, 400.0, 0.0));
+        let (train, _) = run(train, &line, &Trackside::dark(), 400.0);
+        assert_eq!(train.v, 0.0);
+        assert!(train.head < 2_500.0 - 35.0);
+        assert_eq!(Trackside::dark().signal(Track::V1, CantonId(1)), DARK);
+    }
+
+    #[test]
+    fn the_interlocking_and_the_train_agree_on_the_axle_count() {
+        let line = line();
+        let il = Interlocking::new(Arc::new(line.clone()));
+        let (il, out) = il.handle(
+            Input::Command(Command::Insert {
+                track: Track::V1,
+                canton: CantonId(3),
+                kind: TrainKind::Containers,
+                grade: DEFAULT_GRADE,
+            }),
+            Timestamp::UNIX_EPOCH,
+        );
+        let Some(Output::Spawn(spec)) = out.first() else {
+            panic!("{out:?}");
+        };
+        let train = Train::new(spec);
+        let (_, step) = run(train, &line, &clear(&line), 600.0);
+        let il = step.pulses.into_iter().fold(il, |il, p| {
+            il.handle(Input::Axle(p), Timestamp::UNIX_EPOCH).0
+        });
+        let ctc = il.ctc();
+        assert_eq!(ctc.tracks[0].occupied.iter().filter(|&&o| o).count(), 1);
+        let head = ctc.trains[0]
+            .head_canton
+            .expect("su cabeza está en la línea");
+        assert!(ctc.tracks[0].occupied[head.0]);
+    }
+
+    #[test]
+    fn each_status_has_its_text() {
+        assert_eq!(
+            [
+                DrivingStatus::AwaitingOrder.text(true),
+                DrivingStatus::Forced(ForcedCause::Curve500).text(true),
+                DrivingStatus::StopOrder.text(false),
+                DrivingStatus::Sight.text(true),
+                DrivingStatus::Hp0.text(false),
+                DrivingStatus::Ks2.text(false),
+                DrivingStatus::Ks1.text(false),
+            ],
+            [
+                "Zwangsbremsung 2000 Hz · espera orden",
+                "Zwangsbremsung 500 Hz",
+                "Parando por orden",
+                "Marcha a la vista",
+                "Frenando ante Hp 0",
+                "Halt erwarten",
+                "Fahrt",
+            ]
+            .map(String::from)
+        );
+    }
+}
