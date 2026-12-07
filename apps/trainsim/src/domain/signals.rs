@@ -1,6 +1,8 @@
 //! Las señales como estado en la vía (COM-04): el enclavamiento las escribe y los trenes las ven
 //! a distancia de visibilidad (COM-05) o al cruzar sus imanes (COM-06).
 
+use std::fmt;
+
 use serde::Serialize;
 
 use super::line::{CantonId, Track};
@@ -17,13 +19,14 @@ pub enum Aspect {
     Ks1,
 }
 
-impl Aspect {
-    pub fn code(self) -> &'static str {
-        match self {
+/// Como se lee en el panel: `Hp 0`, `Ks 2`, `Ks 1`.
+impl fmt::Display for Aspect {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
             Aspect::Hp0 => "Hp 0",
             Aspect::Ks2 => "Ks 2",
             Aspect::Ks1 => "Ks 1",
-        }
+        })
     }
 }
 
@@ -85,7 +88,7 @@ mod tests {
         assert_eq!(lit.signal(Track::V1, CantonId(0)).aspect, Aspect::Ks1);
         assert_eq!(lit.signal(Track::V2, CantonId(0)), DARK);
         assert_eq!(
-            [Aspect::Hp0, Aspect::Ks2, Aspect::Ks1].map(Aspect::code),
+            [Aspect::Hp0, Aspect::Ks2, Aspect::Ks1].map(|a| a.to_string()),
             ["Hp 0", "Ks 2", "Ks 1"]
         );
     }

@@ -249,10 +249,10 @@ impl Post {
             }
             PostInput::Call { number, call } => self.call(number, call, line, now),
             PostInput::Unreachable { number, seq } => {
-                let order = self.pending.remove(&seq).map(|p| p.order.text());
+                let order = self.pending.remove(&seq).map(|p| p.order);
                 let text = format!(
                     "{} rechazada: {} no está registrado en la radio",
-                    order.unwrap_or("orden"),
+                    order.map_or_else(|| String::from("orden"), |o| o.to_string()),
                     self.label(number)
                 );
                 self.record(LogEntry::warning(now, text));
@@ -311,7 +311,7 @@ impl Post {
                         sent_at: now,
                     },
                 );
-                let text = format!("Radio a {}: {}", self.label(number), order.text());
+                let text = format!("Radio a {}: {}", self.label(number), order);
                 self.record(LogEntry::info(now, text));
                 vec![PostOutput::Radio {
                     number,
@@ -363,7 +363,7 @@ impl Post {
         match call {
             Call::Ack { seq, order } => {
                 if self.pending.remove(&seq).is_some() {
-                    let text = format!("{label} repite: {}", order.text());
+                    let text = format!("{label} repite: {}", order);
                     self.record(LogEntry::info(now, text));
                 }
                 Vec::new()
@@ -371,7 +371,7 @@ impl Post {
             Call::Forced { cause, canton } => {
                 let text = format!(
                     "{label} llama: Zwangsbremsung por {} en {}",
-                    cause.text(),
+                    cause,
                     place(canton)
                 );
                 self.record(LogEntry::error(now, text));
@@ -425,7 +425,7 @@ impl Post {
         for (seq, p) in late {
             let label = self.label(p.number);
             self.pending.insert(seq, Pending { sent_at: now, ..p });
-            let text = format!("{label} sin acuse: se repite la {}", p.order.text());
+            let text = format!("{label} sin acuse: se repite la {}", p.order);
             self.record(LogEntry::warning(now, text));
             out.push(PostOutput::Radio {
                 number: p.number,

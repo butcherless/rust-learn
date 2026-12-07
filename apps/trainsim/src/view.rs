@@ -178,7 +178,7 @@ pub struct SectionRow {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TypeRow {
     pub name: &'static str,
-    pub zugart: &'static str,
+    pub zugart: String,
     pub length: String,
     pub start: String,
     pub brake: String,
@@ -226,7 +226,7 @@ pub struct LogRow {
 
 /// El aspecto que se ve, con el Zs 1 si está encendido: `Hp 0 + Zs 1`.
 fn aspect_text(ctc: &CtcTrack, protects: CantonId) -> String {
-    let aspect = ctc.aspects[protects.0].code();
+    let aspect = ctc.aspects[protects.0];
     if ctc.zs1[protects.0] {
         format!("{aspect} + Zs 1")
     } else {
@@ -530,7 +530,7 @@ fn types(grade: Grade) -> Vec<TypeRow> {
             };
             TypeRow {
                 name: spec.name,
-                zugart: spec.zugart.letter(),
+                zugart: spec.zugart.to_string(),
                 length: meters(c.length),
                 start: decimals(start),
                 brake: decimals(spec.service_brake),

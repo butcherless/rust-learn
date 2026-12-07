@@ -88,7 +88,7 @@ impl DrivingStatus {
             (DrivingStatus::AwaitingOrder, _) => {
                 String::from("Zwangsbremsung 2000 Hz · espera orden")
             }
-            (DrivingStatus::Forced(cause), _) => format!("Zwangsbremsung {}", cause.text()),
+            (DrivingStatus::Forced(cause), _) => format!("Zwangsbremsung {}", cause),
             (DrivingStatus::StopOrder, true) => String::from("Parado por orden"),
             (DrivingStatus::StopOrder, false) => String::from("Parando por orden"),
             (DrivingStatus::Sight, _) => String::from("Marcha a la vista"),
@@ -371,7 +371,7 @@ impl Train {
                 step.notes.push(format!(
                     "{}: Zwangsbremsung por {} a {v_kmh:.0} km/h (límite {limit_kmh:.0})",
                     train.label(),
-                    cause.text()
+                    cause
                 ));
             }
             Some(PzbEvent::Released) => step.notes.push(format!(

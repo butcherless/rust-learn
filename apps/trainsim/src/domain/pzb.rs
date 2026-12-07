@@ -8,6 +8,8 @@
 //!   (PZB-07), curvas superadas (PZB-06) y liberación tras 10 s detenido.
 //! - [`Pzb::limit_kmh`] es la velocidad vigilada en cada momento.
 
+use std::fmt;
+
 use super::rolling_stock::Zugart;
 use super::units::{Meters, Mps, kmh};
 
@@ -46,16 +48,17 @@ pub enum ForcedCause {
     MaxSpeed,
 }
 
-impl ForcedCause {
-    pub fn text(self) -> &'static str {
-        match self {
+/// La causa como se anota: `1000 Hz`, `falta de vigilancia`…
+impl fmt::Display for ForcedCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
             ForcedCause::Curve1000 => "1000 Hz",
             ForcedCause::Curve500 => "500 Hz",
             ForcedCause::Magnet2000 => "2000 Hz",
             ForcedCause::Vigilance => "falta de vigilancia",
             ForcedCause::Befehl => "tecla de orden",
             ForcedCause::MaxSpeed => "velocidad máxima",
-        }
+        })
     }
 }
 
@@ -354,7 +357,7 @@ impl Pzb {
         if self.forced.is_some() {
             return String::from("ZB");
         }
-        let letter = self.zugart.letter();
+        let letter = self.zugart;
         match self.limit() {
             (limit, ForcedCause::Curve1000) => format!("{letter} 1000 Hz {limit:.0}"),
             (limit, ForcedCause::Curve500) => format!("{letter} 500 Hz {limit:.0}"),
@@ -534,7 +537,7 @@ mod tests {
                 ForcedCause::Befehl,
                 ForcedCause::MaxSpeed,
             ]
-            .map(ForcedCause::text),
+            .map(|c| c.to_string()),
             [
                 "1000 Hz",
                 "500 Hz",

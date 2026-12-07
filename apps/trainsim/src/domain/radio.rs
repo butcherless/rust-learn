@@ -8,6 +8,7 @@
 //!   [`Radio::send_call`], [`Radio::due`]).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
@@ -37,14 +38,15 @@ pub enum Order {
     Withdraw,
 }
 
-impl Order {
-    pub fn text(self) -> &'static str {
-        match self {
+/// Como se anota en el registro: `orden de parada`.
+impl fmt::Display for Order {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
             Order::Stop => "orden de parada",
             Order::Proceed => "autorización de marcha",
             Order::WrittenOrder => "orden escrita",
             Order::Withdraw => "orden de retirada",
-        }
+        })
     }
 }
 
@@ -258,7 +260,7 @@ mod tests {
                 Order::WrittenOrder,
                 Order::Withdraw
             ]
-            .map(Order::text),
+            .map(|o| o.to_string()),
             [
                 "orden de parada",
                 "autorización de marcha",

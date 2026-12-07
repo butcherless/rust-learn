@@ -172,13 +172,16 @@ impl Zugart {
             },
         }
     }
+}
 
-    pub fn letter(self) -> &'static str {
-        match self {
+/// La letra: `O`, `M` o `U`.
+impl fmt::Display for Zugart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
             Zugart::O => "O",
             Zugart::M => "M",
             Zugart::U => "U",
-        }
+        })
     }
 }
 
@@ -664,15 +667,15 @@ mod tests {
     fn each_zugart_has_its_curves() {
         assert_eq!(
             [Zugart::O, Zugart::M, Zugart::U].map(|z| (
-                z.letter(),
+                z.to_string(),
                 z.vmax_kmh(),
                 z.curve_1000().seconds,
                 z.curve_500().to
             )),
             [
-                ("O", 165.0, 23.0, 45.0),
-                ("M", 125.0, 29.0, 35.0),
-                ("U", 105.0, 38.0, 25.0)
+                (String::from("O"), 165.0, 23.0, 45.0),
+                (String::from("M"), 125.0, 29.0, 35.0),
+                (String::from("U"), 105.0, 38.0, 25.0)
             ]
         );
         assert_eq!(
