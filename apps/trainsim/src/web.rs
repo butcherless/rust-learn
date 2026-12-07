@@ -446,7 +446,19 @@ mod tests {
         }
         let (status, _) = send(&handles, r#"{"orden":"volar"}"#).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Espera a que el puesto anote la última orden y el CTC vea el tren, sin dormir.
+        let settled = async {
+            let mut post = handles.watches.post.clone();
+            let mut ctc = handles.watches.ctc.clone();
+            post.wait_for(|p| p.log().any(|e| e.text == "Simulación reanudada"))
+                .await
+                .map(|_| ())?;
+            ctc.wait_for(|c| !c.trains.is_empty()).await.map(|_| ())
+        };
+        tokio::time::timeout(Duration::from_secs(10), settled)
+            .await
+            .expect("el puesto atiende las órdenes")
+            .expect("los actores siguen vivos");
         let panel = snapshot(&handles);
         assert_eq!(panel.header.factor, TimeFactor::Ten);
         assert!(!panel.header.paused);
