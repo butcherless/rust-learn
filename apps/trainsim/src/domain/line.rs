@@ -342,6 +342,14 @@ impl Line {
         }
     }
 
+    /// La junta por la que se sale de un cantón en el sentido de la vía.
+    pub fn exit_junction(&self, track: Track, c: CantonId) -> JunctionId {
+        match track {
+            Track::V1 => JunctionId(c.0 + 1),
+            Track::V2 => JunctionId(c.0),
+        }
+    }
+
     /// La señal que protege `b`: a la salida del cantón anterior en el sentido de la vía. El
     /// primer cantón de cada vía no tiene (SEN-01, SEN-03).
     pub fn signal(&self, track: Track, protects: CantonId) -> Option<Signal> {
@@ -621,6 +629,12 @@ mod tests {
             )
         });
         assert_eq!(line.junction_position(JunctionId(228)), Some(571_100.0));
+        assert_eq!(
+            line.exit_junction(Track::V1, CantonId(227)),
+            JunctionId(228)
+        );
+        assert_eq!(line.exit_junction(Track::V2, CantonId(0)), JunctionId(0));
+        assert_eq!(line.entry_junction(Track::V2, CantonId(0)), JunctionId(1));
         assert_eq!(line.junction_position(JunctionId(229)), None);
     }
 

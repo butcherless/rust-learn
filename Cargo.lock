@@ -3482,6 +3482,7 @@ dependencies = [
 name = "trainsim"
 version = "0.2.0"
 dependencies = [
+ "jiff",
  "thiserror 2.0.21",
 ]
 

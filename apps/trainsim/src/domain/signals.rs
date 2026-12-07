@@ -1,0 +1,89 @@
+//! Las señales como estado en la vía (COM-04): el enclavamiento las escribe y los trenes las ven
+//! a distancia de visibilidad (COM-05) o al cruzar sus imanes (COM-06).
+
+use super::line::{CantonId, Track};
+
+/// El aspecto de una señal Ks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Aspect {
+    /// Parada.
+    Hp0,
+    /// Anuncio de parada: la siguiente señal está en Hp 0.
+    Ks2,
+    /// Vía libre: la siguiente señal no está en Hp 0.
+    Ks1,
+}
+
+impl Aspect {
+    pub fn code(self) -> &'static str {
+        match self {
+            Aspect::Hp0 => "Hp 0",
+            Aspect::Ks2 => "Ks 2",
+            Aspect::Ks1 => "Ks 1",
+        }
+    }
+}
+
+/// Lo que muestra una señal: su aspecto y si tiene la Zs 1 encendida.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SignalState {
+    pub aspect: Aspect,
+    pub zs1: bool,
+}
+
+/// Una señal apagada vale Hp 0, sin Zs 1, con los imanes activos (COM-04).
+pub const DARK: SignalState = SignalState {
+    aspect: Aspect::Hp0,
+    zs1: false,
+};
+
+/// El estado de todas las señales de la línea, por vía y por cantón protegido.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Trackside {
+    tracks: [Vec<SignalState>; 2],
+}
+
+impl Trackside {
+    pub fn new(tracks: [Vec<SignalState>; 2]) -> Trackside {
+        Trackside { tracks }
+    }
+
+    /// La vía sin enclavamiento: todas las señales apagadas.
+    pub fn dark() -> Trackside {
+        Trackside {
+            tracks: [Vec::new(), Vec::new()],
+        }
+    }
+
+    /// Lo que muestra la señal que protege `protects`; apagada si el enclavamiento no la escribe.
+    pub fn signal(&self, track: Track, protects: CantonId) -> SignalState {
+        self.tracks[track.index()]
+            .get(protects.0)
+            .copied()
+            .unwrap_or(DARK)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn com_04_a_dark_signal_shows_hp0_without_zs1() {
+        let dark = Trackside::dark();
+        assert_eq!(dark.signal(Track::V1, CantonId(3)), DARK);
+        let lit = Trackside::new([
+            vec![SignalState {
+                aspect: Aspect::Ks1,
+                zs1: false,
+            }],
+            vec![],
+        ]);
+        assert_eq!(lit.signal(Track::V1, CantonId(0)).aspect, Aspect::Ks1);
+        assert_eq!(lit.signal(Track::V2, CantonId(0)), DARK);
+        assert_eq!(
+            [Aspect::Hp0, Aspect::Ks2, Aspect::Ks1].map(Aspect::code),
+            ["Hp 0", "Ks 2", "Ks 1"]
+        );
+    }
+}
