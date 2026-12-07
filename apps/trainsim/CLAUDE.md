@@ -19,7 +19,7 @@ cargo test -p trainsim --test simulation      # los escenarios y las propiedades
 cargo llvm-cov -p trainsim                    # cobertura; --open para el HTML
 ```
 
-Tras tocar `view.rs`, `web.rs` o `web/index.html`, arranca la web y mírala: los tests comprueban el JSON, no cómo se pinta.
+Tras tocar `view/`, `web.rs` o `web/index.html`, arranca la web y mírala: los tests comprueban el JSON, no cómo se pinta.
 
 ## Arquitectura
 
@@ -34,7 +34,7 @@ Actores con estado propio que solo se comunican por mensajes, y cuyo comportamie
   - `world`: la física compartida (dónde está cada tren de verdad), para la vista del maquinista y la alarma de colisión. El puesto no la usa.
 - **`simulation`**: el ejecutor determinista, que avanza todos los actores en pasos de 200 ms sin tokio. Es lo que usan los tests de propiedades (`tests/simulation.rs`).
 - **`runtime`**: el ejecutor de tokio, con una tarea por actor y por tren, y `clock` (la hora simulada sobre el reloj de tokio, con factor y pausa). Las clases de mensaje (IMP-04): el control va por `mpsc` sin límite, que nunca espera ni pierde; el estado, por `watch`; la instrumentación, por un `mpsc` acotado con `try_send` y TTL de 1 s. Ningún actor espera a otro (IMP-05).
-- **`view`**: el `Panel`, todo lo que pinta la página, calculado con lo que publican los actores.
+- **`view`**: el `Panel`, todo lo que pinta la página, calculado con lo que publican los actores; `view/tables` tiene las tablas de tramos, tipos y cargas.
 - **`web`**: axum. `GET /`, `GET /estado`, `GET /eventos` (SSE cada 250 ms) y `POST /ordenes`. `web/index.html` va incluido en el binario y solo pinta.
 - **`main.rs`**: la raíz de composición (clap, los actores y el servidor).
 - **`fixtures`**, solo en los tests unitarios: la hora de arranque y la línea de la especificación, que no se repiten en cada módulo.
