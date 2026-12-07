@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Puesto de mando</title>
+<!--
+  Esta página solo pinta el panel que calcula el servidor (src/view.rs) y envía órdenes a
+  POST /ordenes. No decide nada: los textos, los colores de estado y los números vienen hechos.
+-->
+<style>
+  :root {
+    --bg: #0e1116; --panel: #161b22; --line: #2b3240; --text: #d7dde6; --muted: #8b95a5;
+    --free: #233042; --occupied: #c0392b; --blocked: #8e44ad; --hp0: #e74c3c; --ks2: #f1c40f;
+    --ks1: #2ecc71; --zs1: #f5f5f5; --info: #8b95a5; --warning: #f39c12; --error: #e74c3c;
+    --accent: #4aa3ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 13px/1.4 system-ui, sans-serif; }
+  header { padding: 10px 16px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; }
+  h1 { font-size: 17px; margin: 0; }
+  .summary { color: var(--muted); flex-basis: 100%; }
+  .clock { font: 600 15px ui-monospace, monospace; }
+  .clock span { color: var(--muted); font-weight: 400; font-size: 12px; margin-right: 4px; }
+  .status { padding: 2px 8px; border-radius: 10px; background: #2c3e50; }
+  .status.down { background: var(--error); }
+  main { padding: 12px 16px; display: grid; gap: 14px; }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 10px 12px; }
+  h2 { font-size: 13px; margin: 0 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; }
+  .chip { background: #1f2630; padding: 4px 10px; border-radius: 4px; }
+  .chip b { font-size: 15px; margin-left: 4px; }
+  button, select { background: #222b38; color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; font: inherit; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  label { display: inline-flex; gap: 6px; align-items: center; }
+  .row { display: grid; grid-template-columns: 170px 1fr; gap: 8px; margin-bottom: 6px; align-items: stretch; }
+  .row-name { font-weight: 600; }
+  .row-name small { display: block; color: var(--muted); font-weight: 400; }
+  .groups { display: flex; gap: 3px; position: relative; }
+  .group { display: grid; grid-template-rows: auto 18px 18px; gap: 2px; cursor: pointer; min-width: 0; }
+  .group .name { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .group.selected .name { color: var(--accent); }
+  .cell { position: relative; background: var(--free); border-radius: 2px; font-size: 10px; padding: 1px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cell.occupied { background: var(--occupied); }
+  .cell.blocked { background-image: repeating-linear-gradient(45deg, transparent 0 4px, var(--blocked) 4px 7px); }
+  .sig { position: absolute; top: 4px; width: 9px; height: 9px; border-radius: 50%; border: 1px solid #000; }
+  .v1 .sig.exit { right: 1px; } .v2 .sig.exit { left: 1px; }
+  .sig.hp0 { background: var(--hp0); } .sig.ks2 { background: var(--ks2); } .sig.ks1 { background: var(--ks1); }
+  .sig.zs1 { box-shadow: 0 0 0 2px var(--zs1); }
+  .sig.mid { width: 7px; height: 7px; top: 5px; }
+  .simstrip { grid-column: 2; position: relative; height: 16px; border-top: 1px dashed var(--line); }
+  .simtrain { position: absolute; top: 2px; height: 11px; font-size: 9px; line-height: 11px; padding: 0 3px; border-radius: 2px; white-space: nowrap; background: var(--accent); color: #000; }
+  .simtrain.v2 { background: #f0a35e; }
+  .simtrain.stale { opacity: .4; }
+  .hidden { display: none !important; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .log { max-height: 260px; overflow: auto; font: 12px ui-monospace, monospace; }
+  .log div { padding: 1px 0; }
+  .log .warning { color: var(--warning); } .log .error { color: var(--error); } .log .info { color: var(--text); }
+  .log time { color: var(--muted); margin-right: 8px; }
+  .detail td button { margin-right: 4px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 1100px) { .two { grid-template-columns: 1fr; } }
+  .note { color: var(--muted); margin-top: 6px; }
+  .error-text { color: var(--error); min-height: 1.2em; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Puesto de mando</h1>
+  <div class="clock"><span>UTC</span><b id="utc">--:--:--</b></div>
+  <div class="clock"><span>Madrid</span><b id="madrid">--:--:--</b></div>
+  <label>Factor <select id="factor"></select></label>
+  <button id="pause">Pausa</button>
+  <span id="status" class="status">conectando…</span>
+  <div class="summary" id="summary"></div>
+</header>
+<main>
+  <section>
+    <div class="bar" id="indicators"></div>
+  </section>
+  <section>
+    <h2>Mando</h2>
+    <div class="bar">
+      <label>Tipo <select id="kind"></select></label>
+      <button data-dispatch="1">Expedir por vía 1</button>
+      <button data-dispatch="2">Expedir por vía 2</button>
+      <label>Pendiente determinante <select id="grade"></select></label>
+      <label><input type="checkbox" id="traffic"> Tráfico automático cada</label>
+      <select id="minutes"></select> min
+      <label><input type="checkbox" id="simlayer" checked> Capa de simulador</label>
+    </div>
+    <div class="error-text" id="error"></div>
+  </section>
+  <section>
+    <h2>Cuadro de vías</h2>
+    <div id="rows"></div>
+  </section>
+  <section class="detail hidden" id="detail">
+    <h2 id="detail-title"></h2>
+    <table>
+      <thead><tr><th>Vía</th><th>Cantón</th><th>PK</th><th>Estado</th><th>Trenes</th><th>Señal de salida</th><th></th></tr></thead>
+      <tbody id="detail-body"></tbody>
+    </table>
+  </section>
+  <section>
+    <h2>Trenes</h2>
+    <table>
+      <thead><tr>
+        <th>Tren</th><th>Vía</th><th>Cantón (describidor)</th><th>Composición</th><th>Longitud</th><th>Masa</th>
+        <th class="sim">PK</th><th class="sim">km/h</th><th class="sim">PZB</th><th class="sim">Estado</th><th class="sim">Edad</th>
+        <th>Radio</th>
+      </tr></thead>
+      <tbody id="trains"></tbody>
+    </table>
+  </section>
+  <section>
+    <h2>Registro</h2>
+    <div class="log" id="log"></div>
+  </section>
+  <div class="two">
+    <section>
+      <h2>Tramos</h2>
+      <table>
+        <thead><tr><th>Tramo</th><th>km</th><th>Cantones</th><th>Estándar</th><th>Último</th><th>Grupos</th></tr></thead>
+        <tbody id="sections"></tbody>
+      </table>
+    </section>
+    <section>
+      <h2>Tipos de tren</h2>
+      <table>
+        <thead><tr><th>Tipo</th><th>Zugart</th><th>Longitud</th><th>Arranque m/s²</th><th>Freno m/s²</th><th>Hasta vmax</th></tr></thead>
+        <tbody id="types"></tbody>
+      </table>
+      <h2 style="margin-top:12px">Mercancías</h2>
+      <table>
+        <thead><tr><th>Tren</th><th>Vagones</th><th>Remolcado</th><th>Longitud</th><th>Limita</th></tr></thead>
+        <tbody id="loads"></tbody>
+      </table>
+      <div class="note" id="load-note"></div>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+let panel = null;
+let selected = null; // [fila, grupo]
+let built = false;
+
+async function send(order) {
+  $("error").textContent = "";
+  try {
+    const response = await fetch("/ordenes", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(order),
+    });
+    if (!response.ok) $("error").textContent = await response.text();
+  } catch (e) {
+    $("error").textContent = "Sin conexión con el servidor";
+  }
+}
+
+function options(select, items, value, text) {
+  select.innerHTML = items.map((i) => `<option value="${esc(value(i))}">${esc(text(i))}</option>`).join("");
+}
+
+function buildControls(p) {
+  const s = p.settings;
+  options($("factor"), s.factors, (f) => f, (f) => `×${f}`);
+  options($("kind"), s.kinds, (k) => k.code, (k) => k.name);
+  options($("grade"), s.grades, (g) => g.value, (g) => g.text);
+  options($("minutes"), s.intervals, (m) => m, (m) => m);
+  $("sections").innerHTML = p.sections.map((r) =>
+    `<tr><td>${esc(r.name)}</td><td class="num">${esc(r.km)}</td><td class="num">${r.cantons}</td><td class="num">${esc(r.standard)}</td><td class="num">${esc(r.last)}</td><td>${esc(r.groups)}</td></tr>`).join("");
+  built = true;
+}
+
+function setIfIdle(el, value) {
+  if (document.activeElement !== el) el.value = String(value);
+}
+
+function paintHeader(p) {
+  const h = p.header;
+  $("title").textContent = h.title;
+  document.title = "Puesto de mando";
+  $("summary").textContent = h.summary;
+  $("utc").textContent = h.utc;
+  $("madrid").textContent = h.madrid || "—";
+  setIfIdle($("factor"), h.factor);
+  $("pause").textContent = h.paused ? "Reanudar" : "Pausa";
+  const i = p.indicators;
+  $("indicators").innerHTML = [
+    ["Trenes", i.trains], ["Cantones ocupados", i.occupied], ["Señales en Hp 0", i.hp0],
+    ["Bloqueos", i.blocks], ["Órdenes de radio sin confirmar", i.radio_pending],
+  ].map(([k, v]) => `<span class="chip">${k}<b>${v}</b></span>`).join("");
+  const s = p.settings;
+  setIfIdle($("grade"), s.grade);
+  setIfIdle($("minutes"), s.minutes);
+  if (document.activeElement !== $("traffic")) $("traffic").checked = s.traffic;
+}
+
+function signal(mark, cls) {
+  if (!mark) return "";
+  const at = cls === "mid" ? ` style="left:calc(${mark.offset}% - 3px)"` : "";
+  return `<i class="sig ${cls} ${mark.aspect}${mark.zs1 ? " zs1" : ""}"${at} title="${esc(mark.text)}"></i>`;
+}
+
+function cell(c, track) {
+  const cls = ["cell", `v${track}`, c.occupied ? "occupied" : "", c.blocked ? "blocked" : ""].join(" ");
+  // Las señales intermedias en Hp 0 se marcan para que no queden ocultas.
+  const mids = c.marks.filter((m) => m.aspect === "hp0" || m.zs1).map((m) => signal(m, "mid")).join("");
+  return `<div class="${cls}">${esc(c.labels.join(" · "))}${mids}${signal(c.signal, "exit")}</div>`;
+}
+
+function paintRows(p) {
+  const sim = $("simlayer").checked;
+  $("rows").innerHTML = p.rows.map((row, r) => {
+    const span = row.end - row.start;
+    const groups = row.groups.map((g, k) => {
+      const sel = selected && selected[0] === r && selected[1] === k ? " selected" : "";
+      return `<div class="group${sel}" style="flex:${g.end - g.start}" data-row="${r}" data-group="${k}" title="${esc(g.name)} · ${g.cantons} cantones · ${esc(g.length)} km">
+        <div class="name">${esc(g.name)}</div>${cell(g.tracks[0], 1)}${cell(g.tracks[1], 2)}</div>`;
+    }).join("");
+    const trains = sim ? p.trains.filter((t) => t.sim && t.sim.row === r).map((t) => {
+      const left = Math.max(0, Math.min(100, ((Math.min(t.sim.head, t.sim.tail) - row.start) / span) * 100));
+      return `<span class="simtrain v${t.track}${t.sim.stale ? " stale" : ""}" style="left:${left}%" title="${esc(t.sim.status)}">${esc(t.label)} ${t.sim.kmh}</span>`;
+    }).join("") : "";
+    return `<div class="row"><div class="row-name">${esc(row.from.code)} → ${esc(row.to.code)}<small>${esc(row.from.name)} – ${esc(row.to.name)} · PK ${esc(row.from.pk)} – ${esc(row.to.pk)}</small></div>
+      <div class="groups">${groups}</div>${sim ? `<div class="simstrip">${trains}</div>` : ""}</div>`;
+  }).join("");
+}
+
+function paintDetail(p) {
+  const box = $("detail");
+  if (!selected || !p.rows[selected[0]] || !p.rows[selected[0]].groups[selected[1]]) {
+    box.classList.add("hidden");
+    return;
+  }
+  box.classList.remove("hidden");
+  const g = p.rows[selected[0]].groups[selected[1]];
+  $("detail-title").textContent = `${g.name} · ${g.cantons} cantones · ${g.length} km`;
+  $("detail-body").innerHTML = g.tracks.flatMap((c, t) => c.cantons.map((k) => {
+    const track = t + 1;
+    const state = k.blocked ? "bloqueado" : k.occupied ? "ocupado" : "libre";
+    const zs1 = k.protects === null ? "" :
+      `<button data-zs1="${track}:${k.protects}">${k.zs1 ? "Anular Zs 1" : "Zs 1"}</button>`;
+    return `<tr><td>${track}</td><td>${esc(k.name)}</td><td>${esc(k.start)} – ${esc(k.end)}</td><td>${state}</td><td>${esc(k.labels.join(", "))}</td><td>${esc(k.signal)}</td>
+      <td><button data-block="${track}:${k.id}">${k.blocked ? "Desbloquear" : "Bloquear"}</button>${zs1}<button data-insert="${track}:${k.id}">Insertar tren</button></td></tr>`;
+  })).join("");
+}
+
+function paintTrains(p) {
+  const sim = $("simlayer").checked;
+  document.querySelectorAll("th.sim").forEach((th) => th.classList.toggle("hidden", !sim));
+  $("trains").innerHTML = p.trains.map((t) => {
+    const s = t.sim;
+    const simCells = sim
+      ? (s ? `<td class="num">${esc(s.pk)}</td><td class="num">${s.kmh}</td><td>${esc(s.pzb)}</td><td>${esc(s.status)}</td><td class="num">${s.age.toFixed(1)} s</td>`
+           : `<td colspan="5">sin instrumentación</td>`)
+      : "";
+    const radio = [["parar", "Parar"], ["continuar", "Continuar"], ["orden_escrita", "Orden escrita"], ["retirar", "Retirar"]]
+      .map(([code, text]) => `<button data-radio="${t.number}:${code}">${text}</button>`).join("");
+    return `<tr><td><b>${esc(t.label)}</b></td><td>${t.track}</td><td>${esc(t.canton)}</td><td>${esc(t.composition)}</td><td class="num">${esc(t.length)}</td><td class="num">${esc(t.mass)}</td>${simCells}<td>${radio}</td></tr>`;
+  }).join("");
+}
+
+function paintTables(p) {
+  $("types").innerHTML = p.types.map((r) =>
+    `<tr><td>${esc(r.name)}</td><td>${esc(r.zugart)}</td><td class="num">${esc(r.length)}</td><td class="num">${esc(r.start)}</td><td class="num">${esc(r.brake)}</td><td class="num">${esc(r.to_vmax)}</td></tr>`).join("");
+  $("loads").innerHTML = p.loads.map((r) =>
+    `<tr><td>${esc(r.name)}</td><td class="num">${r.wagons}</td><td class="num">${esc(r.towed)}</td><td class="num">${esc(r.length)}</td><td>${esc(r.limit)}</td></tr>`).join("");
+  $("load-note").textContent = p.load_note;
+  $("log").innerHTML = p.log.map((e) => `<div class="${e.level}"><time>${esc(e.time)}</time>${esc(e.text)}</div>`).join("");
+}
+
+function paint() {
+  if (!panel) return;
+  if (!built) buildControls(panel);
+  paintHeader(panel);
+  paintRows(panel);
+  paintDetail(panel);
+  paintTrains(panel);
+  paintTables(panel);
+}
+
+document.addEventListener("click", (event) => {
+  const el = event.target.closest("[data-dispatch],[data-block],[data-zs1],[data-insert],[data-radio],.group");
+  if (!el) return;
+  const d = el.dataset;
+  const pair = (v) => v.split(":");
+  if (d.dispatch) send({ orden: "expedir", via: Number(d.dispatch), tipo: $("kind").value });
+  else if (d.block) { const [v, c] = pair(d.block); send({ orden: "bloqueo", via: Number(v), canton: Number(c) }); }
+  else if (d.zs1) { const [v, c] = pair(d.zs1); send({ orden: "zs1", via: Number(v), canton: Number(c) }); }
+  else if (d.insert) { const [v, c] = pair(d.insert); send({ orden: "insertar", via: Number(v), canton: Number(c), tipo: $("kind").value }); }
+  else if (d.radio) { const [n, m] = pair(d.radio); send({ orden: "radio", tren: Number(n), mensaje: m }); }
+  else if (d.row !== undefined) {
+    const next = [Number(d.row), Number(d.group)];
+    selected = selected && selected[0] === next[0] && selected[1] === next[1] ? null : next;
+    paint();
+  }
+});
+$("pause").addEventListener("click", () => send({ orden: "pausa", activa: !(panel && panel.header.paused) }));
+$("factor").addEventListener("change", (e) => send({ orden: "factor", valor: Number(e.target.value) }));
+$("grade").addEventListener("change", (e) => send({ orden: "pendiente", valor: Number(e.target.value) }));
+const traffic = () => send({ orden: "trafico", activo: $("traffic").checked, minutos: Number($("minutes").value) });
+$("traffic").addEventListener("change", traffic);
+$("minutes").addEventListener("change", traffic);
+$("simlayer").addEventListener("change", paint);
+
+// EventSource se reconecta solo si el servidor se cae.
+const events = new EventSource("/eventos");
+events.onopen = () => { $("status").textContent = "en línea"; $("status").classList.remove("down"); };
+events.onmessage = (m) => { panel = JSON.parse(m.data); paint(); };
+events.onerror = () => { $("status").textContent = "sin conexión"; $("status").classList.add("down"); };
+</script>
+</body>
+</html>

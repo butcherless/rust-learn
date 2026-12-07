@@ -12,6 +12,8 @@ publish = false
 [workspace.dependencies]
 # Only in main.rs (root CLAUDE.md, Conventions).
 anyhow = "1.0.105"
+# The HTTP servers of escrutinio-servicio and trainsim.
+axum = "0.8.9"
 jiff = "1.0.3"
 clap = { version = "4.6.10", features = ["derive"] }
 # Keep it on ratatui's crossterm, or two copies get compiled.
@@ -26,6 +28,8 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
 tokio = "1.54.1"
+# Tests of the axum routers with `oneshot` (feature `util`).
+tower = "0.5.3"
 # The OpenAPI document of escrutinio-servicio; its response types are in escrutinio-contrato.
 utoipa = "6.0.0"
 wiremock = "0.6.5"

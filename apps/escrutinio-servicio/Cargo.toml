@@ -6,7 +6,7 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-axum = "0.8.9"
+axum.workspace = true
 clap.workspace = true
 escrutinio-contrato = { workspace = true, features = ["openapi"] }
 # The asynchronous consumer and producer need rdkafka's tokio feature.
@@ -21,4 +21,4 @@ utoipa-axum = "0.3.0"
 
 [dev-dependencies]
 roas = { version = "0.24.1", default-features = false, features = ["v3_1"] }
-tower = { version = "0.5.3", features = ["util"] }
+tower = { workspace = true, features = ["util"] }

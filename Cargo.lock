@@ -3482,9 +3482,16 @@ dependencies = [
 name = "trainsim"
 version = "0.2.0"
 dependencies = [
+ "anyhow",
+ "axum",
+ "clap",
+ "futures-util",
  "jiff",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tower",
 ]
 
 [[package]]

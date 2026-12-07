@@ -484,7 +484,7 @@ pub async fn train_actor(
   <div class="rule"><b class="id">IMP-08</b><p>Tras cada cambio, el enclavamiento recalcula todas las señales de la vía y publica las que cambian. El resultado es el mismo que recalcular solo las afectadas, y no hay que razonar cuáles son.</p></div>
   <div class="rule"><b class="id">IMP-09</b><p>El tráfico automático usa un generador propio (SplitMix64) con semilla configurable: la misma semilla da el mismo tráfico en cualquier versión de las dependencias (TMP-07).</p></div>
   <div class="rule"><b class="id">IMP-10</b><p>Ejes por tipo, estimados: Intercity 48 (BR 101 y 11 coches de 4 ejes), Alvia 20 (dos cabezas de 4 ejes y 12 ejes Talgo), FLIRT 10 (5 bogies), mercancías 4 de la Vectron más 4 por vagón.</p></div>
-  <div class="rule"><b class="id">IMP-11</b><p>El puesto de mando es una web servida por el propio proceso con axum. <code>GET /</code> sirve la página, <code>GET /ws</code> envía por WebSocket el panel en JSON (el último estado, que se puede perder) y <code>POST /ordenes</code> recibe las órdenes. Rust calcula todo lo que se ve; el JavaScript solo pinta. La capa de simulador (posición a escala, velocidad, PZB) se puede ocultar para ver solo lo que ve un CTC: cantones ocupados, números del describidor, señales y bloqueos.</p></div>
+  <div class="rule"><b class="id">IMP-11</b><p>El puesto de mando es una web servida por el propio proceso con axum. <code>GET /</code> sirve la página, <code>GET /eventos</code> envía el panel en JSON cada 250 ms como Server-Sent Events (el último estado, que se puede perder; SSE en vez de WebSocket porque el navegador solo recibe, las órdenes van por POST, y el WebSocket de axum 0.8 duplicaría ocho crates del workspace) y <code>POST /ordenes</code> recibe las órdenes. Rust calcula todo lo que se ve; el JavaScript solo pinta. La capa de simulador (posición a escala, velocidad, PZB) se puede ocultar para ver solo lo que ve un CTC: cantones ocupados, números del describidor, señales y bloqueos.</p></div>
   <div class="rule"><b class="id">IMP-12</b><p>Expedir e insertar. El enclavamiento comprueba y reserva los cantones; en la cuenta de ejes es como si el tren ya hubiera entrado. Después, el ejecutor crea el actor tren. La expedición retenida no consume número (TRN-02, TRN-03).</p></div>
 
   <h3>Parámetros nuevos</h3>
@@ -602,7 +602,7 @@ pub async fn train_actor(
       <tr><td>Averías</td><td>No se simulan.</td><td>PZB averiada (50 km/h), fallo de contador de ejes, señal apagada (Zs 1 de forma habitual).</td></tr>
       <tr><td>Códigos de estación</td><td>Inventados.</td><td>Sustituir por los oficiales si se consiguen.</td></tr>
       <tr><td>Masa de vagones</td><td>Estimada.</td><td>Cargado, vacío o carga media por tren.</td></tr>
-      <tr><td>Puesto de mando en Rust</td><td><b>Decidido (IMP-11):</b> web con axum y WebSocket.</td><td>Interfaz web servida por el propio proceso (axum + WebSocket que reenvía el <code>broadcast</code>), o escritorio/terminal con egui o ratatui.</td></tr>
+      <tr><td>Puesto de mando en Rust</td><td><b>Decidido (IMP-11):</b> web con axum y Server-Sent Events.</td><td>Interfaz web servida por el propio proceso (axum + WebSocket que reenvía el <code>broadcast</code>), o escritorio/terminal con egui o ratatui.</td></tr>
       <tr><td>Persistencia</td><td>Ninguna: el registro está solo en memoria (IMP-07).</td><td>Guardar todos los mensajes (event sourcing): sirven de registro, de auditoría y para reproducir una sesión.</td></tr>
     </tbody>
   </table></div>
