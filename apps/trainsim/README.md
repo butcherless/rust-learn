@@ -12,15 +12,37 @@ explica cómo se comunican los trenes y el puesto en el simulador.
 
 ## Arrancar
 
-Desde la raíz del workspace:
+Solo hace falta Rust (ver el [README raíz](../../README.md#requirements)): no usa Docker, base de
+datos ni red externa. Desde la raíz del workspace:
 
 ```bash
-cargo ctc                                   # http://127.0.0.1:8080, tiempo real, sin tráfico
-cargo ctc --trafico --factor 10             # con tráfico automático y el tiempo ×10
-./target/release/trainsim --direccion 0.0.0.0:9000 --semilla 7
+cargo ctc --trafico --factor 10             # compila, arranca y deja el puesto en http://127.0.0.1:8080
 ```
 
-Abre la dirección que imprime en el navegador. Ctrl+C lo para.
+Abre esa dirección en el navegador. La terminal muestra
+`Puesto de mando en http://127.0.0.1:8080 (semilla …); Ctrl+C para salir`, y Ctrl+C lo para. La
+primera vez compila unos segundos.
+
+Otras formas de arrancarlo:
+
+```bash
+cargo ctc                                   # tiempo real y sin tráfico: la línea vacía
+cargo ctc --direccion 127.0.0.1:8081        # en otro puerto, por ejemplo si escrutinio-servicio usa el 8080
+cargo ctc --trafico --semilla 7             # el mismo tráfico cada vez que se arranca con la semilla 7
+cargo build --release -p trainsim           # el binario optimizado, sin cargo para ejecutarlo:
+./target/release/trainsim --trafico --factor 10
+```
+
+Para ver algo enseguida:
+
+1. Arranca con `--trafico --factor 10`: sale un tren por sentido al momento y otro cada 20 minutos
+   simulados (2 minutos reales).
+2. Pulsa un grupo de cantones de la fila MPA → ARJ para abrir su detalle y bloquea un cantón por
+   delante del tren de vía 1: la señal que lo protege pasa a Hp 0 y el tren se detiene ante ella.
+3. Pulsa **Zs 1** en el cantón anterior al bloqueado: el tren rebasa la señal en marcha a la vista y
+   la Zs 1 se apaga sola.
+4. En la tabla de trenes, **Parar** y **Continuar** envían órdenes por radio: el registro muestra la
+   orden y, unos segundos simulados después, el acuse del maquinista.
 
 | Opción | Por omisión | Qué hace |
 |---|---|---|
