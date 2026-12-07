@@ -225,9 +225,8 @@ impl Post {
     fn record(&mut self, entry: LogEntry) {
         self.fresh.push(entry.clone());
         self.log.push_back(entry);
-        while self.log.len() > LOG_SIZE {
-            self.log.pop_front();
-        }
+        let excess = self.log.len().saturating_sub(LOG_SIZE);
+        self.log.drain(..excess);
     }
 
     /// La función de transición del puesto de mando.
@@ -421,36 +420,50 @@ impl Post {
             .filter(|(_, p)| p.sent_at.checked_add(RETRY).is_ok_and(|at| at <= now))
             .map(|(&seq, &p)| (seq, p))
             .collect();
-        let mut out = Vec::new();
-        for (seq, p) in late {
-            let label = self.label(p.number);
-            self.pending.insert(seq, Pending { sent_at: now, ..p });
-            let text = format!("{label} sin acuse: se repite la {}", p.order);
+        self.pending.extend(
+            late.iter()
+                .map(|&(seq, p)| (seq, Pending { sent_at: now, ..p })),
+        );
+        late.iter().for_each(|&(_, p)| {
+            let text = format!(
+                "{} sin acuse: se repite la {}",
+                self.label(p.number),
+                p.order
+            );
             self.record(LogEntry::warning(now, text));
-            out.push(PostOutput::Radio {
-                number: p.number,
-                message: OrderMessage {
-                    seq,
-                    order: p.order,
-                },
-            });
+        });
+        let retries = late.into_iter().map(|(seq, p)| PostOutput::Radio {
+            number: p.number,
+            message: OrderMessage {
+                seq,
+                order: p.order,
+            },
+        });
+        retries.chain(self.traffic(now)).collect()
+    }
+
+    /// Un tren por sentido, de un tipo al azar, si toca el tráfico automático (TMP-07).
+    fn traffic(&mut self, now: Timestamp) -> Vec<PostOutput> {
+        if !self.traffic.enabled || self.traffic.next_at > now {
+            return Vec::new();
         }
-        if self.traffic.enabled && self.traffic.next_at <= now {
-            let grade = self.grade;
-            for track in Track::ALL {
-                let (rng, index) = self.rng.below(TrainKind::ALL.len());
-                self.rng = rng;
-                let kind = TrainKind::ALL[index];
-                out.push(PostOutput::Interlocking(Command::Dispatch {
-                    track,
-                    kind,
-                    grade,
-                }));
-            }
-            self.traffic.next_at = now
-                .checked_add(self.traffic.interval.duration())
-                .unwrap_or(now);
-        }
+        let grade = self.grade;
+        let (rng, out) =
+            Track::ALL
+                .into_iter()
+                .fold((self.rng, Vec::new()), |(rng, mut out), track| {
+                    let (rng, index) = rng.below(TrainKind::ALL.len());
+                    out.push(PostOutput::Interlocking(Command::Dispatch {
+                        track,
+                        kind: TrainKind::ALL[index],
+                        grade,
+                    }));
+                    (rng, out)
+                });
+        self.rng = rng;
+        self.traffic.next_at = now
+            .checked_add(self.traffic.interval.duration())
+            .unwrap_or(now);
         out
     }
 }

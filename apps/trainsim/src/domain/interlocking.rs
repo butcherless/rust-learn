@@ -606,35 +606,48 @@ impl Interlocking {
 
     /// Recalcula los aspectos de las dos vías y apaga las Zs 1 de las señales que ya no están en
     /// Hp 0 (SEN-02, SEN-05, IMP-08).
-    fn refresh_signals(mut self, now: Timestamp) -> (Interlocking, Vec<Output>) {
-        let mut out = Vec::new();
-        for track in Track::ALL {
-            let aspects: Vec<Aspect> = (0..self.track(track).axles.len())
-                .map(|b| self.aspect(track, CantonId(b)))
-                .collect();
-            if aspects != self.track(track).aspects {
-                self.track_mut(track).aspects = aspects;
-                self.version += 1;
-            }
-            let lapsed: Vec<CantonId> = (0..self.track(track).zs1.len())
-                .map(CantonId)
-                .filter(|b| {
-                    let t = self.track(track);
-                    t.zs1[b.0] && t.aspects[b.0] != Aspect::Hp0
-                })
-                .collect();
-            for b in lapsed {
-                self.track_mut(track).zs1[b.0] = false;
-                self.version += 1;
-                out.push(Output::Log(LogEntry::info(
-                    now,
-                    format!(
-                        "Zs 1 apagada en la {}: la señal ya no está en Hp 0",
-                        self.signal_name(track, b)
-                    ),
-                )));
-            }
+    fn refresh_signals(self, now: Timestamp) -> (Interlocking, Vec<Output>) {
+        Track::ALL
+            .into_iter()
+            .fold((self, Vec::new()), |(il, out), track| {
+                il.refresh_track(track, now, out)
+            })
+    }
+
+    /// Los aspectos de una vía, y las Zs 1 que se apagan porque su señal ya no está en Hp 0.
+    fn refresh_track(
+        mut self,
+        track: Track,
+        now: Timestamp,
+        mut out: Vec<Output>,
+    ) -> (Interlocking, Vec<Output>) {
+        let aspects: Vec<Aspect> = (0..self.track(track).axles.len())
+            .map(|b| self.aspect(track, CantonId(b)))
+            .collect();
+        if aspects != self.track(track).aspects {
+            self.track_mut(track).aspects = aspects;
+            self.version += 1;
         }
+        let lapsed: Vec<CantonId> = (0..self.track(track).zs1.len())
+            .map(CantonId)
+            .filter(|b| {
+                let t = self.track(track);
+                t.zs1[b.0] && t.aspects[b.0] != Aspect::Hp0
+            })
+            .collect();
+        lapsed
+            .iter()
+            .for_each(|b| self.track_mut(track).zs1[b.0] = false);
+        self.version += lapsed.len() as u64;
+        out.extend(lapsed.iter().map(|&b| {
+            Output::Log(LogEntry::info(
+                now,
+                format!(
+                    "Zs 1 apagada en la {}: la señal ya no está en Hp 0",
+                    self.signal_name(track, b)
+                ),
+            ))
+        }));
         (self, out)
     }
 

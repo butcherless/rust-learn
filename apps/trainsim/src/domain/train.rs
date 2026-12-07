@@ -314,23 +314,29 @@ impl Train {
 
         // Juntas (COM-02) y fin de la marcha a la vista.
         let axles = train.consist.axles;
-        for j in line.crossed_junctions(train.track, before, head) {
-            step.pulses.push(AxlePulse {
-                track: train.track,
-                junction: j,
-                axles: 1,
-                passage: Passage::First,
-            });
-            let (_, entered) = line.junction_cantons(train.track, j);
-            if let Some(a) = train.sight.filter(|&a| entered.is_some_and(|c| c != a)) {
-                train.sight = None;
-                train.pzb = train.pzb.end_befehl();
-                step.notes.push(format!(
-                    "{}: fin de la marcha a la vista tras {}",
-                    train.label(),
-                    line.canton_name(a)
-                ));
-            }
+        let junctions = line.crossed_junctions(train.track, before, head);
+        step.pulses.extend(junctions.iter().map(|&j| AxlePulse {
+            track: train.track,
+            junction: j,
+            axles: 1,
+            passage: Passage::First,
+        }));
+        // La marcha a la vista termina al entrar en un cantón distinto del que la autorizó.
+        let left_sight = train.sight.filter(|&a| {
+            junctions.iter().any(|&j| {
+                line.junction_cantons(train.track, j)
+                    .1
+                    .is_some_and(|c| c != a)
+            })
+        });
+        if let Some(a) = left_sight {
+            train.sight = None;
+            train.pzb = train.pzb.end_befehl();
+            step.notes.push(format!(
+                "{}: fin de la marcha a la vista tras {}",
+                train.label(),
+                line.canton_name(a)
+            ));
         }
         let tail = train.tail();
         let rest = |j| AxlePulse {

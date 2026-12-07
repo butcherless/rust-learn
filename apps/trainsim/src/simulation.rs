@@ -243,18 +243,26 @@ impl Simulation {
                 .pulses
                 .into_iter()
                 .fold(sim, |sim, pulse| sim.interlocking_input(Input::Axle(pulse)));
-            for call in step.calls {
-                if matches!(
-                    call,
-                    Call::Forced {
-                        cause: ForcedCause::Magnet2000,
-                        ..
-                    }
-                ) {
-                    sim.overruns += 1;
-                }
-                sim.radio = std::mem::take(&mut sim.radio).send_call(number, call, sim.now);
-            }
+            sim.overruns += step
+                .calls
+                .iter()
+                .filter(|call| {
+                    matches!(
+                        call,
+                        Call::Forced {
+                            cause: ForcedCause::Magnet2000,
+                            ..
+                        }
+                    )
+                })
+                .count();
+            let now = sim.now;
+            sim.radio = step
+                .calls
+                .into_iter()
+                .fold(std::mem::take(&mut sim.radio), |radio, call| {
+                    radio.send_call(number, call, now)
+                });
             let notes: Vec<String> = step.notes.into_iter().filter(|_| !sim.lost()).collect();
             let now = sim.now;
             let mut sim = notes
