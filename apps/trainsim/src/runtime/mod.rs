@@ -513,13 +513,13 @@ mod tests {
     use crate::domain::line::Track;
     use crate::domain::radio::Order;
     use crate::domain::rolling_stock::TrainKind;
+    use crate::fixtures;
 
     fn config(traffic: bool) -> Config {
-        let line = Line::madrid_sevilla().expect("la línea de la especificación es válida");
-        let stations = line.stations()[..4].to_vec();
+        let stations = fixtures::line().stations()[..4].to_vec();
         Config {
             line: Arc::new(Line::new("corta", stations).expect("línea válida")),
-            start: "2026-12-07T05:00:00Z".parse().expect("hora válida"),
+            start: fixtures::start(),
             factor: TimeFactor::One,
             seed: 3,
             traffic,
@@ -640,10 +640,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn imp_04_a_deep_control_queue_raises_one_alarm() {
-        let (control, clock) = clock::clock(
-            "2026-12-07T05:00:00Z".parse().expect("hora válida"),
-            clock::TimeFactor::One,
-        );
+        let (control, clock) = clock::clock(fixtures::start(), clock::TimeFactor::One);
         let (post, mut rx) = mpsc::unbounded_channel();
         let mut raised = false;
         queue_alarm(QUEUE_ALARM + 1, &mut raised, "prueba", &clock, &post);

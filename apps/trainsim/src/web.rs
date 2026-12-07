@@ -215,8 +215,8 @@ pub async fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::line::Line;
     use crate::domain::train::DriverParams;
+    use crate::fixtures;
     use crate::runtime::{Config, start};
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
@@ -224,10 +224,8 @@ mod tests {
 
     fn handles() -> Arc<Handles> {
         Arc::new(start(Config {
-            line: Arc::new(
-                Line::madrid_sevilla().expect("la línea de la especificación es válida"),
-            ),
-            start: "2026-12-07T05:00:00Z".parse().expect("hora válida"),
+            line: fixtures::shared_line(),
+            start: fixtures::start(),
             factor: TimeFactor::One,
             seed: 1,
             traffic: false,

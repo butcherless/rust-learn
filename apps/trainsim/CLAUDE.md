@@ -37,6 +37,7 @@ Actores con estado propio que solo se comunican por mensajes, y cuyo comportamie
 - **`view`**: el `Panel`, todo lo que pinta la página, calculado con lo que publican los actores.
 - **`web`**: axum. `GET /`, `GET /estado`, `GET /eventos` (SSE cada 250 ms) y `POST /ordenes`. `web/index.html` va incluido en el binario y solo pinta.
 - **`main.rs`**: la raíz de composición (clap, los actores y el servidor).
+- **`fixtures`**, solo en los tests unitarios: la hora de arranque y la línea de la especificación, que no se repiten en cada módulo.
 
 Reglas propias:
 - Las dos ejecuciones comparten el dominio: un cambio de comportamiento va al dominio, nunca a `simulation` o `runtime`, que solo entregan mensajes. Si una regla necesita un mensaje nuevo, añádelo a los dos ejecutores.

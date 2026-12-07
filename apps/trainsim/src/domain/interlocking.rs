@@ -654,9 +654,9 @@ impl Interlocking {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::line::fixtures::line;
     use crate::domain::log::Level;
     use crate::domain::rolling_stock::Grade;
+    use crate::fixtures::line;
 
     fn now() -> Timestamp {
         Timestamp::UNIX_EPOCH

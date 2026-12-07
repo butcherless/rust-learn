@@ -2,6 +2,8 @@
 //! `docs/especificacion-ctc.html`; cada módulo cita las reglas que cumple.
 
 pub mod domain;
+#[cfg(test)]
+pub(crate) mod fixtures;
 pub mod runtime;
 pub mod simulation;
 pub mod view;

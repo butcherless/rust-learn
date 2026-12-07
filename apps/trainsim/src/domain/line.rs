@@ -471,19 +471,9 @@ impl Line {
 }
 
 #[cfg(test)]
-pub(crate) mod fixtures {
-    use super::*;
-
-    /// La línea de la especificación, para los tests.
-    pub fn line() -> Line {
-        Line::madrid_sevilla().expect("la línea de la especificación es válida")
-    }
-}
-
-#[cfg(test)]
 mod tests {
-    use super::fixtures::line;
     use super::*;
+    use crate::fixtures::line;
 
     fn station(code: &'static str, pk: Meters) -> Station {
         Station {

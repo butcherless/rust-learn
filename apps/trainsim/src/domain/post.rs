@@ -458,8 +458,8 @@ impl Post {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::line::fixtures::line;
     use crate::domain::pzb::ForcedCause;
+    use crate::fixtures::line;
 
     fn t(seconds: i64) -> Timestamp {
         Timestamp::UNIX_EPOCH
@@ -722,9 +722,12 @@ mod tests {
         let out = actions(out);
         let tracks: Vec<Track> = out
             .iter()
-            .filter_map(|o| match o {
-                PostOutput::Interlocking(Command::Dispatch { track, .. }) => Some(*track),
-                _ => None,
+            .filter_map(|o| {
+                if let PostOutput::Interlocking(Command::Dispatch { track, .. }) = o {
+                    Some(*track)
+                } else {
+                    None
+                }
             })
             .collect();
         assert_eq!(tracks, vec![Track::V1, Track::V2]);

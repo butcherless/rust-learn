@@ -681,16 +681,9 @@ mod tests {
     use crate::domain::post::OperatorCommand;
     use crate::domain::radio::Order;
     use crate::domain::train_id::TrainNumber;
+    use crate::fixtures::{shared_line, start};
     use crate::simulation::{Options, Simulation};
     use std::sync::Arc;
-
-    fn start() -> Timestamp {
-        "2026-12-07T05:00:00Z".parse().expect("hora válida")
-    }
-
-    fn line() -> Arc<Line> {
-        Arc::new(Line::madrid_sevilla().expect("la línea de la especificación es válida"))
-    }
 
     fn view(sim: &Simulation, line: &Line) -> Panel {
         panel(
@@ -706,7 +699,7 @@ mod tests {
 
     #[test]
     fn the_header_and_the_tables_describe_the_line() {
-        let line = line();
+        let line = shared_line();
         let sim = Simulation::new(Arc::clone(&line), start(), Options::default());
         let p = view(&sim, &line);
         assert_eq!(p.header.title, "Puesto de mando · Madrid – Sevilla");
@@ -769,7 +762,7 @@ mod tests {
 
     #[test]
     fn cells_show_occupation_signals_and_the_train_numbers() {
-        let line = line();
+        let line = shared_line();
         let sim = Simulation::new(Arc::clone(&line), start(), Options::default())
             .operator(OperatorCommand::Insert {
                 track: Track::V1,
@@ -849,7 +842,7 @@ mod tests {
 
     #[test]
     fn a_train_without_fresh_instrumentation_is_stale() {
-        let line = line();
+        let line = shared_line();
         let sim = Simulation::new(Arc::clone(&line), start(), Options::default())
             .operator(OperatorCommand::Insert {
                 track: Track::V2,

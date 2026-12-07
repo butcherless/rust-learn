@@ -602,9 +602,9 @@ mod tests {
     use super::*;
     use crate::domain::interlocking::{Command, Input, Interlocking, Output};
     use crate::domain::line::JunctionId;
-    use crate::domain::line::fixtures::line;
     use crate::domain::rolling_stock::{Grade, consist};
     use crate::domain::signals::DARK;
+    use crate::fixtures::line;
     use jiff::Timestamp;
     use std::sync::Arc;
 

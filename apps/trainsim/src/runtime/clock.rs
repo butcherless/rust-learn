@@ -205,10 +205,7 @@ impl ClockControl {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn start() -> Timestamp {
-        "2026-12-07T05:00:00Z".parse().expect("hora válida")
-    }
+    use crate::fixtures::start;
 
     fn secs(clock: &Clock) -> f64 {
         clock.now().duration_since(start()).as_secs_f64()
