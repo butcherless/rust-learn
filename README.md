@@ -16,6 +16,7 @@ README; they share one `Cargo.lock`, one `target/`, the toolchain and CI.
 | [escrutinio](apps/escrutinio) | The Spanish general election count by province in a terminal UI: a 2026 mock, or the 2023 count served by escrutinio-servicio | `cargo esc`, `cargo esc-seguir` |
 | [escrutinio-simulador](apps/escrutinio-simulador) | Replays the 2023 election count polling station by polling station, publishing each one to Kafka | `cargo esc-sim` |
 | [escrutinio-servicio](apps/escrutinio-servicio) | Consumes those polling stations, stores them in PostgreSQL and serves the totals by province over HTTP | `cargo esc-srv` |
+| [trainsim](apps/trainsim) | A railway control centre simulator for a Madrid – Sevilla line, with axle counters, Ks signals, PZB 90 and GSM-R radio, in a web page | `cargo ctc` |
 
 Each project's README explains its usage.
 

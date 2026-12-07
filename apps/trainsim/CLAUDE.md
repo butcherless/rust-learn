@@ -1,0 +1,52 @@
+# CLAUDE.md
+
+Este fichero orienta a Claude Code cuando trabaja en el proyecto `trainsim` de este workspace. Los comandos comunes, la CI y las convenciones están en el `CLAUDE.md` raíz (en inglés).
+
+Simulador del puesto de mando de la línea Madrid – Sevilla, con una web servida por el propio proceso.
+- `README.md` es la guía de uso: opciones, el panel y la API de órdenes.
+- La fuente de verdad es `docs/especificacion-ctc.html`. Cada regla tiene un identificador (GEO-, BLQ-, SEN-, PZB-, TRN-, TMP-, COM-, IMP-…) y cada parámetro su fuente. Cada cambio de comportamiento o de valor se anota allí primero; lo que no tiene fuente pública se dice explícitamente como decisión del simulador. La sección «f) Versión 4» tiene los canales de comunicación (COM-) y la implementación (IMP-).
+
+**Idiomas**: en español la documentación, el rustdoc, los comentarios, los textos del registro y del panel y los campos del JSON de órdenes; en inglés los identificadores, los campos del JSON del panel y los nombres de los tests, que empiezan por el identificador de la regla que comprueban (`pzb_05_…`, `com_08_…`).
+
+## Comandos
+
+Desde la raíz del workspace:
+
+```bash
+cargo ctc --trafico --factor 10               # arranca la web en http://127.0.0.1:8080
+cargo test -p trainsim                        # unitarios, actores con el reloj de tokio en pausa y tests/simulation.rs
+cargo test -p trainsim --test simulation      # los escenarios y las propiedades de seguridad, unos 10 s
+cargo llvm-cov -p trainsim                    # cobertura; --open para el HTML
+```
+
+Tras tocar `view.rs`, `web.rs` o `web/index.html`, arranca la web y mírala: los tests comprueban el JSON, no cómo se pinta.
+
+## Arquitectura
+
+Actores con estado propio que solo se comunican por mensajes, y cuyo comportamiento es una función pura (IMP-06). Cada módulo explica en su `//!` qué hace y qué reglas cumple.
+
+- **`domain`**, puro y síncrono, sin tokio. Cada actor es un valor con una transición `handle`/`tick` que recibe el estado y un mensaje y devuelve el estado nuevo y lo que envía:
+  - `line` (geometría, cantones, grupos de pantalla, señales), `rolling_stock` (tipos, composición, tracción y carga), `units`, `train_id`, `log`, `rng` (SplitMix64 propio, para no depender de `rand`).
+  - `interlocking`: contadores de ejes, describidor, aspectos de las señales, bloqueos, Zs 1, expedición e inserción. Publica `Trackside` (lo que ve el tren en la vía) y `CtcState` (lo que ve el puesto).
+  - `train`: el tren con su maquinista y su `pzb`. Solo sabe lo que ve (señales a 1000 m, la cola de delante a 500 m), lo que le dicen los imanes y lo que recibe por radio.
+  - `radio`: GSM-R con latencia, acuse con repetición, reintentos y números de secuencia.
+  - `post`: el puesto de mando: órdenes del operador, llamadas de los trenes, reintentos de radio, tráfico automático y el registro.
+  - `world`: la física compartida (dónde está cada tren de verdad), para la vista del maquinista y la alarma de colisión. El puesto no la usa.
+- **`simulation`**: el ejecutor determinista, que avanza todos los actores en pasos de 200 ms sin tokio. Es lo que usan los tests de propiedades (`tests/simulation.rs`).
+- **`runtime`**: el ejecutor de tokio, con una tarea por actor y por tren, y `clock` (la hora simulada sobre el reloj de tokio, con factor y pausa). Las clases de mensaje (IMP-04): el control va por `mpsc` sin límite, que nunca espera ni pierde; el estado, por `watch`; la instrumentación, por un `mpsc` acotado con `try_send` y TTL de 1 s. Ningún actor espera a otro (IMP-05).
+- **`view`**: el `Panel`, todo lo que pinta la página, calculado con lo que publican los actores.
+- **`web`**: axum. `GET /`, `GET /estado`, `GET /eventos` (SSE cada 250 ms) y `POST /ordenes`. `web/index.html` va incluido en el binario y solo pinta.
+- **`main.rs`**: la raíz de composición (clap, los actores y el servidor).
+
+Reglas propias:
+- Las dos ejecuciones comparten el dominio: un cambio de comportamiento va al dominio, nunca a `simulation` o `runtime`, que solo entregan mensajes. Si una regla necesita un mensaje nuevo, añádelo a los dos ejecutores.
+- El puesto nunca lee `World` ni la posición de un tren: solo contadores, describidor y radio (COM-01). Lo que el CTC no sabría va en la capa de simulador de la vista.
+- Nada de tiempo real en el dominio: recibe `now` y `dt`. Los periodos están en tiempo simulado.
+- Los textos del registro que comprueban varios tests son constantes públicas (`COLLISION`).
+
+## Librerías
+
+- **tokio**: `mpsc`, `watch` y `time`; en los tests, `start_paused` y `advance` (feature `test-util`, solo en dev) controlan el reloj.
+- **axum 0.8**, la del workspace, sin la feature `ws`: el panel va por Server-Sent Events (`response::sse`) con un `futures_util::stream::unfold`, porque el WebSocket de axum traería tungstenite y ocho crates duplicados. **tower** (`util`) solo para `oneshot` en los tests.
+- **jiff 1**: `Timestamp` y `SignedDuration` para la hora simulada; `in_tz("Europe/Madrid")` para la hora del panel.
+- **serde** y **serde_json**: el JSON del panel y de las órdenes. **clap**, **thiserror** y **anyhow** (solo en `main.rs`), como en el resto del workspace.
