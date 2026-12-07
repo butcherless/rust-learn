@@ -1,0 +1,199 @@
+//! El mundo físico (COM-07, COM-11): los cuerpos de los trenes según su última instrumentación.
+//! Es lo que ve el maquinista en marcha a la vista ([`World::tail_ahead`]) y quien detecta las
+//! colisiones ([`World::update`]). El enclavamiento y el puesto nunca lo consultan.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use jiff::Timestamp;
+
+use super::line::Track;
+use super::log::LogEntry;
+use super::train::Body;
+use super::train_id::{TrainNumber, label};
+use super::units::{Meters, format_km};
+
+/// El texto con el que empieza la alarma de colisión, para buscarla en el registro.
+pub const COLLISION: &str = "Colisión";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct World {
+    bodies: BTreeMap<TrainNumber, (Body, Timestamp)>,
+    collided: BTreeSet<(TrainNumber, TrainNumber)>,
+}
+
+/// La cabeza y la cola de un cuerpo llevadas a `now` con su velocidad.
+fn extrapolate(body: &Body, at: Timestamp, now: Timestamp) -> (Meters, Meters) {
+    let age = now.duration_since(at).as_secs_f64().max(0.0);
+    let shift = body.track.direction() * body.v * age;
+    (body.head + shift, body.tail + shift)
+}
+
+fn span(head: Meters, tail: Meters) -> (Meters, Meters) {
+    (head.min(tail), head.max(tail))
+}
+
+impl World {
+    pub fn new() -> World {
+        World::default()
+    }
+
+    pub fn bodies(&self) -> impl Iterator<Item = &Body> {
+        self.bodies.values().map(|(body, _)| body)
+    }
+
+    pub fn body(&self, number: TrainNumber) -> Option<(&Body, Timestamp)> {
+        self.bodies.get(&number).map(|(body, at)| (body, *at))
+    }
+
+    /// Recibe la instrumentación de un tren; descarta la que es más antigua que la que tiene, y
+    /// anota una colisión si su cuerpo se solapa con otro de la misma vía (TRN-06, COM-11).
+    pub fn update(mut self, body: Body, at: Timestamp) -> (World, Vec<LogEntry>) {
+        if self
+            .bodies
+            .get(&body.number)
+            .is_some_and(|(_, known)| *known > at)
+        {
+            return (self, Vec::new());
+        }
+        let (low, high) = span(body.head, body.tail);
+        let hits: Vec<(TrainNumber, String, Meters)> = self
+            .bodies
+            .values()
+            .filter(|(other, _)| other.number != body.number && other.track == body.track)
+            .filter_map(|(other, other_at)| {
+                let (head, tail) = extrapolate(other, *other_at, at);
+                let (o_low, o_high) = span(head, tail);
+                (o_low < high && low < o_high).then(|| {
+                    (
+                        other.number,
+                        label(other.kind, other.number),
+                        low.max(o_low),
+                    )
+                })
+            })
+            .collect();
+        let log = hits
+            .into_iter()
+            .filter_map(|(other, other_label, pk)| {
+                let pair = (body.number.min(other), body.number.max(other));
+                self.collided.insert(pair).then(|| {
+                    LogEntry::error(
+                        at,
+                        format!(
+                            "{COLLISION} entre {} y {other_label} en vía {}, PK {}",
+                            label(body.kind, body.number),
+                            body.track.number(),
+                            format_km(pk)
+                        ),
+                    )
+                })
+            })
+            .collect();
+        self.bodies.insert(body.number, (body, at));
+        (self, log)
+    }
+
+    pub fn remove(mut self, number: TrainNumber) -> World {
+        self.bodies.remove(&number);
+        self
+    }
+
+    /// La cola más cercana por delante de `head` en la vía, de otro tren, llevada a `now`; si se
+    /// solapan, la propia cabeza (COM-07).
+    pub fn tail_ahead(
+        &self,
+        track: Track,
+        head: Meters,
+        exclude: TrainNumber,
+        now: Timestamp,
+    ) -> Option<Meters> {
+        let dir = track.direction();
+        self.bodies
+            .values()
+            .filter(|(other, _)| other.number != exclude && other.track == track)
+            .map(|(other, at)| extrapolate(other, *at, now))
+            .filter(|(other_head, _)| (other_head - head) * dir > 0.0)
+            .map(|(_, tail)| {
+                if (tail - head) * dir < 0.0 {
+                    head
+                } else {
+                    tail
+                }
+            })
+            .min_by(|a, b| ((a - head) * dir).total_cmp(&((b - head) * dir)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::rolling_stock::TrainKind;
+    use crate::domain::train::DrivingStatus;
+    use jiff::SignedDuration;
+
+    fn body(number: u32, track: Track, head: Meters, v: f64) -> Body {
+        Body {
+            number: TrainNumber(number),
+            kind: TrainKind::Regional,
+            track,
+            head,
+            tail: head - track.direction() * 80.7,
+            v,
+            status: DrivingStatus::Ks1,
+            pzb: String::from("O"),
+        }
+    }
+
+    fn t(seconds: i64) -> Timestamp {
+        Timestamp::UNIX_EPOCH
+            .checked_add(SignedDuration::from_secs(seconds))
+            .expect("hora válida")
+    }
+
+    #[test]
+    fn com_07_the_driver_sees_the_nearest_tail_ahead_on_his_track() {
+        let (world, _) = World::new().update(body(101, Track::V1, 5_000.0, 0.0), t(0));
+        let (world, _) = world.update(body(103, Track::V1, 3_000.0, 10.0), t(0));
+        let (world, _) = world.update(body(102, Track::V2, 4_000.0, 0.0), t(0));
+        let tail = world.tail_ahead(Track::V1, 1_000.0, TrainNumber(105), t(0));
+        assert_eq!(tail, Some(3_000.0 - 80.7));
+        let later = world.tail_ahead(Track::V1, 1_000.0, TrainNumber(105), t(10));
+        assert_eq!(
+            later,
+            Some(3_100.0 - 80.7),
+            "llevada a la hora con su velocidad"
+        );
+        assert_eq!(
+            world.tail_ahead(Track::V1, 6_000.0, TrainNumber(105), t(0)),
+            None
+        );
+        assert_eq!(
+            world.tail_ahead(Track::V1, 4_950.0, TrainNumber(103), t(0)),
+            Some(4_950.0),
+            "solapado: la cola está detrás de la cabeza"
+        );
+        assert_eq!(world.bodies().count(), 3);
+        assert_eq!(world.remove(TrainNumber(101)).bodies().count(), 2);
+    }
+
+    #[test]
+    fn trn_06_overlapping_bodies_raise_one_collision_alarm() {
+        let (world, _) = World::new().update(body(101, Track::V1, 5_000.0, 0.0), t(0));
+        let (world, log) = world.update(body(103, Track::V1, 4_950.0, 5.0), t(1));
+        assert_eq!(log.len(), 1);
+        assert_eq!(
+            log[0].text,
+            "Colisión entre RE 103 y RE 101 en vía 1, PK 4,9"
+        );
+        let (world, log) = world.update(body(103, Track::V1, 4_960.0, 5.0), t(2));
+        assert!(log.is_empty(), "una sola alarma por pareja");
+        let (world, log) = world.update(body(103, Track::V1, 1_000.0, 5.0), t(1));
+        assert!(log.is_empty(), "la instrumentación atrasada se descarta");
+        assert_eq!(
+            world.body(TrainNumber(103)).map(|(b, _)| b.head),
+            Some(4_960.0)
+        );
+        let (_, log) = world.update(body(102, Track::V2, 4_950.0, 5.0), t(2));
+        assert!(log.is_empty(), "otra vía");
+    }
+}

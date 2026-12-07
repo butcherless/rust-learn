@@ -1,0 +1,770 @@
+//! El puesto de mando (especificación, d y e; COM-08 a COM-10; TMP-07; IMP-07): recibe las
+//! órdenes del operador, las reparte entre el enclavamiento (por cable) y los maquinistas (por
+//! radio), repite las órdenes sin acuse, atiende las llamadas, expide el tráfico automático y
+//! lleva el registro de eventos.
+//!
+//! [`Post::handle`] es su función de transición (IMP-06).
+
+use std::collections::{BTreeMap, VecDeque};
+
+use jiff::{SignedDuration, Timestamp};
+
+use super::interlocking::Command;
+use super::line::{CantonId, Line, Track};
+use super::log::LogEntry;
+use super::radio::{Call, Order, OrderMessage, RETRY};
+use super::rng::SplitMix64;
+use super::rolling_stock::{DEFAULT_GRADE, GRADES, TrainKind};
+use super::train_id::TrainNumber;
+use super::units::format_km;
+
+/// Entradas del registro que se guardan (IMP-07).
+pub const LOG_SIZE: usize = 150;
+/// Intervalos del tráfico automático, en minutos (TMP-07).
+pub const TRAFFIC_INTERVALS: [i64; 4] = [10, 20, 30, 60];
+pub const DEFAULT_TRAFFIC_MINUTES: i64 = 20;
+/// Veces que se envía una orden antes de darla por perdida.
+pub const MAX_ATTEMPTS: u32 = 5;
+
+/// Lo que el operador puede pedir (especificación, e).
+#[derive(Clone, Debug, PartialEq)]
+pub enum OperatorCommand {
+    Dispatch {
+        track: Track,
+        kind: TrainKind,
+    },
+    Insert {
+        track: Track,
+        canton: CantonId,
+        kind: TrainKind,
+    },
+    ToggleBlock {
+        track: Track,
+        canton: CantonId,
+    },
+    ToggleZs1 {
+        track: Track,
+        protects: CantonId,
+    },
+    Radio {
+        number: TrainNumber,
+        order: Order,
+    },
+    SetGrade {
+        grade: f64,
+    },
+    SetTraffic {
+        enabled: bool,
+        minutes: i64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PostInput {
+    Operator(OperatorCommand),
+    /// Un tren se ha registrado en la radio con su número (COM-08).
+    Registered {
+        number: TrainNumber,
+        label: String,
+    },
+    Deregistered {
+        number: TrainNumber,
+    },
+    /// La radio entrega una llamada de un maquinista.
+    Call {
+        number: TrainNumber,
+        call: Call,
+    },
+    /// La radio ha rechazado una orden: el tren no está registrado.
+    Unreachable {
+        number: TrainNumber,
+        seq: u64,
+    },
+    /// Una entrada para el registro, de otro actor.
+    Log(LogEntry),
+    /// Los temporizadores: repeticiones y tráfico automático.
+    Tick,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PostOutput {
+    Interlocking(Command),
+    Radio {
+        number: TrainNumber,
+        message: OrderMessage,
+    },
+    /// Una entrada que acaba de ir al registro, para quien lo publique.
+    Logged(LogEntry),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pending {
+    number: TrainNumber,
+    order: Order,
+    sent_at: Timestamp,
+    attempts: u32,
+}
+
+/// El tráfico automático (TMP-07).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Traffic {
+    pub enabled: bool,
+    pub minutes: i64,
+    pub next_at: Timestamp,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Post {
+    pub grade: f64,
+    pub traffic: Traffic,
+    rng: SplitMix64,
+    next_seq: u64,
+    pending: BTreeMap<u64, Pending>,
+    labels: BTreeMap<TrainNumber, String>,
+    log: VecDeque<LogEntry>,
+    fresh: Vec<LogEntry>,
+}
+
+impl Post {
+    /// Un puesto con la pendiente por defecto y el tráfico automático cada 20 minutos desde
+    /// `start`, si `traffic` lo activa.
+    pub fn new(start: Timestamp, seed: u64, traffic: bool) -> Post {
+        Post {
+            grade: DEFAULT_GRADE,
+            traffic: Traffic {
+                enabled: traffic,
+                minutes: DEFAULT_TRAFFIC_MINUTES,
+                next_at: start,
+            },
+            rng: SplitMix64::new(seed),
+            next_seq: 1,
+            pending: BTreeMap::new(),
+            labels: BTreeMap::new(),
+            log: VecDeque::new(),
+            fresh: Vec::new(),
+        }
+    }
+
+    /// El registro, el más reciente primero.
+    pub fn log(&self) -> impl Iterator<Item = &LogEntry> {
+        self.log.iter().rev()
+    }
+
+    /// Las órdenes de radio sin acuse.
+    pub fn pending(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub fn label(&self, number: TrainNumber) -> String {
+        self.labels
+            .get(&number)
+            .cloned()
+            .unwrap_or_else(|| number.to_string())
+    }
+
+    fn record(&mut self, entry: LogEntry) {
+        self.fresh.push(entry.clone());
+        self.log.push_back(entry);
+        while self.log.len() > LOG_SIZE {
+            self.log.pop_front();
+        }
+    }
+
+    /// La función de transición del puesto de mando.
+    pub fn handle(
+        mut self,
+        input: PostInput,
+        line: &Line,
+        now: Timestamp,
+    ) -> (Post, Vec<PostOutput>) {
+        let mut out = match input {
+            PostInput::Operator(command) => self.operator(command, now),
+            PostInput::Registered { number, label } => {
+                self.labels.insert(number, label);
+                Vec::new()
+            }
+            PostInput::Deregistered { number } => {
+                self.pending.retain(|_, p| p.number != number);
+                Vec::new()
+            }
+            PostInput::Call { number, call } => self.call(number, call, line, now),
+            PostInput::Unreachable { number, seq } => {
+                let order = self.pending.remove(&seq).map(|p| p.order.text());
+                let text = format!(
+                    "{} rechazada: {} no está registrado en la radio",
+                    order.unwrap_or("orden"),
+                    self.label(number)
+                );
+                self.record(LogEntry::warning(now, text));
+                Vec::new()
+            }
+            PostInput::Log(entry) => {
+                self.record(entry);
+                Vec::new()
+            }
+            PostInput::Tick => self.tick(now),
+        };
+        out.extend(self.fresh.drain(..).map(PostOutput::Logged));
+        (self, out)
+    }
+
+    fn operator(&mut self, command: OperatorCommand, now: Timestamp) -> Vec<PostOutput> {
+        let grade = self.grade;
+        match command {
+            OperatorCommand::Dispatch { track, kind } => {
+                vec![PostOutput::Interlocking(Command::Dispatch {
+                    track,
+                    kind,
+                    grade,
+                })]
+            }
+            OperatorCommand::Insert {
+                track,
+                canton,
+                kind,
+            } => vec![PostOutput::Interlocking(Command::Insert {
+                track,
+                canton,
+                kind,
+                grade,
+            })],
+            OperatorCommand::ToggleBlock { track, canton } => {
+                vec![PostOutput::Interlocking(Command::ToggleBlock {
+                    track,
+                    canton,
+                })]
+            }
+            OperatorCommand::ToggleZs1 { track, protects } => {
+                vec![PostOutput::Interlocking(Command::ToggleZs1 {
+                    track,
+                    protects,
+                })]
+            }
+            OperatorCommand::Radio { number, order } => {
+                let seq = self.next_seq;
+                self.next_seq += 1;
+                self.pending.insert(
+                    seq,
+                    Pending {
+                        number,
+                        order,
+                        sent_at: now,
+                        attempts: 1,
+                    },
+                );
+                let text = format!("Radio a {}: {}", self.label(number), order.text());
+                self.record(LogEntry::info(now, text));
+                vec![PostOutput::Radio {
+                    number,
+                    message: OrderMessage { seq, order },
+                }]
+            }
+            OperatorCommand::SetGrade { grade } => {
+                if GRADES.contains(&grade) {
+                    self.grade = grade;
+                    let text = format!(
+                        "Pendiente determinante: {} ‰; cambia la composición de los próximos mercancías",
+                        format_grade(grade)
+                    );
+                    self.record(LogEntry::info(now, text));
+                } else {
+                    let text = format!("Pendiente de {grade} ‰ rechazada");
+                    self.record(LogEntry::warning(now, text));
+                }
+                Vec::new()
+            }
+            OperatorCommand::SetTraffic { enabled, minutes } => {
+                if TRAFFIC_INTERVALS.contains(&minutes) {
+                    let next_at = if enabled && !self.traffic.enabled {
+                        now
+                    } else {
+                        self.traffic.next_at
+                    };
+                    self.traffic = Traffic {
+                        enabled,
+                        minutes,
+                        next_at,
+                    };
+                    let text = if enabled {
+                        format!("Tráfico automático cada {minutes} min")
+                    } else {
+                        String::from("Tráfico automático desactivado")
+                    };
+                    self.record(LogEntry::info(now, text));
+                } else {
+                    let text = format!("Intervalo de {minutes} min rechazado");
+                    self.record(LogEntry::warning(now, text));
+                }
+                Vec::new()
+            }
+        }
+    }
+
+    /// Una llamada de un maquinista (COM-09).
+    fn call(
+        &mut self,
+        number: TrainNumber,
+        call: Call,
+        line: &Line,
+        now: Timestamp,
+    ) -> Vec<PostOutput> {
+        let label = self.label(number);
+        let place = |canton: Option<CantonId>| {
+            canton.map_or_else(|| String::from("la línea"), |c| line.canton_name(c))
+        };
+        match call {
+            Call::Ack { seq, order } => {
+                if self.pending.remove(&seq).is_some() {
+                    let text = format!("{label} repite: {}", order.text());
+                    self.record(LogEntry::info(now, text));
+                }
+                Vec::new()
+            }
+            Call::Forced { cause, canton } => {
+                let text = format!(
+                    "{label} llama: Zwangsbremsung por {} en {}",
+                    cause.text(),
+                    place(canton)
+                );
+                self.record(LogEntry::error(now, text));
+                Vec::new()
+            }
+            Call::RequestWrittenOrder { canton } => {
+                let text = format!(
+                    "{label} pide una orden escrita en {} para seguir a la vista",
+                    place(canton)
+                );
+                self.record(LogEntry::warning(now, text));
+                Vec::new()
+            }
+            Call::WaitingAtSignal { canton } => {
+                let text = format!(
+                    "{label} llama: lleva detenido ante Hp 0 en {}",
+                    place(canton)
+                );
+                self.record(LogEntry::warning(now, text));
+                Vec::new()
+            }
+            Call::Arrived { station } => {
+                let name = line
+                    .stations()
+                    .iter()
+                    .find(|s| s.code == station)
+                    .map_or(station, |s| s.name);
+                self.record(LogEntry::info(now, format!("{label} ha llegado a {name}")));
+                Vec::new()
+            }
+            Call::Left { pk } => {
+                let text = format!(
+                    "{label} confirma que ha dejado la línea en el PK {}: se restablecen sus contadores",
+                    format_km(pk)
+                );
+                self.record(LogEntry::info(now, text));
+                vec![PostOutput::Interlocking(Command::ResetCounters { number })]
+            }
+        }
+    }
+
+    /// Repite las órdenes sin acuse (COM-08) y expide el tráfico automático (TMP-07).
+    fn tick(&mut self, now: Timestamp) -> Vec<PostOutput> {
+        let late: Vec<(u64, Pending)> = self
+            .pending
+            .iter()
+            .filter(|(_, p)| p.sent_at.checked_add(RETRY).is_ok_and(|at| at <= now))
+            .map(|(&seq, &p)| (seq, p))
+            .collect();
+        let mut out = Vec::new();
+        for (seq, p) in late {
+            let label = self.label(p.number);
+            if p.attempts >= MAX_ATTEMPTS {
+                self.pending.remove(&seq);
+                let text = format!("{label} no responde a la {}", p.order.text());
+                self.record(LogEntry::error(now, text));
+            } else {
+                self.pending.insert(
+                    seq,
+                    Pending {
+                        sent_at: now,
+                        attempts: p.attempts + 1,
+                        ..p
+                    },
+                );
+                let text = format!("{label} sin acuse: se repite la {}", p.order.text());
+                self.record(LogEntry::warning(now, text));
+                out.push(PostOutput::Radio {
+                    number: p.number,
+                    message: OrderMessage {
+                        seq,
+                        order: p.order,
+                    },
+                });
+            }
+        }
+        if self.traffic.enabled && self.traffic.next_at <= now {
+            let grade = self.grade;
+            for track in Track::ALL {
+                let (rng, index) = self.rng.below(TrainKind::ALL.len());
+                self.rng = rng;
+                let kind = TrainKind::ALL[index];
+                out.push(PostOutput::Interlocking(Command::Dispatch {
+                    track,
+                    kind,
+                    grade,
+                }));
+            }
+            self.traffic.next_at = now
+                .checked_add(SignedDuration::from_mins(self.traffic.minutes))
+                .unwrap_or(now);
+        }
+        out
+    }
+}
+
+/// Una pendiente en ‰ con coma decimal: `2,5`.
+pub fn format_grade(grade: f64) -> String {
+    format!("{grade}").replace('.', ",")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::line::fixtures::line;
+    use crate::domain::log::Level;
+    use crate::domain::pzb::ForcedCause;
+
+    fn t(seconds: i64) -> Timestamp {
+        Timestamp::UNIX_EPOCH
+            .checked_add(SignedDuration::from_secs(seconds))
+            .expect("hora válida")
+    }
+
+    fn post() -> Post {
+        let (post, _) = Post::new(t(0), 1, false).handle(
+            PostInput::Registered {
+                number: TrainNumber(103),
+                label: String::from("IC 103"),
+            },
+            &line(),
+            t(0),
+        );
+        post
+    }
+
+    /// Las salidas sin las entradas del registro.
+    fn actions(out: Vec<PostOutput>) -> Vec<PostOutput> {
+        out.into_iter()
+            .filter(|o| !matches!(o, PostOutput::Logged(_)))
+            .collect()
+    }
+
+    fn texts(post: &Post) -> Vec<String> {
+        post.log().map(|e| e.text.clone()).collect()
+    }
+
+    #[test]
+    fn operator_commands_for_the_interlocking_carry_the_grade() {
+        let line = line();
+        let (post, _) = post().handle(
+            PostInput::Operator(OperatorCommand::SetGrade { grade: 2.5 }),
+            &line,
+            t(0),
+        );
+        let (post, out) = post.handle(
+            PostInput::Operator(OperatorCommand::Dispatch {
+                track: Track::V2,
+                kind: TrainKind::Coal,
+            }),
+            &line,
+            t(0),
+        );
+        let out = actions(out);
+        assert_eq!(
+            out,
+            vec![PostOutput::Interlocking(Command::Dispatch {
+                track: Track::V2,
+                kind: TrainKind::Coal,
+                grade: 2.5
+            })]
+        );
+        assert_eq!(
+            texts(&post),
+            vec![String::from(
+                "Pendiente determinante: 2,5 ‰; cambia la composición de los próximos mercancías"
+            )]
+        );
+        let commands = [
+            OperatorCommand::Insert {
+                track: Track::V1,
+                canton: CantonId(3),
+                kind: TrainKind::Alvia,
+            },
+            OperatorCommand::ToggleBlock {
+                track: Track::V1,
+                canton: CantonId(3),
+            },
+            OperatorCommand::ToggleZs1 {
+                track: Track::V1,
+                protects: CantonId(3),
+            },
+        ];
+        let (_, outputs) = commands
+            .into_iter()
+            .fold((post, Vec::new()), |(post, mut all), c| {
+                let (post, out) = post.handle(PostInput::Operator(c), &line, t(0));
+                let out = actions(out);
+                all.extend(out);
+                (post, all)
+            });
+        assert_eq!(outputs.len(), 3);
+        let (post, _) = Post::new(t(0), 1, false).handle(
+            PostInput::Operator(OperatorCommand::SetGrade { grade: 7.0 }),
+            &line,
+            t(0),
+        );
+        assert_eq!(
+            texts(&post),
+            vec![String::from("Pendiente de 7 ‰ rechazada")]
+        );
+        assert_eq!(post.grade, DEFAULT_GRADE);
+    }
+
+    #[test]
+    fn com_08_radio_orders_are_repeated_until_acknowledged() {
+        let line = line();
+        let order = PostInput::Operator(OperatorCommand::Radio {
+            number: TrainNumber(103),
+            order: Order::Stop,
+        });
+        let (post, out) = post().handle(order, &line, t(0));
+        let out = actions(out);
+        let message = OrderMessage {
+            seq: 1,
+            order: Order::Stop,
+        };
+        assert_eq!(
+            out,
+            vec![PostOutput::Radio {
+                number: TrainNumber(103),
+                message
+            }]
+        );
+        let (post, out) = post.handle(PostInput::Tick, &line, t(9));
+        let out = actions(out);
+        assert!(out.is_empty());
+        let (post, out) = post.handle(PostInput::Tick, &line, t(10));
+        let out = actions(out);
+        assert_eq!(
+            out,
+            vec![PostOutput::Radio {
+                number: TrainNumber(103),
+                message
+            }]
+        );
+        let (post, _) = post.handle(
+            PostInput::Call {
+                number: TrainNumber(103),
+                call: Call::Ack {
+                    seq: 1,
+                    order: Order::Stop,
+                },
+            },
+            &line,
+            t(13),
+        );
+        assert_eq!(post.pending(), 0);
+        assert_eq!(
+            texts(&post),
+            [
+                "IC 103 repite: orden de parada",
+                "IC 103 sin acuse: se repite la orden de parada",
+                "Radio a IC 103: orden de parada",
+            ]
+            .map(String::from)
+        );
+    }
+
+    #[test]
+    fn com_08_an_order_without_answer_is_given_up() {
+        let line = line();
+        let order = PostInput::Operator(OperatorCommand::Radio {
+            number: TrainNumber(103),
+            order: Order::Withdraw,
+        });
+        let (post, _) = post().handle(order, &line, t(0));
+        let post = (1..=5).fold(post, |post, i| {
+            post.handle(PostInput::Tick, &line, t(10 * i)).0
+        });
+        assert_eq!(post.pending(), 0);
+        assert_eq!(texts(&post)[0], "IC 103 no responde a la orden de retirada");
+        assert_eq!(post.log().next().map(|e| e.level), Some(Level::Error));
+    }
+
+    #[test]
+    fn com_08_an_order_to_an_unregistered_train_is_rejected() {
+        let line = line();
+        let order = PostInput::Operator(OperatorCommand::Radio {
+            number: TrainNumber(201),
+            order: Order::Stop,
+        });
+        let (post, _) = post().handle(order, &line, t(0));
+        let (post, _) = post.handle(
+            PostInput::Unreachable {
+                number: TrainNumber(201),
+                seq: 1,
+            },
+            &line,
+            t(0),
+        );
+        assert_eq!(post.pending(), 0);
+        assert_eq!(
+            texts(&post)[0],
+            "orden de parada rechazada: 201 no está registrado en la radio"
+        );
+        let (post, _) = post.handle(
+            PostInput::Deregistered {
+                number: TrainNumber(103),
+            },
+            &line,
+            t(0),
+        );
+        assert_eq!(post.label(TrainNumber(103)), "IC 103");
+    }
+
+    #[test]
+    fn com_09_driver_calls_go_to_the_log_and_leaving_resets_the_counters() {
+        let line = line();
+        let calls = [
+            Call::Forced {
+                cause: ForcedCause::Magnet2000,
+                canton: Some(CantonId(1)),
+            },
+            Call::RequestWrittenOrder {
+                canton: Some(CantonId(1)),
+            },
+            Call::WaitingAtSignal { canton: None },
+            Call::Arrived { station: "SSJ" },
+            Call::Ack {
+                seq: 99,
+                order: Order::Stop,
+            },
+        ];
+        let post = calls.into_iter().fold(post(), |post, call| {
+            post.handle(
+                PostInput::Call {
+                    number: TrainNumber(103),
+                    call,
+                },
+                &line,
+                t(0),
+            )
+            .0
+        });
+        assert_eq!(
+            texts(&post),
+            [
+                "IC 103 ha llegado a Sevilla-Santa Justa",
+                "IC 103 llama: lleva detenido ante Hp 0 en la línea",
+                "IC 103 pide una orden escrita en MPA–ARJ C02 para seguir a la vista",
+                "IC 103 llama: Zwangsbremsung por 2000 Hz en MPA–ARJ C02",
+            ]
+            .map(String::from)
+        );
+        let (_, out) = post.handle(
+            PostInput::Call {
+                number: TrainNumber(103),
+                call: Call::Left { pk: 12_345.0 },
+            },
+            &line,
+            t(0),
+        );
+        let out = actions(out);
+        assert_eq!(
+            out,
+            vec![PostOutput::Interlocking(Command::ResetCounters {
+                number: TrainNumber(103)
+            })]
+        );
+    }
+
+    #[test]
+    fn tmp_07_automatic_traffic_dispatches_one_train_per_direction() {
+        let line = line();
+        let (post, out) = Post::new(t(0), 7, true).handle(PostInput::Tick, &line, t(0));
+        let out = actions(out);
+        let tracks: Vec<Track> = out
+            .iter()
+            .filter_map(|o| match o {
+                PostOutput::Interlocking(Command::Dispatch { track, .. }) => Some(*track),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(tracks, vec![Track::V1, Track::V2]);
+        let (post, out) = post.handle(PostInput::Tick, &line, t(60 * 19));
+        let out = actions(out);
+        assert!(out.is_empty());
+        let (post, out) = post.handle(PostInput::Tick, &line, t(60 * 20));
+        let out = actions(out);
+        assert_eq!(out.len(), 2);
+        let (again, again_out) = Post::new(t(0), 7, true).handle(PostInput::Tick, &line, t(0));
+        let again_out = actions(again_out);
+        assert_eq!(
+            again.rng,
+            Post::new(t(0), 7, true)
+                .handle(PostInput::Tick, &line, t(0))
+                .0
+                .rng
+        );
+        assert_eq!(again_out.len(), 2);
+        let (post, _) = post.handle(
+            PostInput::Operator(OperatorCommand::SetTraffic {
+                enabled: false,
+                minutes: 10,
+            }),
+            &line,
+            t(60 * 21),
+        );
+        let (post, out) = post.handle(PostInput::Tick, &line, t(60 * 60));
+        let out = actions(out);
+        assert!(out.is_empty());
+        let (post, _) = post.handle(
+            PostInput::Operator(OperatorCommand::SetTraffic {
+                enabled: true,
+                minutes: 15,
+            }),
+            &line,
+            t(60 * 60),
+        );
+        assert_eq!(texts(&post)[0], "Intervalo de 15 min rechazado");
+        let (post, _) = post.handle(
+            PostInput::Operator(OperatorCommand::SetTraffic {
+                enabled: true,
+                minutes: 30,
+            }),
+            &line,
+            t(60 * 61),
+        );
+        assert_eq!(
+            post.traffic.next_at,
+            t(60 * 61),
+            "al activarlo, expide enseguida"
+        );
+        assert_eq!(texts(&post)[0], "Tráfico automático cada 30 min");
+        assert_eq!(texts(&post)[2], "Tráfico automático desactivado");
+    }
+
+    #[test]
+    fn imp_07_the_log_keeps_the_last_150_entries() {
+        let line = line();
+        let post = (0..200).fold(Post::new(t(0), 1, false), |post, i| {
+            post.handle(
+                PostInput::Log(LogEntry::info(t(i), format!("{i}"))),
+                &line,
+                t(i),
+            )
+            .0
+        });
+        assert_eq!(post.log().count(), LOG_SIZE);
+        assert_eq!(post.log().next().map(|e| e.text.as_str()), Some("199"));
+        assert_eq!(format_grade(12.5), "12,5");
+    }
+}

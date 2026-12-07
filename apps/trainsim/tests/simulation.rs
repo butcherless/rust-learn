@@ -1,0 +1,328 @@
+//! Escenarios y propiedades de seguridad en el ejecutor determinista (IMP-06).
+
+use std::sync::Arc;
+
+use jiff::Timestamp;
+use trainsim::domain::line::{CantonId, Line, Track};
+use trainsim::domain::post::OperatorCommand;
+use trainsim::domain::radio::Order;
+use trainsim::domain::rolling_stock::TrainKind;
+use trainsim::domain::train::DrivingStatus;
+use trainsim::domain::train_id::TrainNumber;
+use trainsim::domain::units::kmh;
+use trainsim::domain::world::COLLISION;
+use trainsim::simulation::{Options, Simulation};
+
+fn start() -> Timestamp {
+    "2026-12-07T05:00:00Z".parse().expect("hora válida")
+}
+
+fn full_line() -> Arc<Line> {
+    Arc::new(Line::madrid_sevilla().expect("la línea de la especificación es válida"))
+}
+
+/// Madrid – Alcázar de San Juan: 148,1 km y 59 cantones, para que las propiedades corran
+/// rápido.
+fn short_line() -> Arc<Line> {
+    let stations = full_line().stations()[..4].to_vec();
+    Arc::new(Line::new("Madrid – Alcázar", stations).expect("línea válida"))
+}
+
+fn sim(line: Arc<Line>, options: Options) -> Simulation {
+    Simulation::new(line, start(), options)
+}
+
+fn texts(sim: &Simulation) -> Vec<String> {
+    sim.history().iter().map(|e| e.text.clone()).collect()
+}
+
+fn logged(sim: &Simulation, text: &str) -> bool {
+    sim.history().iter().any(|e| e.text.contains(text))
+}
+
+fn all_free(sim: &Simulation) -> bool {
+    let ctc = sim.ctc();
+    ctc.tracks
+        .iter()
+        .all(|t| t.occupied.iter().all(|&o| !o) && t.owners.iter().all(Vec::is_empty))
+        && ctc.trains.is_empty()
+}
+
+#[test]
+fn imp_06_safety_properties_hold_with_automatic_traffic_and_lost_telemetry() {
+    [1, 2, 3].into_iter().for_each(|seed| {
+        let sim = sim(
+            short_line(),
+            Options {
+                seed,
+                traffic: true,
+                loss: 0.3,
+                ..Options::default()
+            },
+        )
+        .operator(OperatorCommand::SetTraffic {
+            enabled: true,
+            minutes: 10,
+        })
+        .run(2.0 * 3_600.0)
+        .operator(OperatorCommand::SetTraffic {
+            enabled: false,
+            minutes: 10,
+        });
+        let dispatched = sim
+            .history()
+            .iter()
+            .filter(|e| e.text.contains(" expedido en "))
+            .count();
+        let sim = sim.run_until_empty(4.0 * 3_600.0);
+        let errors: Vec<&str> = sim.errors().map(|e| e.text.as_str()).collect();
+        assert!(errors.is_empty(), "semilla {seed}: {errors:?}");
+        assert!(!logged(&sim, COLLISION), "semilla {seed}");
+        assert_eq!(sim.overruns(), 0, "semilla {seed}");
+        assert!(dispatched >= 10, "semilla {seed}: {dispatched} expedidos");
+        assert!(all_free(&sim), "semilla {seed}: queda ocupación");
+        assert_eq!(sim.post().pending(), 0, "semilla {seed}");
+        let arrived = sim
+            .history()
+            .iter()
+            .filter(|e| e.text.contains(" ha llegado a "))
+            .count();
+        assert_eq!(arrived, dispatched, "semilla {seed}: todos llegan");
+    });
+}
+
+#[test]
+fn imp_06_the_same_seed_gives_the_same_session() {
+    let run = || {
+        sim(
+            short_line(),
+            Options {
+                seed: 9,
+                traffic: true,
+                loss: 0.2,
+                ..Options::default()
+            },
+        )
+        .run(1_800.0)
+    };
+    assert_eq!(texts(&run()), texts(&run()));
+}
+
+#[test]
+fn a_fast_train_behind_a_slow_one_is_held_by_the_signals() {
+    let sim = sim(short_line(), Options::default())
+        .operator(OperatorCommand::Dispatch {
+            track: Track::V1,
+            kind: TrainKind::Coal,
+        })
+        .run(240.0)
+        .operator(OperatorCommand::Dispatch {
+            track: Track::V1,
+            kind: TrainKind::Alvia,
+        })
+        .run(3_000.0);
+    let alvia = sim
+        .train(TrainNumber(103))
+        .expect("el Alvia sigue en la línea");
+    let coal = sim
+        .train(TrainNumber(101))
+        .expect("el carbón sigue en la línea");
+    assert!(alvia.head < coal.tail(), "{} < {}", alvia.head, coal.tail());
+    assert!(
+        coal.tail() - alvia.head > 2_000.0,
+        "separados al menos por un cantón: {}",
+        coal.tail() - alvia.head
+    );
+    assert!(sim.errors().next().is_none(), "{:?}", texts(&sim));
+}
+
+#[test]
+fn com_08_a_radio_stop_order_arrives_after_the_latency_and_is_acknowledged() {
+    let sim = sim(full_line(), Options::default())
+        .operator(OperatorCommand::Dispatch {
+            track: Track::V2,
+            kind: TrainKind::Intercity,
+        })
+        .run(120.0)
+        .operator(OperatorCommand::Radio {
+            number: TrainNumber(102),
+            order: Order::Stop,
+        })
+        .run(2.8);
+    assert!(
+        sim.train(TrainNumber(102))
+            .is_some_and(|t| t.v > 0.0 && t.status != DrivingStatus::StopOrder)
+    );
+    let sim = sim.run(120.0);
+    let train = sim.train(TrainNumber(102)).expect("sigue en la línea");
+    assert_eq!(train.v, 0.0);
+    assert_eq!(train.status, DrivingStatus::StopOrder);
+    assert!(logged(&sim, "Radio a IC 102: orden de parada"));
+    assert!(logged(&sim, "IC 102 repite: orden de parada"));
+    let sim = sim
+        .operator(OperatorCommand::Radio {
+            number: TrainNumber(102),
+            order: Order::Proceed,
+        })
+        .run(30.0);
+    assert!(sim.train(TrainNumber(102)).is_some_and(|t| t.v > 0.0));
+    let sim = sim
+        .operator(OperatorCommand::Radio {
+            number: TrainNumber(999),
+            order: Order::Stop,
+        })
+        .run(1.0);
+    assert!(logged(
+        &sim,
+        "orden de parada rechazada: 999 no está registrado en la radio"
+    ));
+}
+
+#[test]
+fn com_10_withdrawing_a_train_resets_its_counters() {
+    let sim = sim(full_line(), Options::default())
+        .operator(OperatorCommand::Insert {
+            track: Track::V1,
+            canton: CantonId(100),
+            kind: TrainKind::Containers,
+        })
+        .run(60.0)
+        .operator(OperatorCommand::Radio {
+            number: TrainNumber(101),
+            order: Order::Withdraw,
+        })
+        .run(10.0);
+    assert!(sim.train(TrainNumber(101)).is_none());
+    assert!(logged(&sim, "CON 101 confirma que ha dejado la línea"));
+    assert!(logged(
+        &sim,
+        "Contadores restablecidos tras retirar CON 101"
+    ));
+    assert!(all_free(&sim), "{:?}", texts(&sim));
+    assert!(sim.world().bodies().next().is_none());
+}
+
+#[test]
+fn pzb_08_zs1_lets_a_train_through_a_blocked_canton_at_sight_speed() {
+    // El ejemplo de la captura: bloqueo en vía 2 entre Villa del Río y Montoro, con Zs 1 en la
+    // señal que lo protege, y un regional que lo atraviesa a la vista.
+    let line = full_line();
+    let vdr_mtr = line.sections()[9].cantons.clone();
+    let blocked = CantonId(vdr_mtr.start + 1);
+    let sim = sim(Arc::clone(&line), Options::default())
+        .operator(OperatorCommand::ToggleBlock {
+            track: Track::V2,
+            canton: blocked,
+        })
+        .operator(OperatorCommand::ToggleZs1 {
+            track: Track::V2,
+            protects: blocked,
+        })
+        .operator(OperatorCommand::Insert {
+            track: Track::V2,
+            canton: CantonId(blocked.0 + 3),
+            kind: TrainKind::Regional,
+        });
+    let (sim, max_inside) = (0..3_000).fold((sim, 0.0_f64), |(sim, max), _| {
+        let sim = sim.run(0.2);
+        let inside = sim
+            .train(TrainNumber(102))
+            .filter(|t| line.canton_at(Track::V2, t.head) == Some(blocked))
+            .map_or(max, |t| max.max(kmh(t.v)));
+        (sim, inside)
+    });
+    let train = sim.train(TrainNumber(102)).expect("sigue en la línea");
+    assert!(
+        train.head < line.cantons()[blocked.0].start,
+        "ha atravesado el bloqueo"
+    );
+    assert!(max_inside > 30.0 && max_inside <= 40.5, "{max_inside}");
+    assert!(logged(
+        &sim,
+        "RE 102 rebasa con Zs 1 la señal de VDR–MTR C02: marcha a la vista"
+    ));
+    assert!(logged(
+        &sim,
+        "Zs 1 consumida en la señal de salida de VDR–MTR C03, vía 2"
+    ));
+    assert!(logged(
+        &sim,
+        "RE 102: fin de la marcha a la vista tras VDR–MTR C02"
+    ));
+    assert_eq!(sim.overruns(), 0);
+    assert!(sim.errors().next().is_none(), "{:?}", texts(&sim));
+}
+
+#[test]
+fn pzb_05_blocking_just_ahead_of_a_train_makes_it_overrun_and_ask_for_a_written_order() {
+    let line = full_line();
+    let sim = sim(Arc::clone(&line), Options::default())
+        .operator(OperatorCommand::Dispatch {
+            track: Track::V1,
+            kind: TrainKind::Regional,
+        })
+        .run(400.0);
+    let train = sim.train(TrainNumber(101)).expect("en marcha");
+    let ahead = line
+        .canton_at(Track::V1, train.head)
+        .and_then(|c| line.next(Track::V1, c))
+        .expect("hay cantón delante");
+    let signal = line.cantons()[ahead.0].start;
+    assert!(kmh(train.v) > 150.0);
+    // Espera a estar a 300 m de la señal y bloquea el cantón que protege.
+    let wait = ((signal - train.head - 300.0) / train.v / 0.2).floor() * 0.2;
+    let sim = sim.run(wait);
+    let sim = sim
+        .operator(OperatorCommand::ToggleBlock {
+            track: Track::V1,
+            canton: ahead,
+        })
+        .run(120.0);
+    assert_eq!(sim.overruns(), 1);
+    let train = sim.train(TrainNumber(101)).expect("sigue en la línea");
+    assert_eq!(train.status, DrivingStatus::AwaitingOrder);
+    assert!(logged(&sim, "RE 101 pide una orden escrita"));
+    let sim = sim
+        .operator(OperatorCommand::ToggleBlock {
+            track: Track::V1,
+            canton: ahead,
+        })
+        .operator(OperatorCommand::Radio {
+            number: TrainNumber(101),
+            order: Order::WrittenOrder,
+        })
+        .run(300.0);
+    let train = sim.train(TrainNumber(101)).expect("sigue en la línea");
+    assert!(train.v > 0.0);
+    assert!(logged(&sim, "RE 101 repite: orden escrita"));
+    assert!(logged(&sim, "RE 101: fin de la marcha a la vista"));
+}
+
+#[test]
+fn trn_02_a_held_dispatch_is_logged_and_the_line_runs_end_to_end() {
+    let sim = sim(full_line(), Options::default())
+        .operator(OperatorCommand::Dispatch {
+            track: Track::V2,
+            kind: TrainKind::Alvia,
+        })
+        .operator(OperatorCommand::Dispatch {
+            track: Track::V2,
+            kind: TrainKind::Alvia,
+        });
+    assert!(logged(
+        &sim,
+        "Expedición de Alvia S-130 por vía 2 retenida: LRC–SSJ C04 no está libre"
+    ));
+    let sim = sim.run_until_empty(5.0 * 3_600.0);
+    assert!(
+        logged(&sim, "AV 102 ha llegado a Madrid-Puerta de Atocha"),
+        "{:?}",
+        texts(&sim)
+    );
+    assert!(all_free(&sim));
+    let minutes = sim.now().duration_since(start()).as_secs_f64() / 60.0;
+    assert!(
+        (210.0..240.0).contains(&minutes),
+        "571 km en {minutes:.0} min"
+    );
+}

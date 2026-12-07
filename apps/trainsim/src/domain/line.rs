@@ -372,16 +372,33 @@ impl Line {
     /// Las juntas que cruza un punto que pasa de `from` a `to` en el sentido de la vía, en el
     /// orden en que las cruza. Un punto sobre la junta ya está en el cantón de delante (GEO-05).
     pub fn crossed_junctions(&self, track: Track, from: Meters, to: Meters) -> Vec<JunctionId> {
-        let crossed = |p: Meters| match track {
-            Track::V1 => from < p && p <= to,
-            Track::V2 => to <= p && p < from,
+        // Las juntas están en orden de PK: el principio de cada cantón y el final de la línea.
+        let position = |j: usize| {
+            self.junction_position(JunctionId(j))
+                .unwrap_or(f64::INFINITY)
         };
-        let junctions = (0..=self.cantons.len())
-            .map(JunctionId)
-            .filter(|&j| self.junction_position(j).is_some_and(crossed));
+        let count = self.cantons.len() + 1;
+        let first = |pred: &dyn Fn(Meters) -> bool| {
+            // La primera junta que cumple `pred`, que es monótono en el PK.
+            let (mut low, mut high) = (0, count);
+            while low < high {
+                let mid = (low + high) / 2;
+                if pred(position(mid)) {
+                    high = mid;
+                } else {
+                    low = mid + 1;
+                }
+            }
+            low
+        };
         match track {
-            Track::V1 => junctions.collect(),
-            Track::V2 => junctions.rev().collect(),
+            Track::V1 => (first(&|p| p > from)..first(&|p| p > to))
+                .map(JunctionId)
+                .collect(),
+            Track::V2 => (first(&|p| p >= to)..first(&|p| p >= from))
+                .rev()
+                .map(JunctionId)
+                .collect(),
         }
     }
 
