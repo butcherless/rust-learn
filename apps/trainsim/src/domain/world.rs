@@ -19,6 +19,8 @@ pub const COLLISION: &str = "Colisión";
 pub struct World {
     bodies: BTreeMap<TrainNumber, (Body, Timestamp)>,
     collided: BTreeSet<(TrainNumber, TrainNumber)>,
+    /// Los trenes que han terminado: su instrumentación tardía ya no cuenta.
+    departed: BTreeSet<TrainNumber>,
 }
 
 /// La cabeza y la cola de un cuerpo llevadas a `now` con su velocidad.
@@ -45,13 +47,15 @@ impl World {
         self.bodies.get(&number).map(|(body, at)| (body, *at))
     }
 
-    /// Recibe la instrumentación de un tren; descarta la que es más antigua que la que tiene, y
+    /// Recibe la instrumentación de un tren; descarta la de un tren que ya ha terminado y la que
+    /// es más antigua que la que tiene, y
     /// anota una colisión si su cuerpo se solapa con otro de la misma vía (TRN-06, COM-11).
     pub fn update(mut self, body: Body, at: Timestamp) -> (World, Vec<LogEntry>) {
-        if self
-            .bodies
-            .get(&body.number)
-            .is_some_and(|(_, known)| *known > at)
+        if self.departed.contains(&body.number)
+            || self
+                .bodies
+                .get(&body.number)
+                .is_some_and(|(_, known)| *known > at)
         {
             return (self, Vec::new());
         }
@@ -93,8 +97,10 @@ impl World {
         (self, log)
     }
 
+    /// El tren ha terminado su ciclo de vida.
     pub fn remove(mut self, number: TrainNumber) -> World {
         self.bodies.remove(&number);
+        self.departed.insert(number);
         self
     }
 
@@ -173,7 +179,14 @@ mod tests {
             "solapado: la cola está detrás de la cabeza"
         );
         assert_eq!(world.bodies().count(), 3);
-        assert_eq!(world.remove(TrainNumber(101)).bodies().count(), 2);
+        let world = world.remove(TrainNumber(101));
+        assert_eq!(world.bodies().count(), 2);
+        let (world, _) = world.update(body(101, Track::V1, 5_100.0, 0.0), t(1));
+        assert_eq!(
+            world.bodies().count(),
+            2,
+            "la instrumentación tardía no lo resucita"
+        );
     }
 
     #[test]

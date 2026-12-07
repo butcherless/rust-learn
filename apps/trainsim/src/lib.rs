@@ -2,4 +2,5 @@
 //! `docs/especificacion-ctc.html`; cada módulo cita las reglas que cumple.
 
 pub mod domain;
+pub mod runtime;
 pub mod simulation;
