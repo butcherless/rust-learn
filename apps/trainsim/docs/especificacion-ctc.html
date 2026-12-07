@@ -407,7 +407,7 @@ pub async fn train_actor(
   <p class="sub">El puesto de mando es otro actor: se suscribe a los eventos del sistema y de los trenes, y envía órdenes. La pantalla se deriva de lo que recibe; solo guarda la selección y el modo de clic.</p>
   <div class="cols">
     <div class="card"><h3>Cabecera</h3><p>Línea y resumen (km, estaciones, tramos, cantones), hora UTC y hora local de Madrid, factor de tiempo si está activo (TMP-06).</p></div>
-    <div class="card"><h3>Indicadores</h3><p>Trenes en línea, cantones ocupados (las dos vías), señales en Hp 0, bloqueos manuales y trenes sin información de señal.</p></div>
+    <div class="card"><h3>Indicadores</h3><p>Trenes en línea, cantones ocupados (las dos vías), señales en Hp 0, bloqueos manuales y trenes sin información de señal.</p><p class="ex"><b>v4: el último no existe sin TMP-05; ver IMP-13.</b></p></div>
     <div class="card"><h3>Cuadro de mando</h3><p>Una fila por tramo, Madrid arriba y Sevilla abajo: la ida baja fila a fila. Código de estación a cada lado, con su PK y tooltip con el nombre. Barra de andén.</p></div>
     <div class="card"><h3>Grupos de cantones</h3><p>Cada fila muestra hasta 5 celdas (GEO-03), de ancho proporcional a su longitud. Una celda está ocupada si lo está alguno de sus cantones, y bloqueada si alguno lo está. Lleva el número de cantones reales y su longitud total.</p></div>
     <div class="card"><h3>Señales visibles</h3><p>En cada celda se dibuja la señal real de salida de su último cantón. Las señales intermedias se marcan con un trazo fino de color según su aspecto, para que un Hp 0 dentro de un grupo no quede oculto.</p></div>
@@ -468,8 +468,8 @@ pub async fn train_actor(
   <div class="rule"><b class="id">COM-05</b><p>Visibilidad. El maquinista lee la siguiente señal cuando está a 1000 m o menos. Antes conoce lo que le anunció la señal anterior: tras un Ks 2, la siguiente está en Hp 0; tras un Ks 1, la siguiente no está en Hp 0 y conduce como ante un Ks 2 hasta verla; tras un Hp 0 con Zs 1, como ante un Hp 0. Al expedir o insertar un tren, la primera señal se trata como Hp 0 hasta que la vea.</p></div>
   <div class="rule"><b class="id">COM-06</b><p>Imanes. Los de 500 Hz (250 m antes de la señal), 1000 Hz y 2000 Hz (en la señal) actúan según el estado <b>real</b> de la señal en el instante en que la cabeza los cruza, no según lo que sabe el maquinista. Cambia la nota 9 de «No olvidar».</p></div>
   <div class="rule"><b class="id">COM-07</b><p>Marcha a la vista. El maquinista ve la cola del tren de delante en su vía si está a 500 m o menos, y se detiene a 200 m de ella. Si no ve ninguna, marcha a 40 km/h. Sustituye TRN-07 y el mensaje <code>Obstaculo</code>.</p></div>
-  <div class="rule"><b class="id">COM-08</b><p>Radio GSM-R. Al empezar su ciclo de vida, el tren se registra en la radio con su número; al terminar, se da de baja. Cada mensaje tarda 3 s en llegar. Cada orden lleva número de secuencia. El maquinista la ejecuta y la repite como acuse. Si el puesto no recibe el acuse en 10 s, la repite. El receptor descarta los duplicados (TMP-04). Una orden a un tren que no está registrado se rechaza en el registro.</p></div>
-  <div class="rule"><b class="id">COM-09</b><p>Llamadas del maquinista: tras una Zwangsbremsung (con su causa); tras la de 2000 Hz, además, pide una orden escrita; si lleva 3 min detenido ante un Hp 0; al llegar; al dejar la línea después de una orden de retirada.</p></div>
+  <div class="rule"><b class="id">COM-08</b><p>Radio GSM-R. Al empezar su ciclo de vida, el tren se registra en la radio con su número; al terminar, se da de baja. Cada mensaje tarda 3 s en llegar. Cada orden lleva número de secuencia. El maquinista la ejecuta y la repite como acuse. Si el puesto no recibe el acuse en 10 s, la repite, sin límite de intentos, hasta recibirlo o hasta que el tren se da de baja en la radio. El receptor descarta los duplicados (TMP-04). Una orden a un tren que no está registrado se rechaza en el registro.</p></div>
+  <div class="rule"><b class="id">COM-09</b><p>Llamadas del maquinista: tras una Zwangsbremsung (con su causa); tras la de 2000 Hz, además, pide una orden escrita; si lleva 3 min detenido ante un Hp 0 (parado, con la señal en Hp 0 a la vista: a 1000 m o menos); al llegar; al dejar la línea después de una orden de retirada.</p></div>
   <div class="rule"><b class="id">COM-10</b><p>Retirada. El tren deja la línea por medios ajenos al simulador, así que sus ejes no se cuentan al salir. Cuando el maquinista confirma por radio que ha dejado la línea, el puesto ordena al enclavamiento <b>restablecer los contadores</b> de los cantones que el describidor le asignaba. Sustituye el <code>EjeSale</code> de la baja por retirada. En la llegada, la cola cruza la junta del extremo y la cuenta se cierra sola.</p></div>
   <div class="rule"><b class="id">COM-11</b><p>Instrumentación. En cada iteración, el tren publica su cuerpo y su estado (cabeza, cola, velocidad, estado de conducción, PZB) por un canal informativo. Si el canal está lleno o el dato tiene más de 1 s, se pierde, y el siguiente lo sustituye. El mundo detecta las colisiones: dos cuerpos que se solapan en la misma vía son un error en el registro y un fallo en los tests. Sustituye el <code>Posicion</code> que iba al sistema.</p></div>
 
@@ -486,6 +486,7 @@ pub async fn train_actor(
   <div class="rule"><b class="id">IMP-10</b><p>Ejes por tipo, estimados: Intercity 48 (BR 101 y 11 coches de 4 ejes), Alvia 20 (dos cabezas de 4 ejes y 12 ejes Talgo), FLIRT 10 (5 bogies), mercancías 4 de la Vectron más 4 por vagón.</p></div>
   <div class="rule"><b class="id">IMP-11</b><p>El puesto de mando es una web servida por el propio proceso con axum. <code>GET /</code> sirve la página, <code>GET /eventos</code> envía el panel en JSON cada 250 ms como Server-Sent Events (el último estado, que se puede perder; SSE en vez de WebSocket porque el navegador solo recibe, las órdenes van por POST, y el WebSocket de axum 0.8 duplicaría ocho crates del workspace) y <code>POST /ordenes</code> recibe las órdenes. Rust calcula todo lo que se ve; el JavaScript solo pinta. La capa de simulador (posición a escala, velocidad, PZB) se puede ocultar para ver solo lo que ve un CTC: cantones ocupados, números del describidor, señales y bloqueos.</p></div>
   <div class="rule"><b class="id">IMP-12</b><p>Expedir e insertar. El enclavamiento comprueba y reserva los cantones; en la cuenta de ejes es como si el tren ya hubiera entrado. Después, el ejecutor crea el actor tren. La expedición retenida no consume número (TRN-02, TRN-03).</p></div>
+  <div class="rule"><b class="id">IMP-13</b><p>El panel sigue d) con estos cambios. El indicador «trenes sin información de señal» desaparece con TMP-05 y lo sustituye «órdenes de radio sin confirmar». Bloquear, autorizar el rebase e insertar se hacen desde el detalle de un grupo, que se abre al pulsarlo y lista sus cantones. La tabla de trenes muestra siempre composición, longitud y masa; al seleccionar un tren, sus cantones se pintan en cian. Bajo cada fila, la capa de simulador dibuja los trenes a escala.</p></div>
 
   <h3>Parámetros nuevos</h3>
   <div class="scroll"><table>
@@ -499,9 +500,30 @@ pub async fn train_actor(
       <tr><td>Instrumentación: periodo y TTL (COM-11)</td><td class="n">200 ms · 1 s</td></tr>
       <tr><td>Panel web: periodo de tiempo real</td><td class="n">250 ms</td></tr>
       <tr><td>Alarma de cola de control (IMP-04)</td><td class="n">1000 mensajes</td></tr>
+      <tr><td>Buzón de instrumentación (COM-11)</td><td class="n">256 mensajes</td></tr>
+      <tr><td>Temporizadores del puesto: reintentos y tráfico (COM-08, TMP-07)</td><td class="n">cada 1 s</td></tr>
     </tbody>
   </table></div>
   <p class="meta">La visibilidad de 1000 m deja que todos los tipos lleguen a un Ks 2 a la velocidad <i>v<sub>m</sub></i> con su deceleración de servicio: un IC necesita unos 840 m para pasar de 160 a 121 km/h con 0,5 m/s².</p>
+
+  <h3>Revisión de fuentes de la versión 4</h3>
+  <p>Al terminar la implementación se revisó de dónde sale cada valor y cada regla. Lo que no tiene fuente pública es una decisión del simulador y se dice aquí.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Valor o regla</th><th>Respaldo</th></tr></thead>
+    <tbody>
+      <tr><td>Geometría: 228 cantones por vía, último entre 1,25 y 3,75 km, grupos (GEO-02, GEO-03)</td><td>Cálculo de la especificación, comprobado en los tests con la tabla de tramos.</td></tr>
+      <tr><td>Valores de la PZB (PZB-01 a PZB-09)</td><td>Ril 483 de DB InfraGO y las demás fuentes de abajo.</td></tr>
+      <tr><td>Carga remolcada y vagones (TRN-04), tracción</td><td>Fórmulas de la especificación; los tests reproducen 2836 t y 2303 t en 5 ‰, 25 / 36 / 25 / 26 vagones y 2 min 06 s de un IC hasta 160 km/h.</td></tr>
+      <tr><td>Aspectos Ks (SEN-02) y el anuncio de COM-05</td><td>En el sistema Ks, Ks 2 anuncia parada y Ks 1 que la siguiente no está en Hp 0. Conducir tras un Ks 1 como ante un Ks 2 hasta ver la señal es una precaución del simulador que no es práctica real; con 1000 m de visibilidad no tiene efecto, porque ningún tipo necesita más de 843 m para llegar a <i>v<sub>m</sub></i>.</td></tr>
+      <tr><td>Acuse por repetición de las órdenes (COM-08)</td><td>Práctica de DB: el Fdl dicta el Befehl y el maquinista lo repite (Ril 408; presentación «Digitaler Befehl» de DB InfraGO).</td></tr>
+      <tr><td>Visibilidad de las señales, 1000 m (COM-05)</td><td>Decisión del simulador. La Ril 819.02 fija la visibilidad de las señales, pero no se ha encontrado la cifra en una fuente pública.</td></tr>
+      <tr><td>Marcha a la vista: 40 km/h, cola visible a 500 m, parada a 200 m (COM-07)</td><td>Decisión del simulador; los 40 km/h del Befehl de la PZB sí vienen de la Ril 483.</td></tr>
+      <tr><td>Latencia de la radio, 3 s (COM-08)</td><td>Decisión del simulador. La EIRENE FRS y SRS (apartado 3.4) fijan tiempos de establecimiento de llamada GSM-R, que no se han contrastado.</td></tr>
+      <tr><td>Reintento a los 10 s y llamada a los 3 min (COM-08, COM-09)</td><td>Decisiones del simulador.</td></tr>
+      <tr><td>Ejes por tipo (IMP-10), masas de vagón y códigos de estación</td><td>Estimados o inventados, como ya decía la especificación.</td></tr>
+      <tr><td>Sin respaldo, retirados del código en la revisión</td><td>Una tolerancia de 0,5 km/h en la comparación de la PZB, un tope de 5 intentos por orden de radio y 300 m como distancia de «detenido ante un Hp 0». Las reglas quedan como dicen PZB-06, COM-08 y COM-09.</td></tr>
+    </tbody>
+  </table></div>
 </section>
 
 <section id="parametros">

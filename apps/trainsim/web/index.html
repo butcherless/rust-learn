@@ -11,7 +11,7 @@
 <style>
   :root {
     --bg: #0e1116; --panel: #161b22; --line: #2b3240; --text: #d7dde6; --muted: #8b95a5;
-    --free: #233042; --occupied: #c0392b; --blocked: #8e44ad; --hp0: #e74c3c; --ks2: #f1c40f;
+    --free: #4a5361; --occupied: #c0392b; --selected: #22d3ee; --blocked: #f39c12; --hp0: #e74c3c; --ks2: #f1c40f;
     --ks1: #2ecc71; --zs1: #f5f5f5; --info: #8b95a5; --warning: #f39c12; --error: #e74c3c;
     --accent: #4aa3ff;
   }
@@ -33,25 +33,38 @@
   button, select { background: #222b38; color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; font: inherit; cursor: pointer; }
   button:hover { border-color: var(--accent); }
   label { display: inline-flex; gap: 6px; align-items: center; }
-  .row { display: grid; grid-template-columns: 170px 1fr; gap: 8px; margin-bottom: 6px; align-items: stretch; }
-  .row-name { font-weight: 600; }
-  .row-name small { display: block; color: var(--muted); font-weight: 400; }
+  /* Especificación, d): una fila por tramo, Madrid arriba; código de estación a cada lado. */
+  .row { display: grid; grid-template-columns: 64px 1fr 64px; gap: 8px; margin-bottom: 6px; align-items: end; }
+  .station { font-weight: 600; text-align: center; border-bottom: 3px solid var(--muted); padding-bottom: 2px; }
+  .station small { display: block; color: var(--muted); font-weight: 400; }
   .groups { display: flex; gap: 3px; position: relative; }
   .group { display: grid; grid-template-rows: auto 18px 18px; gap: 2px; cursor: pointer; min-width: 0; }
   .group .name { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .group.selected .name { color: var(--accent); }
-  .cell { position: relative; background: var(--free); border-radius: 2px; font-size: 10px; padding: 1px 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cell { position: relative; background: var(--free); border-radius: 2px; font-size: 10px; padding: 1px 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cell.occupied { background: var(--occupied); }
-  .cell.blocked { background-image: repeating-linear-gradient(45deg, transparent 0 4px, var(--blocked) 4px 7px); }
+  .cell.selected { background: var(--selected); color: #000; }
+  .cell.blocked { outline: 2px dashed var(--blocked); outline-offset: -2px; }
   .sig { position: absolute; top: 4px; width: 9px; height: 9px; border-radius: 50%; border: 1px solid #000; }
   .v1 .sig.exit { right: 1px; } .v2 .sig.exit { left: 1px; }
   .sig.hp0 { background: var(--hp0); } .sig.ks2 { background: var(--ks2); } .sig.ks1 { background: var(--ks1); }
-  .sig.zs1 { box-shadow: 0 0 0 2px var(--zs1); }
+  .zs1dots { position: absolute; top: 0; color: var(--zs1); font-size: 11px; line-height: 16px; letter-spacing: -1px; }
+  .v1 .zs1dots { right: 12px; } .v2 .zs1dots { left: 12px; }
   .sig.mid { width: 7px; height: 7px; top: 5px; }
-  .simstrip { grid-column: 2; position: relative; height: 16px; border-top: 1px dashed var(--line); }
-  .simtrain { position: absolute; top: 2px; height: 11px; font-size: 9px; line-height: 11px; padding: 0 3px; border-radius: 2px; white-space: nowrap; background: var(--accent); color: #000; }
-  .simtrain.v2 { background: #f0a35e; }
+  .simstrip { grid-column: 2; position: relative; height: 26px; border-top: 1px dashed var(--line); }
+  .simtrain { position: absolute; height: 8px; min-width: 6px; }
+  .simtrain.v2 { top: 2px; } .simtrain.v1 { top: 14px; }
+  .simtrain b { position: absolute; top: -2px; font: 9px/11px system-ui; white-space: nowrap; }
+  .simtrain.v1 b { left: calc(100% + 8px); } .simtrain.v2 b { right: calc(100% + 8px); }
+  .simtrain::after { content: ""; position: absolute; top: -2px; border: 6px solid transparent; }
+  .simtrain.v1::after { left: 100%; border-left-color: var(--c); }
+  .simtrain.v2::after { right: 100%; border-right-color: var(--c); }
+  .simtrain { background: var(--c); }
   .simtrain.stale { opacity: .4; }
+  .k-intercity { --c: #e74c3c; } .k-alvia { --c: #9b59b6; } .k-regional { --c: #2ecc71; }
+  .k-tanks { --c: #95a5a6; } .k-containers { --c: #3498db; } .k-coal { --c: #7f8c8d; } .k-coils { --c: #d35400; }
+  tr.picked td { background: #12333b; }
+  tr[data-train] { cursor: pointer; }
   .hidden { display: none !important; }
   table { border-collapse: collapse; width: 100%; }
   th, td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -150,6 +163,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 let panel = null;
 let selected = null; // [fila, grupo]
+let picked = null; // número del tren seleccionado
 let built = false;
 
 async function send(order) {
@@ -208,31 +222,34 @@ function paintHeader(p) {
 function signal(mark, cls) {
   if (!mark) return "";
   const at = cls === "mid" ? ` style="left:calc(${mark.offset}% - 3px)"` : "";
-  return `<i class="sig ${cls} ${mark.aspect}${mark.zs1 ? " zs1" : ""}"${at} title="${esc(mark.text)}"></i>`;
+  return `<i class="sig ${cls} ${mark.aspect}"${at} title="${esc(mark.text)}"></i>`;
 }
 
 function cell(c, track) {
-  const cls = ["cell", `v${track}`, c.occupied ? "occupied" : "", c.blocked ? "blocked" : ""].join(" ");
-  // Las señales intermedias en Hp 0 se marcan para que no queden ocultas.
-  const mids = c.marks.filter((m) => m.aspect === "hp0" || m.zs1).map((m) => signal(m, "mid")).join("");
-  return `<div class="${cls}">${esc(c.labels.join(" · "))}${mids}${signal(c.signal, "exit")}</div>`;
+  const mine = picked !== null && c.owners.includes(picked);
+  const cls = ["cell", `v${track}`, mine ? "selected" : c.occupied ? "occupied" : "", c.blocked ? "blocked" : ""].join(" ");
+  // Las señales intermedias se marcan con su color, para que un Hp 0 no quede oculto.
+  const mids = c.marks.map((m) => signal(m, "mid")).join("");
+  const zs1 = [c.signal, ...c.marks].some((m) => m && m.zs1) ? `<span class="zs1dots">∴</span>` : "";
+  return `<div class="${cls}" title="${esc(c.tooltip)}">${esc(c.labels.join(" · "))}${mids}${zs1}${signal(c.signal, "exit")}</div>`;
+}
+
+function station(s) {
+  return `<div class="station" title="${esc(s.name)}">${esc(s.code)}<small>${esc(s.pk)}</small></div>`;
 }
 
 function paintRows(p) {
   const sim = $("simlayer").checked;
   $("rows").innerHTML = p.rows.map((row, r) => {
-    const span = row.end - row.start;
     const groups = row.groups.map((g, k) => {
       const sel = selected && selected[0] === r && selected[1] === k ? " selected" : "";
       return `<div class="group${sel}" style="flex:${g.end - g.start}" data-row="${r}" data-group="${k}" title="${esc(g.name)} · ${g.cantons} cantones · ${esc(g.length)} km">
-        <div class="name">${esc(g.name)}</div>${cell(g.tracks[0], 1)}${cell(g.tracks[1], 2)}</div>`;
+        <div class="name">${esc(g.name)}</div>${cell(g.tracks[1], 2)}${cell(g.tracks[0], 1)}</div>`;
     }).join("");
-    const trains = sim ? p.trains.filter((t) => t.sim && t.sim.row === r).map((t) => {
-      const left = Math.max(0, Math.min(100, ((Math.min(t.sim.head, t.sim.tail) - row.start) / span) * 100));
-      return `<span class="simtrain v${t.track}${t.sim.stale ? " stale" : ""}" style="left:${left}%" title="${esc(t.sim.status)}">${esc(t.label)} ${t.sim.kmh}</span>`;
-    }).join("") : "";
-    return `<div class="row"><div class="row-name">${esc(row.from.code)} → ${esc(row.to.code)}<small>${esc(row.from.name)} – ${esc(row.to.name)} · PK ${esc(row.from.pk)} – ${esc(row.to.pk)}</small></div>
-      <div class="groups">${groups}</div>${sim ? `<div class="simstrip">${trains}</div>` : ""}</div>`;
+    const trains = sim ? p.trains.filter((t) => t.sim && t.sim.row === r).map((t) =>
+      `<span class="simtrain v${t.track} k-${t.kind}${t.sim.stale ? " stale" : ""}" style="left:${t.sim.left}%;width:${t.sim.width}%" title="${esc(t.sim.status)}"><b>${esc(t.label)} · ${t.sim.kmh}</b></span>`
+    ).join("") : "";
+    return `<div class="row">${station(row.from)}<div class="groups">${groups}</div>${station(row.to)}${sim ? `<div class="simstrip">${trains}</div>` : ""}</div>`;
   }).join("");
 }
 
@@ -266,7 +283,7 @@ function paintTrains(p) {
       : "";
     const radio = [["parar", "Parar"], ["continuar", "Continuar"], ["orden_escrita", "Orden escrita"], ["retirar", "Retirar"]]
       .map(([code, text]) => `<button data-radio="${t.number}:${code}">${text}</button>`).join("");
-    return `<tr><td><b>${esc(t.label)}</b></td><td>${t.track}</td><td>${esc(t.canton)}</td><td>${esc(t.composition)}</td><td class="num">${esc(t.length)}</td><td class="num">${esc(t.mass)}</td>${simCells}<td>${radio}</td></tr>`;
+    return `<tr data-train="${t.number}"${t.number === picked ? ' class="picked"' : ""}><td><b>${esc(t.label)}</b></td><td>${t.track}</td><td>${esc(t.canton)}</td><td>${esc(t.composition)}</td><td class="num">${esc(t.length)}</td><td class="num">${esc(t.mass)}</td>${simCells}<td>${radio}</td></tr>`;
   }).join("");
 }
 
@@ -290,7 +307,7 @@ function paint() {
 }
 
 document.addEventListener("click", (event) => {
-  const el = event.target.closest("[data-dispatch],[data-block],[data-zs1],[data-insert],[data-radio],.group");
+  const el = event.target.closest("[data-dispatch],[data-block],[data-zs1],[data-insert],[data-radio],.group,[data-train]");
   if (!el) return;
   const d = el.dataset;
   const pair = (v) => v.split(":");
@@ -299,6 +316,10 @@ document.addEventListener("click", (event) => {
   else if (d.zs1) { const [v, c] = pair(d.zs1); send({ orden: "zs1", via: Number(v), canton: Number(c) }); }
   else if (d.insert) { const [v, c] = pair(d.insert); send({ orden: "insertar", via: Number(v), canton: Number(c), tipo: $("kind").value }); }
   else if (d.radio) { const [n, m] = pair(d.radio); send({ orden: "radio", tren: Number(n), mensaje: m }); }
+  else if (d.train) {
+    picked = picked === Number(d.train) ? null : Number(d.train);
+    paint();
+  }
   else if (d.row !== undefined) {
     const next = [Number(d.row), Number(d.group)];
     selected = selected && selected[0] === next[0] && selected[1] === next[1] ? null : next;

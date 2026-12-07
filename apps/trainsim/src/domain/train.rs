@@ -34,8 +34,6 @@ pub const SIGHT_GAP: Meters = 200.0;
 pub const EMERGENCY_EXCESS_KMH: f64 = 10.0;
 /// Por debajo de esto, con objetivo 0, el tren se detiene.
 pub const STOP_SPEED: Mps = 0.3;
-/// La distancia a la señal por debajo de la cual un tren detenido está esperando ante ella.
-const WAITING_DISTANCE: Meters = 300.0;
 
 /// Lo que el maquinista y la física necesitan saber del simulador.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -404,7 +402,7 @@ impl Train {
             && train.status == DrivingStatus::Hp0
             && train
                 .ahead(line)
-                .is_some_and(|a| a.distance <= WAITING_DISTANCE);
+                .is_some_and(|a| a.distance <= params.signal_sighting);
         train.waiting_for = if waiting { train.waiting_for + dt } else { 0.0 };
         if !waiting {
             train.called_waiting = false;

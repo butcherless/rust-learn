@@ -98,6 +98,8 @@ pub struct Cell {
     /// Las señales intermedias del grupo, para que un Hp 0 no quede oculto.
     pub marks: Vec<SignalMark>,
     pub cantons: Vec<CantonTip>,
+    /// Grupo, vía, PK y cada cantón con su estado y su señal (especificación, d: tooltips).
+    pub tooltip: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -158,6 +160,9 @@ pub struct TrainSim {
     pub status: String,
     pub age: f64,
     pub stale: bool,
+    /// El rectángulo a escala en su fila: borde izquierdo y ancho en % del tramo.
+    pub left: f64,
+    pub width: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -287,12 +292,6 @@ fn clock_texts(now: Timestamp) -> (String, String) {
     (utc, madrid)
 }
 
-/// La hora del registro: la de Madrid, o la UTC si no hay base de husos.
-fn local_time(at: Timestamp) -> String {
-    let (utc, madrid) = clock_texts(at);
-    if madrid.is_empty() { utc } else { madrid }
-}
-
 fn station_ref(line: &Line, index: usize) -> StationRef {
     line.stations().get(index).map_or(
         StationRef {
@@ -338,7 +337,7 @@ fn cell(
     line: &Line,
     track: Track,
     ctc: &CtcTrack,
-    cantons: std::ops::Range<usize>,
+    (group, cantons): (&str, std::ops::Range<usize>),
     labels: &BTreeMap<u32, String>,
 ) -> Cell {
     let ids: Vec<CantonId> = cantons.clone().map(CantonId).collect();
@@ -365,7 +364,7 @@ fn cell(
             }
             all
         });
-    Cell {
+    let cell = Cell {
         occupied: ids.iter().any(|c| ctc.occupied[c.0]),
         blocked: ids.iter().any(|c| ctc.blocked[c.0]),
         labels: owners.iter().map(|&n| label_of(n)).collect(),
@@ -376,6 +375,7 @@ fn cell(
             .filter(|&&c| Some(c) != last)
             .filter_map(|&c| mark(line, track, ctc, c, span))
             .collect(),
+        tooltip: String::new(),
         cantons: ids
             .iter()
             .filter_map(|&c| line.canton(c))
@@ -402,6 +402,32 @@ fn cell(
                     .is_some_and(|s| ctc.zs1[s.protects.0]),
             })
             .collect(),
+    };
+    let lines = cell.cantons.iter().map(|c| {
+        let state = match (c.blocked, c.occupied) {
+            (true, _) => "bloqueado",
+            (false, true) => "ocupado",
+            (false, false) => "libre",
+        };
+        let trains = if c.labels.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", c.labels.join(", "))
+        };
+        format!("{}: {state}{trains} · señal {}", c.name, c.signal)
+    });
+    let head = format!(
+        "{group} · vía {} · PK {} – {}",
+        track.number(),
+        format_km(span.0),
+        format_km(span.1)
+    );
+    Cell {
+        tooltip: std::iter::once(head)
+            .chain(lines)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        ..cell
     }
 }
 
@@ -440,7 +466,7 @@ fn rows(line: &Line, ctc: &CtcState, labels: &BTreeMap<u32, String>) -> Vec<Row>
                                     line,
                                     track,
                                     &ctc.tracks[track.index()],
-                                    range.clone(),
+                                    (&line.group_name(section.from, g), range.clone()),
                                     labels,
                                 )
                             }),
@@ -463,6 +489,18 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                     .canton_at(body.track, body.head)
                     .and_then(|c| line.canton(c))
                     .map_or(0, |c| c.section);
+                let (start, end) = (
+                    line.stations().get(row).map_or(0.0, |s| s.pk),
+                    line.stations().get(row + 1).map_or(0.0, |s| s.pk),
+                );
+                let percent = |m: f64| {
+                    if end > start {
+                        ((m - start) / (end - start) * 100.0).clamp(0.0, 100.0)
+                    } else {
+                        0.0
+                    }
+                };
+                let (low, high) = (body.head.min(body.tail), body.head.max(body.tail));
                 TrainSim {
                     head: body.head,
                     tail: body.tail,
@@ -473,6 +511,8 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                     status: body.status.text(body.v == 0.0),
                     age: (age * 10.0).round() / 10.0,
                     stale: age > STALE_S,
+                    left: percent(low),
+                    width: percent(high) - percent(low),
                 }
             });
             TrainRow {
@@ -673,7 +713,7 @@ pub fn panel(
         log: post
             .log()
             .map(|e| LogRow {
-                time: local_time(e.at),
+                time: e.at.strftime("%H:%M:%S").to_string(),
                 level: level_code(e.level),
                 text: e.text.clone(),
             })
@@ -812,7 +852,16 @@ mod tests {
         assert_eq!(v1.cantons[1].signal, "Hp 0");
         assert_eq!(protecting.text, "señal de salida de MPA–ARJ C02: Hp 0");
         assert_eq!(protecting.offset, 50.0, "a 5 km de un grupo de 10 km");
-        assert_eq!(p.log[0].time, "06:00:00", "hora de Madrid en invierno");
+        assert_eq!(p.log[0].time, "05:00:00", "hora UTC del emisor");
+        assert_eq!(
+            v1.tooltip.lines().take(4).collect::<Vec<_>>(),
+            [
+                "MPA–ARJ G1 · vía 1 · PK 0,0 – 10,0",
+                "MPA–ARJ C01: libre · señal Ks 2",
+                "MPA–ARJ C02: libre · señal Hp 0",
+                "MPA–ARJ C03: ocupado (IC 101) · señal Ks 1",
+            ]
+        );
         let v2 = &p.rows[0].groups[2].tracks[1];
         assert!(v2.blocked);
         assert_eq!(
@@ -830,6 +879,13 @@ mod tests {
         assert_eq!(train.mass, "604 t");
         let sim_layer = train.sim.as_ref().expect("hay instrumentación");
         assert_eq!(sim_layer.row, 0);
+        assert!((sim_layer.width - 309.5 / 48_700.0 * 100.0).abs() < 1e-9);
+        // La cola, 20 m dentro de C03, se ha movido menos de 1 m en el primer segundo.
+        assert!(
+            (sim_layer.left - 5_020.0 / 48_700.0 * 100.0).abs() < 0.002,
+            "{}",
+            sim_layer.left
+        );
         assert!(!sim_layer.stale);
         assert_eq!(
             p.log.iter().map(|l| l.level).collect::<Vec<_>>(),

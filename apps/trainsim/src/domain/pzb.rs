@@ -29,9 +29,6 @@ pub const RESTRICTIVE_500_KMH: f64 = 25.0;
 pub const RELEASE_S: f64 = 10.0;
 /// La velocidad vigilada tras la tecla de orden (PZB-08).
 pub const BEFEHL_KMH: f64 = 40.0;
-/// Tolerancia de la comparación con la curva, para no frenar por redondeos.
-const TOLERANCE_KMH: f64 = 0.5;
-
 /// Por qué frenó la PZB.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ForcedCause {
@@ -341,7 +338,7 @@ impl Pzb {
             }
             None => {
                 let (limit, cause) = next.limit();
-                if kmh(v) > limit + TOLERANCE_KMH {
+                if kmh(v) > limit {
                     let (pzb, event) = next.force(cause, v, limit);
                     (pzb, Some(event))
                 } else {

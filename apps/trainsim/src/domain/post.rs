@@ -23,8 +23,6 @@ pub const LOG_SIZE: usize = 150;
 /// Intervalos del tráfico automático, en minutos (TMP-07).
 pub const TRAFFIC_INTERVALS: [i64; 4] = [10, 20, 30, 60];
 pub const DEFAULT_TRAFFIC_MINUTES: i64 = 20;
-/// Veces que se envía una orden antes de darla por perdida.
-pub const MAX_ATTEMPTS: u32 = 5;
 
 /// Lo que el operador puede pedir (especificación, e).
 #[derive(Clone, Debug, PartialEq)]
@@ -102,7 +100,6 @@ struct Pending {
     number: TrainNumber,
     order: Order,
     sent_at: Timestamp,
-    attempts: u32,
 }
 
 /// El tráfico automático (TMP-07).
@@ -249,7 +246,6 @@ impl Post {
                         number,
                         order,
                         sent_at: now,
-                        attempts: 1,
                     },
                 );
                 let text = format!("Radio a {}: {}", self.label(number), order.text());
@@ -376,29 +372,16 @@ impl Post {
         let mut out = Vec::new();
         for (seq, p) in late {
             let label = self.label(p.number);
-            if p.attempts >= MAX_ATTEMPTS {
-                self.pending.remove(&seq);
-                let text = format!("{label} no responde a la {}", p.order.text());
-                self.record(LogEntry::error(now, text));
-            } else {
-                self.pending.insert(
+            self.pending.insert(seq, Pending { sent_at: now, ..p });
+            let text = format!("{label} sin acuse: se repite la {}", p.order.text());
+            self.record(LogEntry::warning(now, text));
+            out.push(PostOutput::Radio {
+                number: p.number,
+                message: OrderMessage {
                     seq,
-                    Pending {
-                        sent_at: now,
-                        attempts: p.attempts + 1,
-                        ..p
-                    },
-                );
-                let text = format!("{label} sin acuse: se repite la {}", p.order.text());
-                self.record(LogEntry::warning(now, text));
-                out.push(PostOutput::Radio {
-                    number: p.number,
-                    message: OrderMessage {
-                        seq,
-                        order: p.order,
-                    },
-                });
-            }
+                    order: p.order,
+                },
+            });
         }
         if self.traffic.enabled && self.traffic.next_at <= now {
             let grade = self.grade;
@@ -429,7 +412,6 @@ pub fn format_grade(grade: f64) -> String {
 mod tests {
     use super::*;
     use crate::domain::line::fixtures::line;
-    use crate::domain::log::Level;
     use crate::domain::pzb::ForcedCause;
 
     fn t(seconds: i64) -> Timestamp {
@@ -584,19 +566,27 @@ mod tests {
     }
 
     #[test]
-    fn com_08_an_order_without_answer_is_given_up() {
+    fn com_08_an_order_without_answer_is_repeated_until_the_train_leaves_the_radio() {
         let line = line();
         let order = PostInput::Operator(OperatorCommand::Radio {
             number: TrainNumber(103),
             order: Order::Withdraw,
         });
         let (post, _) = post().handle(order, &line, t(0));
-        let post = (1..=5).fold(post, |post, i| {
-            post.handle(PostInput::Tick, &line, t(10 * i)).0
+        let (post, repeats) = (1..=8).fold((post, 0), |(post, n), i| {
+            let (post, out) = post.handle(PostInput::Tick, &line, t(10 * i));
+            (post, n + actions(out).len())
         });
+        assert_eq!(repeats, 8, "una repetición cada 10 s");
+        assert_eq!(post.pending(), 1);
+        let (post, _) = post.handle(
+            PostInput::Deregistered {
+                number: TrainNumber(103),
+            },
+            &line,
+            t(81),
+        );
         assert_eq!(post.pending(), 0);
-        assert_eq!(texts(&post)[0], "IC 103 no responde a la orden de retirada");
-        assert_eq!(post.log().next().map(|e| e.level), Some(Level::Error));
     }
 
     #[test]
