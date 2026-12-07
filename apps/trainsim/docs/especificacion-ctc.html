@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Especificación simulador CTC</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:ital,wght@0,400;0,500;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a technical specification to implement from, calm and exact
+   IDEA the railway's own written rulebook (reglamento / Ril) crossed with a software spec: numbered rules, tables, one message-flow drawing
+   PICTURE independent actors (trains, control system, operator) sharing only the UTC clock and asynchronous messages
+   COLOUR white paper, near-black ink, signal red / yellow / green only as markers of aspects; one blue for links and rule ids
+   TYPE Barlow Semi Condensed for headings and tables + Barlow for text, JetBrains Mono for code
+   LAYOUT single reading column up to 1000px, section links on one row, tables full width in scrollers; phone: same column */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1317);--ink:light-dark(#14181c,#e6eaee);--mute:light-dark(#5b6670,#9aa6b2);--line:light-dark(#dde2e7,#26303a);--soft:light-dark(#f3f5f7,#161c22);--r:#e0352b;--y:#e9b800;--g:#1fa95b;--acc:light-dark(#0b5cad,#6fb3ff)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,th,.nav,.tag{font-family:"Barlow Semi Condensed",Barlow,sans-serif}
+code,pre{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:13.5px}
+a{color:var(--acc)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+.wrap{max-width:1000px;margin:0 auto;padding:0 max(4vw,16px)}
+header.top{border-bottom:1px solid var(--line);padding:36px 0 22px}
+h1{font-size:clamp(32px,4.4vw,46px);line-height:1.05;letter-spacing:-.02em;margin:0 0 10px;font-weight:700;text-wrap:balance}
+.lede{font-size:18px;max-width:68ch;margin:0 0 8px}
+.meta{color:var(--mute);font-size:14px;margin:0}
+.nav{display:flex;gap:4px 18px;overflow-x:auto;padding:10px 0;font-size:15px;font-weight:600;white-space:nowrap}
+.nav a{color:var(--ink);text-decoration:none;padding:4px 0;border-bottom:2px solid transparent;flex:none}
+.nav a:hover{border-color:var(--acc)}
+@media(min-width:900px){.navbar{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}}
+</style>
+<header class="wrap top">
+  <h1>Simulador de puesto de mando: especificación para la versión funcional</h1>
+  <p class="lede">Cada tren es un actor independiente que vive en tiempo UTC real, decide su marcha por sí mismo y solo se comunica con el sistema de control mediante mensajes asíncronos, igual que en la realidad. Este documento recoge los conceptos, las reglas, los mensajes, el puesto de mando y sus operaciones, más todo lo implementado en el prototipo JavaScript. La implementación objetivo es Rust, con todos los actores en un mismo proceso y los mensajes en memoria.</p>
+  <p class="meta"><b>Versión 4 · 7 de diciembre de 2026: comunicación real entre tren y puesto de mando y decisiones de la implementación (<a href="#implementacion">f</a>).</b> Versión 3 · 7 de diciembre de 2026 · implementación en Rust con todos los mensajes en memoria (un solo proceso). Versión 2: cantones reales de 2,5 km agrupados solo al dibujar; PZB contrastada con la Ril 483 de DB; modelo de actores en tiempo UTC sin paso global de simulación.</p>
+</header>
+<div class="navbar"><nav class="wrap nav" aria-label="Secciones">
+  <a href="#resumen">Resumen</a><a href="#conceptos">a) Conceptos</a><a href="#reglas">b) Reglas</a><a href="#trenes">c) Trenes y mensajes</a><a href="#puesto">d) Puesto de mando</a><a href="#operaciones">e) Operaciones</a><a href="#implementacion">f) Versión 4</a><a href="#parametros">Parámetros</a><a href="#olvidos">No olvidar</a><a href="#abiertos">Puntos abiertos</a><a href="#fuentes">Fuentes</a>
+</nav></div>
+
+<style>
+main{padding-bottom:64px}
+section{padding-top:40px}
+h2{font-size:30px;line-height:1.1;letter-spacing:-.01em;margin:0 0 6px;font-weight:700}
+h2+.sub{color:var(--mute);margin:0 0 18px;max-width:70ch}
+h3{font-size:20px;margin:28px 0 8px;font-weight:700}
+p,li{max-width:72ch}
+ul,ol{padding-left:1.3em}
+li{margin:4px 0}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:8px 0 6px}
+th{text-align:left;font-weight:600;color:var(--mute);border-bottom:1.5px solid var(--ink);padding:6px 8px;white-space:nowrap}
+td{border-bottom:1px solid var(--line);padding:6px 8px;vertical-align:top}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td code{white-space:nowrap}
+.rule{display:grid;grid-template-columns:4.6em 1fr;gap:4px 14px;padding:10px 0;border-bottom:1px solid var(--line)}
+.rule b.id{font-family:"Barlow Semi Condensed";font-size:15px;color:var(--acc);white-space:nowrap;padding-top:1px}
+.rule p{margin:0;grid-column:2}
+.rule .ex{color:var(--mute);font-size:15px}
+.rule .new{color:var(--g);font-weight:600}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:baseline;margin-right:6px}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border-radius:99px;background:var(--soft);border:1px solid var(--line);white-space:nowrap}
+.note{background:var(--soft);border-left:3px solid var(--acc);padding:10px 14px;margin:14px 0;max-width:72ch}
+.warn{border-left-color:var(--y)}
+pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin:0;overflow-x:auto;line-height:1.5}
+.code{position:relative;margin:12px 0}
+.code button{position:absolute;top:8px;right:8px;font:600 13px "Barlow Semi Condensed",sans-serif;min-height:32px;padding:0 12px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+.code button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,280px),1fr));gap:18px}
+.card{border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.card h3{margin-top:0}
+.card p{margin:4px 0}
+</style>
+<main class="wrap">
+
+<section id="resumen">
+  <h2>Resumen: actores independientes que solo comparten el reloj UTC y los mensajes</h2>
+  <p class="sub">No hay una tabla de simulación ni un paso global. Cada tren lee el reloj, calcula su propia marcha y avisa al sistema de lo que hace. El sistema de control reacciona a esos avisos y cambia las señales, igual que un enclavamiento real ante sus detectores.</p>
+
+<style>
+.fig{border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--soft)}
+.fig svg{display:block;width:100%;height:auto;min-width:720px}
+.fig text{font-family:"Barlow Semi Condensed",sans-serif;fill:var(--ink)}
+.fig .m{font-size:13.5px}
+.fig .h{font-size:17px;font-weight:700}
+.fig .s{font-size:12.5px;fill:var(--mute)}
+.cap{color:var(--mute);font-size:14px;margin:8px 0 0}
+</style>
+  <div class="fig scroll">
+    <svg viewBox="0 0 960 470" role="img" aria-labelledby="ft">
+      <title id="ft">Actores del simulador: trenes, sistema de control y puesto de mando, todos con el mismo reloj UTC, comunicados por mensajes asíncronos</title>
+      <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+      <rect x="20" y="16" width="920" height="44" rx="8" fill="var(--bg)" stroke="var(--mute)" stroke-dasharray="5 4"/>
+      <text x="480" y="44" text-anchor="middle" class="h">Reloj UTC: cada actor lo lee por su cuenta; no hay ticks globales</text>
+      <g stroke="var(--mute)" stroke-dasharray="3 4"><line x1="140" y1="60" x2="140" y2="96"/><line x1="480" y1="60" x2="480" y2="150"/><line x1="820" y1="60" x2="820" y2="150"/></g>
+      <g>
+        <rect x="40" y="96" width="200" height="64" rx="8" fill="var(--bg)" stroke="var(--ink)"/><text x="140" y="122" text-anchor="middle" class="h">IC 103 · actor</text><text x="140" y="142" text-anchor="middle" class="s">bucle propio cada 200 ms</text>
+        <rect x="40" y="186" width="200" height="64" rx="8" fill="var(--bg)" stroke="var(--ink)"/><text x="140" y="212" text-anchor="middle" class="h">CAR 105 · actor</text><text x="140" y="232" text-anchor="middle" class="s">maquinista + PZB a bordo</text>
+        <rect x="40" y="276" width="200" height="64" rx="8" fill="var(--bg)" stroke="var(--ink)"/><text x="140" y="302" text-anchor="middle" class="h">AV 104 · actor</text><text x="140" y="322" text-anchor="middle" class="s">… N trenes</text>
+        <rect x="370" y="150" width="220" height="140" rx="10" fill="var(--bg)" stroke="var(--ink)" stroke-width="1.5"/>
+        <text x="480" y="182" text-anchor="middle" class="h">Sistema de control</text>
+        <text x="480" y="206" text-anchor="middle" class="s">bloqueo automático</text><text x="480" y="224" text-anchor="middle" class="s">ocupación por contadores de ejes</text><text x="480" y="242" text-anchor="middle" class="s">aspectos, Zs 1, bloqueos</text><text x="480" y="260" text-anchor="middle" class="s">reacciona a eventos</text>
+        <rect x="720" y="150" width="200" height="140" rx="10" fill="var(--bg)" stroke="var(--ink)"/>
+        <text x="820" y="182" text-anchor="middle" class="h">Puesto de mando</text><text x="820" y="206" text-anchor="middle" class="s">pantalla y registro</text><text x="820" y="224" text-anchor="middle" class="s">órdenes del operador</text>
+      </g>
+      <g fill="none" stroke="var(--ink)" stroke-width="1.4"><path d="M240 128H270M240 218H270M240 308H270M270 128V308"/></g>
+      <g stroke-width="1.6" fill="none">
+        <path d="M270 200H362" stroke="var(--acc)" color="var(--acc)" marker-end="url(#ar)"/>
+        <path d="M370 240H278" stroke="var(--g)" color="var(--g)" marker-end="url(#ar)"/>
+        <path d="M590 196H712" stroke="var(--mute)" color="var(--mute)" marker-end="url(#ar)"/>
+        <path d="M720 244H598" stroke="var(--ink)" color="var(--ink)" marker-end="url(#ar)"/>
+        <path d="M820 290V410H140V348" stroke="var(--r)" color="var(--r)" marker-end="url(#ar)" stroke-dasharray="6 4"/>
+      </g>
+      <g>
+        <text x="282" y="174" class="m">contador de ejes,</text><text x="282" y="191" class="m">posición, eventos</text>
+        <text x="282" y="262" class="m">aspecto, Zs 1,</text><text x="282" y="279" class="m">obstáculo, latido</text>
+        <text x="600" y="186" class="m">estado, eventos</text>
+        <text x="600" y="264" class="m">bloqueo, Zs 1, expedir</text>
+        <text x="300" y="432" class="m">radio (GSM-R): parada, orden escrita, retirar — directo al tren</text>
+      </g>
+      <text x="370" y="320" class="s">mensajes asíncronos con hora UTC y número de secuencia</text>
+    </svg>
+  </div>
+  <p class="cap">Azul: del tren al sistema. Verde: del sistema al tren. Rojo discontinuo: radio del operador al tren. Nadie lee el estado de otro actor.</p>
+
+  <div class="cols" style="margin-top:22px">
+    <div class="card"><h3>Lo que se conserva</h3><p>Línea Madrid – Sevilla de 571,1 km y 18 estaciones; señales Ks alemanas; PZB 90; siete tipos de tren con datos reales; carga remolcada calculada por locomotora.</p></div>
+    <div class="card"><h3>Lo que cambia</h3><p>228 cantones reales de unos 2,5 km por vía, agrupados en pantalla en un máximo de 5 por tramo. Trenes como actores en tiempo real UTC, sin bucle común. Seguridad ante fallo cuando falta información.</p></div>
+    <div class="card"><h3>Cómo leerlo</h3><p>Las reglas llevan identificador (<code>BLQ-02</code>, <code>PZB-05</code>…) para nombrar los tests. Los valores numéricos están en <a href="#parametros">Parámetros</a>; las reglas nuevas de esta versión van marcadas como <span class="tag">nueva</span>.</p></div>
+  </div>
+</section>
+
+<section id="conceptos">
+  <h2>a) Conceptos: las palabras que el código tiene que nombrar igual</h2>
+  <p class="sub">Cada concepto con su definición operativa y un ejemplo de la línea Madrid – Sevilla.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Concepto</th><th>Definición</th><th>Ejemplo</th></tr></thead>
+    <tbody>
+      <tr><td><b>Línea</b></td><td>Recorrido completo de doble vía, medido en puntos kilométricos desde el origen. Tiene velocidad máxima y pendiente determinante.</td><td>Madrid-Puerta de Atocha (PK 0,0) → Sevilla-Santa Justa (PK 571,1). Máx. 160 km/h; pendiente 5 ‰ por defecto.</td></tr>
+      <tr><td><b>PK</b></td><td>Posición sobre la línea. Internamente en metros; en pantalla en km con un decimal y coma.</td><td>Linares-Baeza: PK 314,7 (314 700 m).</td></tr>
+      <tr><td><b>Estación</b></td><td>Punto con nombre, código de 3 letras y PK. Separa tramos. En esta versión no hay paradas ni desvíos.</td><td><code>COR</code> · Córdoba · PK 442,0. Códigos propios del simulador.</td></tr>
+      <tr><td><b>Tramo</b></td><td>Línea entre dos estaciones consecutivas. Es una fila del cuadro de mando.</td><td><code>MTR → COR</code>, 44,4 km.</td></tr>
+      <tr><td><b>Vía</b></td><td>Vía 1: ida (Madrid → Sevilla, trenes impares). Vía 2: vuelta (Sevilla → Madrid, trenes pares). Circulación a derechas.</td><td><code>IC 103</code> por vía 1; <code>AV 104</code> por vía 2.</td></tr>
+      <tr><td><b>Cantón</b></td><td>Sección de bloqueo real: solo puede haber un tren. Unos 2,5 km. Existe una vez por vía, con estado independiente.</td><td><code>MTR–COR C02</code>: PK 400,1 – 402,6.</td></tr>
+      <tr><td><b>Grupo de visualización</b> <span class="tag">nuevo</span></td><td>Conjunto de cantones consecutivos que la pantalla dibuja como una sola celda. Máximo 5 grupos por tramo. Solo existe en la vista; el modelo nunca lo usa.</td><td><code>MTR → COR</code>: 18 cantones en 5 grupos de 4 + 4 + 4 + 3 + 3.</td></tr>
+      <tr><td><b>Señal</b></td><td>Pertenece a un cantón y está a su salida, a la derecha de la vía según el sentido. Muestra el estado del cantón siguiente.</td><td>La señal de salida de <code>ESP–AND C02</code> en vía 1 protege <code>ESP–AND C03</code>.</td></tr>
+      <tr><td><b>Aspecto</b></td><td>Código alemán Ks: <span class="dot" style="background:var(--r)"></span>Hp 0 (parada), <span class="dot" style="background:var(--y)"></span>Ks 2 (anuncio de parada), <span class="dot" style="background:var(--g)"></span>Ks 1 (vía libre); Zs 1 (autorización de rebase) superpuesta a Hp 0.</td><td>Siguiente ocupado → Hp 0; libre pero el de después ocupado → Ks 2.</td></tr>
+      <tr><td><b>Contador de ejes</b> <span class="tag">nuevo</span></td><td>Detector en cada junta entre cantones. Cuenta ejes que entran y salen: el cantón está ocupado desde que entra el primero hasta que sale el último.</td><td>Un mercancías de 726 m libera el cantón anterior unos 726 m después de que su cabeza haya pasado la junta.</td></tr>
+      <tr><td><b>PZB 90</b></td><td>Protección del tren alemana. Balizas de vía de 1000, 500 y 2000 Hz influyen en el equipo de a bordo, que vigila curvas de velocidad y frena de forma forzosa (Zwangsbremsung) si se superan.</td><td>Al pasar un Ks 2 (1000 Hz), un tren de categoría O debe bajar de 165 a 85 km/h en 23 s.</td></tr>
+      <tr><td><b>Zugart</b></td><td>Categoría PZB del tren según su porcentaje de frenado: O desde el 111 %, M del 66 al 110 % y U hasta el 65 %.</td><td>Contenedores: M. Cisternas, carbón y bobinas: U. Viajeros: O.</td></tr>
+      <tr><td><b>Tren</b></td><td>Actor autónomo con tipo, composición, longitud, masa, sentido, posición, velocidad, estado de conducción, buzón y reloj propio.</td><td><code>CAR 105</code>: Vectron AC + 25 tolvas Falns, 332,5 m, 2.337 t.</td></tr>
+      <tr><td><b>Mensaje</b> <span class="tag">nuevo</span></td><td>Unidad de comunicación asíncrona con remitente, hora UTC de emisión y número de secuencia por remitente. Inmutable.</td><td><code>EjeEntra(CAR 105, MTR–COR C03, 2026-12-07T19:42:10.200Z, seq 4812)</code></td></tr>
+      <tr><td><b>Bloqueo manual</b></td><td>Cierre de un cantón por el operador. Cuenta como ocupado para las señales.</td><td><code>VDR–MTR C03</code>, vía 2.</td></tr>
+      <tr><td><b>Marcha a la vista</b></td><td>Modo tras rebasar un Hp 0 con Zs 1 u orden escrita: máx. 40 km/h y parada a 200 m de cualquier obstáculo.</td><td>El <code>RE 102</code> atraviesa a 40 km/h el cantón bloqueado.</td></tr>
+      <tr><td><b>Carga remolcada máxima</b></td><td>Masa que una locomotora puede arrastrar en la pendiente determinante (Grenzlast). Fija el número de vagones.</td><td>Vectron AC en 5 ‰: unas 2.300 t → 25 tolvas de carbón.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="reglas">
+  <h2>b) Reglas de negocio: geometría, bloqueo, señales, PZB, trenes y tiempo</h2>
+  <p class="sub">Cada regla es comprobable de forma aislada. El identificador sirve para nombrar el test que la verifica.</p>
+
+  <h3>Geometría de la línea</h3>
+  <div class="rule"><b class="id">GEO-01</b><p>La línea se define por la lista ordenada de estaciones (código, nombre, PK). Un tramo une dos estaciones consecutivas: 17 tramos.</p></div>
+  <div class="rule"><b class="id">GEO-02</b><p><span class="new">Cambia.</span> En el modelo, cada tramo se divide en cantones reales: <code>n = max(1, round(distancia / 2,5 km))</code>. Todos miden 2,5 km salvo el último, que absorbe la diferencia: <code>distancia − (n − 1) · 2,5</code>, siempre entre 1,25 y 3,75 km.</p><p class="ex">MPA → ARJ, 48,7 km: 18 × 2,5 km + 3,7 km = 19 cantones. Total de la línea: 228 cantones por vía.</p></div>
+  <div class="rule"><b class="id">GEO-03</b><p><span class="new">Nueva.</span> Solo para dibujar, los cantones de cada tramo se agrupan en <code>g = min(5, n)</code> grupos de cantones consecutivos lo más iguales posible: <code>⌊n / g⌋</code> cada uno, y los <code>n mod g</code> primeros llevan uno más.</p><p class="ex">VDP → LBZ, 36 cantones: 8 + 7 + 7 + 7 + 7.</p></div>
+  <div class="rule"><b class="id">GEO-04</b><p>Los cantones se numeran globalmente de 0 a 227 en sentido creciente de PK. El mismo índice existe en vía 1 y en vía 2; ocupación, bloqueo y Zs 1 son independientes por vía.</p></div>
+  <div class="rule"><b class="id">GEO-05</b><p>Un cantón cubre [inicio, fin). Para un tren de ida, la cabeza en <code>p</code> está en el cantón con inicio ≤ p &lt; fin; para uno de vuelta, en el que cumple inicio &lt; p ≤ fin.</p></div>
+  <div class="rule"><b class="id">GEO-06</b><p>Nombre de un cantón: <code>ORI–DES C<i>ii</i></code> con dos cifras dentro del tramo (hasta C36). Nombre de un grupo: <code>ORI–DES G<i>i</i></code>.</p></div>
+
+  <h3>Bloqueo y ocupación</h3>
+  <div class="rule"><b class="id">BLQ-01</b><p><span class="new">Cambia.</span> La ocupación la mantiene el sistema a partir de los eventos de contador de ejes: <code>EjeEntra(cantón)</code> marca el cantón ocupado; <code>EjeSale(cantón)</code>, cuando pasa la cola, lo libera. Nunca se deduce de una posición calculada por el sistema.</p><p class="ex"><b>v4: los pulsos de los contadores no llevan el tren; ver COM-02 y COM-03.</b></p></div>
+  <div class="rule"><b class="id">BLQ-02</b><p>Un cantón está <b>libre</b> si no está ocupado y no tiene bloqueo manual. Ocupado o bloqueado cuentan igual para las señales.</p></div>
+  <div class="rule"><b class="id">BLQ-03</b><p><span class="new">Nueva.</span> Un cantón ocupado sigue ocupado hasta recibir su <code>EjeSale</code>. Si el tren deja de emitir mensajes, sus cantones quedan ocupados: seguridad ante fallo, igual que un detector real.</p></div>
+  <div class="rule"><b class="id">BLQ-04</b><p>Fuera de la línea (antes del cantón 0 o después del 227) no hay cantones: se consideran libres.</p></div>
+
+  <h3>Señales</h3>
+  <div class="rule"><b class="id">SEN-01</b><p>La señal que <b>protege</b> el cantón <i>b</i> en vía 1 está a la salida del cantón <i>b − 1</i>; en vía 2, a la salida del <i>b + 1</i>. Se dibuja en el cantón al que pertenece.</p></div>
+  <div class="rule"><b class="id">SEN-02</b><p>Aspecto de la señal que protege <i>b</i> (con <i>b′</i> el cantón después de <i>b</i> en el sentido de la vía): <span class="dot" style="background:var(--r)"></span>Hp 0 si <i>b</i> no está libre; si no, <span class="dot" style="background:var(--y)"></span>Ks 2 si <i>b′</i> no está libre; si no, <span class="dot" style="background:var(--g)"></span>Ks 1.</p></div>
+  <div class="rule"><b class="id">SEN-03</b><p>El último cantón de cada vía no tiene señal de salida.</p></div>
+  <div class="rule"><b class="id">SEN-04</b><p>Zs 1 se guarda por cantón protegido y por vía. Solo se enciende si la señal está en Hp 0.</p></div>
+  <div class="rule"><b class="id">SEN-05</b><p>Zs 1 se apaga sola si la señal deja de estar en Hp 0, y se consume con el <code>EjeEntra</code> del primer tren en el cantón protegido: autoriza a un solo tren.</p></div>
+  <div class="rule"><b class="id">SEN-06</b><p><span class="new">Nueva.</span> Cada cambio de aspecto o de Zs 1 se comunica al tren que esté en el cantón de aproximación (el que contiene la señal). Al entrar un tren en un cantón, el sistema le envía el aspecto de la señal de salida de ese cantón.</p><p class="ex"><b>v4: sustituida por COM-04 y COM-05: el aspecto se ve, no se envía.</b></p></div>
+
+  <h3>PZB 90 (contrastado con la Ril 483)</h3>
+  <div class="rule"><b class="id">PZB-01</b><p>Baliza de 1000 Hz: en cada señal; actúa si la señal está en Ks 2 cuando la cabeza pasa. Activa una vigilancia en tiempo: de <i>v<sub>ini</sub></i> a <i>v<sub>fin</sub></i> en <i>T</i> segundos y luego constante (O: 165 → 85 km/h en 23 s; M: 125 → 70 en 29 s; U: 105 → 55 en 38 s).</p></div>
+  <div class="rule"><b class="id">PZB-02</b><p><span class="new">Nueva.</span> Tras la influencia de 1000 Hz hay que pulsar la tecla de vigilancia (Wachsamkeitstaste) en 4 s; si no, Zwangsbremsung. El maquinista simulado la pulsa con un tiempo de reacción configurable (por defecto 1,5 s).</p></div>
+  <div class="rule"><b class="id">PZB-03</b><p>La vigilancia de 1000 Hz está activa 1250 m y es efectiva al menos 700 m. Desde los 700 m, el maquinista puede liberarse si la siguiente señal ya no está en Hp 0.</p></div>
+  <div class="rule"><b class="id">PZB-04</b><p>Baliza de 500 Hz: 250 m antes de cada señal; actúa si la señal está en Hp 0 cuando la cabeza la cruza. Vigilancia en distancia: O 65 → 45 km/h en 153 m; M 50 → 35; U 40 → 25. Se mantiene hasta la señal.</p></div>
+  <div class="rule"><b class="id">PZB-05</b><p>Baliza de 2000 Hz: en la señal. Rebasarla en Hp 0 sin Zs 1 provoca Zwangsbremsung; el tren queda inmovilizado hasta recibir una orden escrita por radio.</p></div>
+  <div class="rule"><b class="id">PZB-06</b><p>Superar una curva de 1000 o 500 Hz provoca Zwangsbremsung con la deceleración de urgencia. Tras 10 s detenido, el maquinista la libera (Freitaste) y sigue con las vigilancias que sigan activas.</p></div>
+  <div class="rule"><b class="id">PZB-07</b><p>Vigilancia restrictiva: si con una vigilancia efectiva el tren se detiene o va 15 s por debajo de 10 km/h (velocidad de conmutación), el límite pasa a 45 km/h (1000 Hz) o 25 km/h (500 Hz), aunque la señal mejore.</p></div>
+  <div class="rule"><b class="id">PZB-08</b><p>Con Zs 1 el maquinista pulsa la tecla de orden (Befehlstaste) al pasar la señal: no hay Zwangsbremsung de 2000 Hz, y la PZB vigila 40 km/h.</p></div>
+  <div class="rule"><b class="id">PZB-09</b><p>Velocidad máxima vigilada por Zugart: O 165, M 125, U 105 km/h. La línea, solo con PZB, se limita a 160 km/h: velocidad efectiva <code>min(v<sub>tipo</sub>, v<sub>Zugart</sub>, 160)</code>.</p></div>
+  <div class="rule"><b class="id">PZB-10</b><p><span class="new">Nueva.</span> Si la PZB de un tren se declara averiada, la marcha queda limitada a 50 km/h (variante DB). En esta versión no se simulan averías: queda como punto de extensión.</p></div>
+
+  <h3>Trenes, expedición y numeración</h3>
+  <div class="rule"><b class="id">TRN-01</b><p>Numeración: ida impares desde 101, vuelta pares desde 102, de 2 en 2. Identificador = prefijo del tipo + número: <code>IC 103</code>, <code>CAR 105</code>.</p></div>
+  <div class="rule"><b class="id">TRN-02</b><p><span class="new">Cambia.</span> Expedición desde origen: el sistema comprueba y <b>reserva</b> los cantones de entrada (los marca ocupados) y solo entonces crea el actor tren. Cabeza a <i>longitud + 5 m</i> del extremo, 60 km/h. Si no están libres, la expedición se retiene, se registra y el número no se consume.</p><p class="ex"><b>v4: el enclavamiento reserva y el ejecutor crea el actor (IMP-12).</b></p></div>
+  <div class="rule"><b class="id">TRN-03</b><p>Inserción en un cantón: igual que TRN-02, con la cabeza a <i>longitud + 20 m</i> de la entrada del cantón y velocidad 0.</p></div>
+  <div class="rule"><b class="id">TRN-04</b><p>Composición de mercancías: Vectron AC + <i>N</i> vagones, <code>N = min(⌊carga remolcada / masa del vagón⌋, ⌊(740 − 18,98) / longitud del vagón⌋)</code>, mínimo 1, con la pendiente vigente al expedir.</p></div>
+  <div class="rule"><b class="id">TRN-05</b><p>Al llegar con la cabeza a la estación final, el tren emite <code>EjeSale</code> de los cantones que aún ocupa y <code>Llegada</code>, y su actor termina.</p><p class="ex"><b>v4: en la llegada, la cola cruza la junta del extremo (COM-02); en la retirada, COM-10.</b></p></div>
+  <div class="rule"><b class="id">TRN-06</b><p><span class="new">Cambia.</span> Los trenes no se ven entre sí. La separación la garantizan las señales y la PZB. En marcha a la vista, el tren conoce el obstáculo por un mensaje del sistema (TRN-07). Si dos trenes informan posiciones solapadas, el sistema registra una alarma de colisión, que en los tests es un fallo.</p><p class="ex"><b>v4: las colisiones las detecta el mundo físico (COM-11).</b></p></div>
+  <div class="rule"><b class="id">TRN-07</b><p><span class="new">Nueva.</span> Mientras un tren va en marcha a la vista, el sistema le envía cada segundo la distancia a la cola del tren de delante, calculada con el último informe de posición de ese tren. El tren descuenta el envejecimiento del dato: <code>hueco − v<sub>propia</sub> · (ahora − t<sub>informe</sub>)</code>.</p><p class="ex"><b>v4: sustituida por COM-07: el maquinista ve la cola del tren de delante.</b></p></div>
+
+  <h3>Tiempo y comunicación</h3>
+  <div class="rule"><b class="id">TMP-01</b><p><span class="new">Nueva.</span> Todo el tiempo es UTC (<code>DateTime&lt;Utc&gt;</code> del crate <code>chrono</code>, o <code>OffsetDateTime</code> de <code>time</code>). Cada actor lee el reloj por su cuenta; no hay paso global, tick común ni tabla de simulación.</p><p class="ex"><b>v4: jiff::Timestamp (IMP-01).</b></p></div>
+  <div class="rule"><b class="id">TMP-02</b><p><span class="new">Nueva.</span> Cada tren ejecuta su bucle de control con su propio periodo (por defecto 200 ms). El incremento se mide: <code>dt = ahora − última vez</code>, acotado a 1 s para que una pausa del proceso no produzca un salto irreal.</p><p class="ex"><b>v4: periodos en tiempo simulado (IMP-03).</b></p></div>
+  <div class="rule"><b class="id">TMP-03</b><p><span class="new">Nueva.</span> Los actores solo se comunican por mensajes asíncronos inmutables con remitente, hora UTC de emisión y número de secuencia creciente por remitente. Ningún actor lee el estado de otro.</p></div>
+  <div class="rule"><b class="id">TMP-04</b><p><span class="new">Nueva.</span> Cada actor procesa sus mensajes en orden de llegada y descarta los duplicados o atrasados de un mismo remitente (secuencia ≤ última procesada).</p></div>
+  <div class="rule"><b class="id">TMP-05</b><p><span class="new">Nueva.</span> Seguridad ante fallo: si un tren lleva más de 3 s sin aspecto válido de su próxima señal (ni latido del sistema), la trata como Hp 0.</p><p class="ex"><b>v4: sin latido ni caducidad: las señales son estado en la vía (COM-04).</b></p></div>
+  <div class="rule"><b class="id">TMP-06</b><p><span class="new">Nueva.</span> Factor de tiempo opcional para demostraciones: todos los actores reciben el mismo reloj, un <code>Arc&lt;dyn Clock&gt;</code> que devuelve <code>t₀ + factor · (UTC − t₀)</code>. Con factor 1 es tiempo real. En los tests se inyecta un reloj falso que se avanza a mano.</p><p class="ex"><b>v4: reloj concreto sobre el de tokio, con pausa (IMP-02).</b></p></div>
+  <div class="rule"><b class="id">TMP-07</b><p>Tráfico automático: cada <i>N</i> minutos (10, 20, 30 o 60; por defecto 20) el sistema expide un tren por sentido de tipo aleatorio (semilla configurable).</p></div>
+  <div class="rule"><b class="id">TMP-08</b><p><span class="new">Nueva.</span> Transporte en memoria: cada actor tiene un buzón <code>tokio::sync::mpsc</code> acotado y es su único dueño de estado (sin <code>Arc&lt;Mutex&gt;</code> compartido). El puesto de mando se suscribe con un <code>tokio::sync::broadcast</code> a los eventos de sistema y trenes.</p><p class="ex"><b>v4: clases de mensaje de IMP-04.</b></p></div>
+  <div class="rule"><b class="id">TMP-09</b><p><span class="new">Nueva.</span> Si un buzón está lleno, los informes de <code>Posicion</code> y <code>Latido</code> se pueden descartar (el siguiente los sustituye). Los mensajes de seguridad (contadores de ejes, aspectos, Zs 1, órdenes, Zwangsbremsung) nunca: se envían esperando sitio (<code>send().await</code>).</p><p class="ex"><b>v4: clases de mensaje de IMP-04; ningún envío espera (IMP-05).</b></p></div>
+</section>
+
+<section id="trenes">
+  <h2>c) El tren como actor independiente</h2>
+  <p class="sub">El tren tiene su estado, su buzón y su reloj. Sabe dónde está porque se mueve él mismo; de la vía solo conoce la geometría fija (cantones, señales, balizas), como un maquinista que conoce la línea. Lo variable (aspectos, Zs 1, obstáculos) le llega por mensajes.</p>
+
+  <h3>Ciclo de vida</h3>
+  <ol>
+    <li><b>Alta:</b> el sistema reserva los cantones de entrada y lanza la tarea del tren (<code>tokio::spawn</code>) con su composición, posición inicial y el aspecto de su primera señal.</li>
+    <li><b>Marcha:</b> el bucle de control se ejecuta cada periodo hasta la llegada o la retirada.</li>
+    <li><b>Baja:</b> emite <code>EjeSale</code> de los cantones que ocupa, <code>Llegada</code> o <code>Retirado</code>, y su tarea termina. El sistema cierra su buzón.</li>
+  </ol>
+
+  <h3>Bucle de control, cada 200 ms de reloj UTC</h3>
+  <ol>
+    <li><b>Leer el reloj</b> y calcular <code>dt</code> (TMP-02).</li>
+    <li><b>Vaciar el buzón:</b> actualizar el último aspecto conocido de la próxima señal (con su hora), Zs 1, obstáculo a la vista y órdenes de radio.</li>
+    <li><b>Seguridad ante fallo:</b> si el aspecto conocido es más antiguo que 3 s, tratarlo como Hp 0 (TMP-05).</li>
+    <li><b>Conducir</b> con la función pura <code>drive</code>: velocidad objetivo, deceleración e integración (tabla siguiente).</li>
+    <li><b>Detectar lo que ha cruzado</b> entre la posición anterior y la nueva: juntas de cantón (cabeza y cola), balizas de 500 Hz, señales (1000 o 2000 Hz según el aspecto conocido en ese instante).</li>
+    <li><b>Reaccionar:</b> iniciar vigilancias, consumir Zs 1 y pasar a marcha a la vista, o Zwangsbremsung de 2000 Hz.</li>
+    <li><b>Vigilar (PZB):</b> curvas de 1000 y 500 Hz, contador de 15 s para la restrictiva, 10 s parado para liberar.</li>
+    <li><b>Emitir mensajes:</b> contadores de ejes en el instante de cruzar, eventos solo en los cambios de estado, y posición cada segundo.</li>
+  </ol>
+
+  <h3>Mensajes del tren al sistema</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Mensaje</th><th>Contenido</th><th>Cuándo</th></tr></thead>
+    <tbody>
+      <tr><td><code>EjeEntra</code></td><td>tren, vía, cantón</td><td>La cabeza cruza la junta de entrada de un cantón. Representa al contador de ejes.</td></tr>
+      <tr><td><code>EjeSale</code></td><td>tren, vía, cantón</td><td>La cola sale del cantón.</td></tr>
+      <tr><td><code>Posicion</code></td><td>tren, vía, PK de cabeza y cola, velocidad</td><td>Cada segundo. Para la pantalla y para los obstáculos de la marcha a la vista.</td></tr>
+      <tr><td><code>EstadoConduccion</code></td><td>estado, vigilancias PZB y su límite</td><td>Al cambiar.</td></tr>
+      <tr><td><code>Detenido</code> / <code>Reanuda</code></td><td>cantón, motivo (Hp 0, a la vista, orden)</td><td>En el cambio, nunca repetido.</td></tr>
+      <tr><td><code>Zwangsbremsung</code></td><td>1000 | 500 | 2000 Hz o falta de vigilancia, velocidad, límite</td><td>Al producirse (nivel error).</td></tr>
+      <tr><td><code>ZwangsbremsungLiberada</code></td><td>—</td><td>Freitaste tras 10 s parado.</td></tr>
+      <tr><td><code>FinMarchaVista</code></td><td>cantón</td><td>Al entrar en el cantón siguiente al autorizado.</td></tr>
+      <tr><td><code>Llegada</code> / <code>Retirado</code></td><td>estación o PK</td><td>Baja del tren.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Mensajes del sistema (y del operador por radio) al tren</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Mensaje</th><th>Contenido</th><th>Cuándo</th></tr></thead>
+    <tbody>
+      <tr><td><code>AspectoSenal</code></td><td>cantón protegido, aspecto, Zs 1, hora</td><td>Al entrar el tren en un cantón y en cada cambio de la señal de salida de ese cantón (SEN-06).</td></tr>
+      <tr><td><code>Latido</code></td><td>hora, último aspecto enviado</td><td>Cada segundo, a cada tren. Evita que un aspecto válido caduque (TMP-05).</td></tr>
+      <tr><td><code>Obstaculo</code></td><td>distancia a la cola del tren de delante, hora del informe</td><td>Cada segundo, solo a trenes en marcha a la vista o con Zs 1 (TRN-07).</td></tr>
+      <tr><td><code>OrdenParada</code> / <code>AutorizaMarcha</code></td><td>—</td><td>Radio del operador.</td></tr>
+      <tr><td><code>OrdenEscrita</code></td><td>—</td><td>Radio del operador tras Zwangsbremsung de 2000 Hz: continuar a la vista.</td></tr>
+      <tr><td><code>Retirar</code></td><td>—</td><td>Radio del operador.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Velocidad objetivo: el mínimo de todas las restricciones</h3>
+  <p>Curva de frenado hacia un punto a distancia <i>d</i> donde hay que ir a <i>v<sub>t</sub></i>: <code>curva(v<sub>t</sub>, d) = √(v<sub>t</sub>² + 2·b·d)</code>, con la deceleración de servicio <i>b</i> del tipo. El maquinista deja 5 km/h de margen bajo las curvas de la PZB.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Situación</th><th>Restricción</th></tr></thead>
+    <tbody>
+      <tr><td>Siempre</td><td><code>min(v<sub>tipo</sub>, v<sub>Zugart</sub>, 160 km/h)</code></td></tr>
+      <tr><td>Próxima señal en Ks 2</td><td>Llegar a la señal a <i>v<sub>m</sub></i>: si <code>3,6·b ≥ (v<sub>ini</sub> − v<sub>fin</sub>)/T</code>, <code>v<sub>m</sub> = v<sub>ini</sub> − 5</code>; si no, <code>v<sub>m</sub> = v<sub>fin</sub> − 5 + 3,6·b·T</code> (km/h). Restricción <code>curva(v<sub>m</sub>, d<sub>señal</sub>)</code>.</td></tr>
+      <tr><td>Próxima señal en Hp 0, sin Zs 1</td><td>Parar 40 m antes: <code>curva(0, d − 40)</code>. Antes de la baliza de 500 Hz, además <code>curva(v<sub>500</sub> − 5, d − 250)</code> y <code>curva(v<sub>fin500</sub> − 5, d − 97)</code>.</td></tr>
+      <tr><td>Próxima señal en Hp 0 con Zs 1</td><td><code>curva(40, d)</code>, más las de 500 Hz.</td></tr>
+      <tr><td>Vigilancia 1000 Hz (transcurrido <i>τ</i>)</td><td><code>min(límite(τ) − 5, v<sub>fin</sub> − 5 + 3,6·b·(T − τ))</code> si τ &lt; T; después <code>v<sub>fin</sub> − 5</code>; restrictiva 40.</td></tr>
+      <tr><td>Vigilancia 500 Hz (recorridos <i>s</i>)</td><td><code>límite(s) − 5</code> y, si s &lt; 153, <code>curva(v<sub>fin500</sub> − 5, 153 − s)</code>; restrictiva 20.</td></tr>
+      <tr><td>Marcha a la vista o Zs 1</td><td>40 km/h y <code>curva(0, hueco − 200)</code> con el hueco de TRN-07.</td></tr>
+      <tr><td>Pasó un Ks 2 y la próxima sigue en Hp 0</td><td>No acelerar: objetivo ≤ velocidad actual.</td></tr>
+      <tr><td>Orden de parada, espera de orden escrita o Zwangsbremsung</td><td>0</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><b>Deceleración:</b> servicio <i>b</i>; urgencia <i>e</i> con Zwangsbremsung o si la velocidad supera el objetivo en más de 10 km/h (frenada rápida ante una señal que cae a Hp 0 muy cerca).</li>
+    <li><b>Integración:</b> <code>v ← min(obj, v + a(v)·dt)</code> o <code>v ← max(obj, v − dec·dt)</code>; si objetivo y <i>v</i> &lt; 0,3 m/s, <code>v ← 0</code>; <code>cabeza ← cabeza + sentido·v·dt</code>.</li>
+    <li><b>Tracción de viajeros:</b> <code>a(v) = a₀ · min(1, v<sub>b</sub>/v)</code>.</li>
+    <li><b>Tracción de mercancías:</b> <code>F(v) = min(320 kN, 5.600 kW / v)</code>; <code>a = F/(m·1,06) − r(v)·g/1000</code>, con <code>r(v) = 1,6 + 0,0002·v²</code> N/kN (v en km/h); nunca negativa.</li>
+  </ul>
+
+  <h3>Estados de conducción (por prioridad)</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Estado</th><th>Condición</th></tr></thead>
+    <tbody>
+      <tr><td><span class="tag">Zwangsbremsung 2000 Hz: espera orden</span></td><td>Rebasó Hp 0 sin autorización.</td></tr>
+      <tr><td><span class="tag">Zwangsbremsung 1000 / 500 Hz</span></td><td>Superó una curva o no pulsó la tecla de vigilancia.</td></tr>
+      <tr><td><span class="tag">Parado / Parando por orden</span></td><td>Orden de parada por radio.</td></tr>
+      <tr><td><span class="tag">Marcha a la vista (Zs 1)</span></td><td>Zs 1 delante o dentro del cantón autorizado.</td></tr>
+      <tr><td><span class="tag">Sin información de señal</span></td><td>Aspecto caducado (TMP-05): conduce como ante Hp 0.</td></tr>
+      <tr><td><span class="tag">Detenido / Frenando ante Hp 0</span></td><td>Próxima señal en Hp 0.</td></tr>
+      <tr><td><span class="tag">Halt erwarten (Ks 2)</span></td><td>Próxima señal en Ks 2.</td></tr>
+      <tr><td><span class="tag">Fahrt (Ks 1)</span></td><td>Próxima señal en Ks 1.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>El sistema de control como actor</h3>
+  <ul>
+    <li><b>Estado:</b> ocupación por cantón y vía (con el tren que la causa), bloqueos manuales, Zs 1, último informe de posición de cada tren, cantón de aproximación de cada tren y última secuencia por remitente.</li>
+    <li><b>Ante <code>EjeEntra</code> / <code>EjeSale</code>:</b> actualiza la ocupación y recalcula solo las señales afectadas, las que protegen ese cantón y el anterior en el sentido de la vía. Envía <code>AspectoSenal</code> a cada tren cuya señal de salida haya cambiado. Con <code>EjeEntra</code>, además, envía al tren el aspecto de su nueva señal y consume la Zs 1 si la había.</li>
+    <li><b>Temporizadores propios:</b> <code>Latido</code> y <code>Obstaculo</code> cada segundo; tráfico automático.</li>
+    <li><b>Órdenes del operador:</b> bloqueo, Zs 1 y expedición. Cada una produce sus propios cambios de aspecto y mensajes.</li>
+  </ul>
+
+  <h3>Esbozo de tipos y actores en Rust</h3>
+  <p>Estilo funcional: estados inmutables por paso (<code>fn drive(&amp;TrainState, …) -&gt; TrainState</code>), <code>enum</code> para los mensajes y <code>match</code> exhaustivo. La concurrencia la da <code>tokio</code>: una tarea por tren, una para el sistema y una para el puesto de mando.</p>
+  <div class="code"><button type="button" data-copy="adt">Copiar</button><pre id="adt"><code>use chrono::{DateTime, Utc};
+use std::sync::Arc;
+use tokio::sync::{broadcast, mpsc};
+use tokio::time::{interval, Duration, MissedTickBehavior};
+
+pub type Meters = f64;
+pub type Mps = f64;
+pub type CantonId = u16;                       // 0..=227
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)] pub struct TrainId(pub u32);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Aspect { Ks1, Ks2, Hp0 }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Track  { V1, V2 }   // V1 ida (+1), V2 vuelta (−1)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)] pub enum Zugart { O, M, U }
+
+/// Reloj inyectable: real en producción, falso y controlable en tests (TMP-06).
+pub trait Clock: Send + Sync { fn now(&amp;self) -&gt; DateTime&lt;Utc&gt;; }
+
+#[derive(Clone, Debug)]
+pub struct Envelope&lt;T&gt; { pub from: ActorId, pub seq: u64, pub at: DateTime&lt;Utc&gt;, pub body: T }
+
+#[derive(Clone, Debug)]
+pub enum ToTrain {
+    SignalAspect { protects: CantonId, aspect: Aspect, zs1: bool },
+    Heartbeat { last_aspect: Aspect },
+    Obstacle { gap: Meters, reported_at: DateTime&lt;Utc&gt; },
+    StopOrder, ResumeOrder, WrittenOrder, Withdraw,        // radio del operador
+}
+
+#[derive(Clone, Debug)]
+pub enum FromTrain {
+    AxleIn  { track: Track, canton: CantonId },
+    AxleOut { track: Track, canton: CantonId },
+    Position { track: Track, head: Meters, tail: Meters, v: Mps },
+    Status { status: DrivingStatus, pzb: PzbView },
+    Stopped { at: CantonId, reason: StopReason },
+    Resumed { at: CantonId },
+    ForcedBraking { by: ForcedCause, v_kmh: f64, limit_kmh: f64 },
+    ForcedBrakingReleased,
+    SightEnded { at: CantonId },
+    Arrived { station: &amp;'static str },
+    Withdrawn { at: Meters },
+}
+
+// Núcleo puro: sin E/S, sin reloj real; es lo que se prueba en unidad.
+pub fn drive(s: &amp;TrainState, k: &amp;Knowledge, now: DateTime&lt;Utc&gt;, dt: f64) -&gt; TrainState { todo!() }
+pub fn crossings(line: &amp;Line, before: &amp;TrainState, after: &amp;TrainState, k: &amp;Knowledge) -&gt; Vec&lt;Crossing&gt; { todo!() }
+pub fn react(s: TrainState, cs: &amp;[Crossing], now: DateTime&lt;Utc&gt;) -&gt; (TrainState, Vec&lt;FromTrain&gt;) { todo!() }
+pub fn on_event(sys: SystemState, msg: Envelope&lt;SysInput&gt;) -&gt; (SystemState, Vec&lt;SysOutput&gt;) { todo!() }
+
+/// Actor tren: dueño único de su estado; solo habla por canales.
+pub async fn train_actor(
+    mut state: TrainState,
+    line: Arc&lt;Line&gt;,                              // geometría fija, compartida solo para lectura
+    clock: Arc&lt;dyn Clock&gt;,
+    mut inbox: mpsc::Receiver&lt;Envelope&lt;ToTrain&gt;&gt;,
+    to_system: mpsc::Sender&lt;Envelope&lt;FromTrain&gt;&gt;,
+) {
+    let mut tick = interval(Duration::from_millis(200));
+    tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut knowledge = Knowledge::default();
+    let mut last = clock.now();
+    loop {
+        tick.tick().await;
+        let now = clock.now();
+        let dt = ((now - last).num_milliseconds() as f64 / 1000.0).min(1.0);   // TMP-02
+        last = now;
+        while let Ok(msg) = inbox.try_recv() { knowledge = knowledge.apply(msg); }
+        let k = knowledge.expire_after(now, 3.0);                                // TMP-05
+        let next = drive(&amp;state, &amp;k, now, dt);
+        let cs = crossings(&amp;line, &amp;state, &amp;next, &amp;k);
+        let (next, events) = react(next, &amp;cs, now);
+        for ev in events { if to_system.send(state.envelope(ev, now)).await.is_err() { return; } }
+        if next.finished() { return; }
+        state = next;
+    }
+}</code></pre></div>
+  <div class="note">Para los tests, el reloj falso (TMP-06) junto con <code>tokio::time::pause()</code> y <code>advance()</code> (función <code>test-util</code> de tokio) permite avanzar el tiempo sin esperar. Los tests de unidad prueban <code>drive</code>, <code>crossings</code>, <code>react</code> y <code>on_event</code> con entradas fijas; para curvas y casos límite, <code>proptest</code>. Como el orden entre tareas no es determinista, los tests de integración comprueban propiedades: ninguna colisión, ningún Hp 0 rebasado sin Zs 1, orden escrita o Zwangsbremsung, y toda ocupación liberada.</div>
+</section>
+
+<section id="puesto">
+  <h2>d) Elementos del puesto de mando</h2>
+  <p class="sub">El puesto de mando es otro actor: se suscribe a los eventos del sistema y de los trenes, y envía órdenes. La pantalla se deriva de lo que recibe; solo guarda la selección y el modo de clic.</p>
+  <div class="cols">
+    <div class="card"><h3>Cabecera</h3><p>Línea y resumen (km, estaciones, tramos, cantones), hora UTC y hora local de Madrid, factor de tiempo si está activo (TMP-06).</p></div>
+    <div class="card"><h3>Indicadores</h3><p>Trenes en línea, cantones ocupados (las dos vías), señales en Hp 0, bloqueos manuales y trenes sin información de señal.</p></div>
+    <div class="card"><h3>Cuadro de mando</h3><p>Una fila por tramo, Madrid arriba y Sevilla abajo: la ida baja fila a fila. Código de estación a cada lado, con su PK y tooltip con el nombre. Barra de andén.</p></div>
+    <div class="card"><h3>Grupos de cantones</h3><p>Cada fila muestra hasta 5 celdas (GEO-03), de ancho proporcional a su longitud. Una celda está ocupada si lo está alguno de sus cantones, y bloqueada si alguno lo está. Lleva el número de cantones reales y su longitud total.</p></div>
+    <div class="card"><h3>Señales visibles</h3><p>En cada celda se dibuja la señal real de salida de su último cantón. Las señales intermedias se marcan con un trazo fino de color según su aspecto, para que un Hp 0 dentro de un grupo no quede oculto.</p></div>
+    <div class="card"><h3>Vías y colores</h3><p>Vía 2 arriba y vía 1 abajo, con circulación a derechas. Libre: gris. Ocupado: rojo. Ocupado por el tren seleccionado: cian. Bloqueo: naranja discontinuo. Zs 1: tres puntos blancos en A junto al rojo.</p></div>
+    <div class="card"><h3>Trenes</h3><p>Rectángulo a escala con el color del tipo, punta de flecha en la cabeza y etiqueta «id · km/h». Posición tomada del último <code>Posicion</code>; si tiene más de 3 s, se dibuja atenuado.</p></div>
+    <div class="card"><h3>Tooltips</h3><p>Sobre un código: estación y PK. Sobre una celda: grupo, vía, PK de inicio y fin, y la lista de sus cantones reales con ocupación y aspecto de cada señal.</p></div>
+    <div class="card"><h3>Tabla de trenes</h3><p>Tren y sentido, PK, cantón real, km/h, PZB (Zugart y vigilancias con su límite, o «ZB») y estado. Al seleccionar uno: composición, longitud, masa, antigüedad del último informe y acciones.</p></div>
+    <div class="card"><h3>Expedición y línea</h3><p>Sentido, tipo, expedir, tráfico automático, pendiente determinante, tablas de carga máxima y de prestaciones por tipo.</p></div>
+    <div class="card"><h3>Tramos y cantones</h3><p>Por tramo: km, cantones reales, longitud del último y reparto en grupos.</p></div>
+    <div class="card"><h3>Registro de eventos</h3><p>Más reciente arriba, máximo 150 entradas en pantalla (el histórico completo, persistido). Hora UTC del evento según su emisor. Niveles: información, aviso y error.</p></div>
+  </div>
+</section>
+
+<section id="operaciones">
+  <h2>e) Operaciones desde el puesto de mando</h2>
+  <p class="sub">Cada operación es un mensaje del puesto de mando al sistema o, por radio, al tren. Se indica a quién va, qué exige, qué provoca y qué deja en el registro.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Operación</th><th>Destino</th><th>Precondición</th><th>Efecto</th><th>Registro</th></tr></thead>
+    <tbody>
+      <tr><td><b>Expedir desde origen</b> (sentido, tipo)</td><td>Sistema</td><td>Cantones de entrada libres</td><td>Reserva y crea el actor tren (TRN-02, TRN-04)</td><td>Expedido con composición, longitud y masa · o retención</td></tr>
+      <tr><td><b>Insertar tren</b> en un cantón</td><td>Sistema</td><td>Cantones libres</td><td>Igual, parado dentro del cantón (TRN-03)</td><td>Expedido en el cantón</td></tr>
+      <tr><td><b>Bloquear / desbloquear cantón</b></td><td>Sistema</td><td>—</td><td>Alterna el bloqueo; recalcula y envía aspectos</td><td>Aviso con PK</td></tr>
+      <tr><td><b>Autorizar rebase (Zs 1)</b></td><td>Sistema</td><td>Hay señal y está en Hp 0</td><td>Enciende Zs 1 y la envía al tren de aproximación; otro clic la retira</td><td>Aviso · o rechazo</td></tr>
+      <tr><td><b>Ordenar parada</b></td><td>Tren (radio)</td><td>Tren seleccionado</td><td>Frena con servicio normal hasta 0</td><td>Aviso</td></tr>
+      <tr><td><b>Autorizar marcha</b></td><td>Tren (radio)</td><td>Tren con orden de parada</td><td>Retira la orden</td><td>Información</td></tr>
+      <tr><td><b>Dar orden escrita</b></td><td>Tren (radio)</td><td>Zwangsbremsung 2000 Hz</td><td>Quita la inmovilización; marcha a la vista en el cantón actual</td><td>Aviso</td></tr>
+      <tr><td><b>Retirar tren</b></td><td>Tren (radio)</td><td>Tren seleccionado</td><td>El tren emite <code>EjeSale</code> de sus cantones y <code>Retirado</code>, y termina</td><td>Información con PK</td></tr>
+      <tr><td><b>Tráfico automático</b> e intervalo</td><td>Sistema</td><td>—</td><td>Expedición periódica (TMP-07)</td><td>Cada expedición</td></tr>
+      <tr><td><b>Pendiente determinante</b></td><td>Sistema</td><td>—</td><td>Nueva carga máxima para futuras expediciones</td><td>Información</td></tr>
+      <tr><td><b>Factor de tiempo</b></td><td>Servicio de reloj</td><td>Solo en demostración</td><td>Cambia el factor para todos los actores (TMP-06)</td><td>Información</td></tr>
+      <tr><td><b>Seleccionar tren</b></td><td>Local</td><td>—</td><td>Resalta el tren y habilita acciones</td><td>—</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="implementacion">
+  <h2>f) Versión 4: comunicación real y decisiones de la implementación en Rust</h2>
+  <p class="sub">Decisiones tomadas al empezar <code>apps/trainsim</code>. Cuando una regla anterior cambia, la regla original lo indica con una nota «v4». Si algo de las secciones anteriores contradice esta, manda esta.</p>
+
+  <h3>Cómo se comunican de verdad el tren y el puesto de mando</h3>
+  <p>En una línea con señales Ks y PZB, sin ETCS ni LZB, no hay un enlace de datos continuo entre el tren y el centro. El simulador reproduce las cuatro vías reales y separa una quinta, la instrumentación, que solo existe porque es un simulador.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Vía</th><th>Entre</th><th>Qué pasa por ella</th><th>Clase</th></tr></thead>
+    <tbody>
+      <tr><td><b>Detección en vía</b></td><td>ruedas → contador de ejes → enclavamiento (cable)</td><td>Pulsos de cuenta de ejes en cada junta, sin identidad del tren.</td><td>control</td></tr>
+      <tr><td><b>Señal e imanes</b></td><td>enclavamiento → señal → maquinista y PZB</td><td>Aspecto y Zs 1 visibles a distancia de visibilidad; imanes de 500, 1000 y 2000 Hz según el estado real de la señal al cruzarlos.</td><td>estado</td></tr>
+      <tr><td><b>Radio GSM-R</b></td><td>puesto de mando ↔ maquinista</td><td>Órdenes con acuse por repetición y reintento; llamadas del maquinista.</td><td>control</td></tr>
+      <tr><td><b>Mundo físico</b></td><td>tren ↔ tren</td><td>En marcha a la vista, el maquinista ve la cola del tren de delante. Los cuerpos chocan si se solapan.</td><td>estado</td></tr>
+      <tr><td><b>Instrumentación</b> (no ferroviaria)</td><td>tren → pantalla</td><td>Cabeza, cola, velocidad, estado de conducción y PZB, para la capa de simulador de la pantalla y para detectar colisiones. El enclavamiento y el puesto nunca la usan para decidir.</td><td>informativo</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Reglas de comunicación</h3>
+  <div class="rule"><b class="id">COM-01</b><p>Actores: cada <b>tren</b> (física, maquinista y PZB a bordo, con su ciclo de vida), el <b>enclavamiento</b> (contadores de ejes, describidor, bloqueo, señales, Zs 1, reserva de cantones), la <b>radio</b> GSM-R, el <b>puesto de mando</b> (órdenes del operador, radio del lado del puesto, tráfico automático, registro) y el <b>mundo</b> (cuerpos de los trenes, colisiones, instrumentación). Ninguno lee el estado interno de otro.</p></div>
+  <div class="rule"><b class="id">COM-02</b><p>Contadores de ejes. Hay una junta en cada límite de cantón, también en los dos extremos de la línea (229 por vía). Al cruzarla, el primer eje del tren cuenta 1 y la cola cuenta el resto. Cada pulso suma en el cantón de delante y resta en el de detrás. Un cantón está ocupado si su cuenta no es cero. El pulso no dice qué tren es. Sustituye el <code>EjeEntra</code> y el <code>EjeSale</code> con tren de BLQ-01.</p><p class="ex">Un IC de 48 ejes cruza la junta de MTR–COR C03: primero +1 en C03 y −1 en C02; cuando pasa la cola, +47 y −47. C02 queda a 0, libre.</p></div>
+  <div class="rule"><b class="id">COM-03</b><p>Describidor de trenes. El enclavamiento sabe qué número hay en cada cantón porque lo pasa de un cantón al siguiente: cuando el primer eje cruza una junta, el número que va en cabeza en el cantón de detrás pasa al cantón de delante. El puesto de mando muestra esos números sobre los cantones ocupados.</p></div>
+  <div class="rule"><b class="id">COM-04</b><p>Las señales están en la vía. El enclavamiento publica el aspecto y la Zs 1 de cada señal como estado: el último valor, que no se pierde y que lee quien está delante de la señal. Sustituye SEN-06, el <code>Latido</code> y TMP-05. Si el enclavamiento deja de funcionar, todas las señales se apagan: una señal apagada vale Hp 0 y sus imanes quedan activos.</p></div>
+  <div class="rule"><b class="id">COM-05</b><p>Visibilidad. El maquinista lee la siguiente señal cuando está a 1000 m o menos. Antes conoce lo que le anunció la señal anterior: tras un Ks 2, la siguiente está en Hp 0; tras un Ks 1, la siguiente no está en Hp 0 y conduce como ante un Ks 2 hasta verla; tras un Hp 0 con Zs 1, como ante un Hp 0. Al expedir o insertar un tren, la primera señal se trata como Hp 0 hasta que la vea.</p></div>
+  <div class="rule"><b class="id">COM-06</b><p>Imanes. Los de 500 Hz (250 m antes de la señal), 1000 Hz y 2000 Hz (en la señal) actúan según el estado <b>real</b> de la señal en el instante en que la cabeza los cruza, no según lo que sabe el maquinista. Cambia la nota 9 de «No olvidar».</p></div>
+  <div class="rule"><b class="id">COM-07</b><p>Marcha a la vista. El maquinista ve la cola del tren de delante en su vía si está a 500 m o menos, y se detiene a 200 m de ella. Si no ve ninguna, marcha a 40 km/h. Sustituye TRN-07 y el mensaje <code>Obstaculo</code>.</p></div>
+  <div class="rule"><b class="id">COM-08</b><p>Radio GSM-R. Al empezar su ciclo de vida, el tren se registra en la radio con su número; al terminar, se da de baja. Cada mensaje tarda 3 s en llegar. Cada orden lleva número de secuencia. El maquinista la ejecuta y la repite como acuse. Si el puesto no recibe el acuse en 10 s, la repite. El receptor descarta los duplicados (TMP-04). Una orden a un tren que no está registrado se rechaza en el registro.</p></div>
+  <div class="rule"><b class="id">COM-09</b><p>Llamadas del maquinista: tras una Zwangsbremsung (con su causa); tras la de 2000 Hz, además, pide una orden escrita; si lleva 3 min detenido ante un Hp 0; al llegar; al dejar la línea después de una orden de retirada.</p></div>
+  <div class="rule"><b class="id">COM-10</b><p>Retirada. El tren deja la línea por medios ajenos al simulador, así que sus ejes no se cuentan al salir. Cuando el maquinista confirma por radio que ha dejado la línea, el puesto ordena al enclavamiento <b>restablecer los contadores</b> de los cantones que el describidor le asignaba. Sustituye el <code>EjeSale</code> de la baja por retirada. En la llegada, la cola cruza la junta del extremo y la cuenta se cierra sola.</p></div>
+  <div class="rule"><b class="id">COM-11</b><p>Instrumentación. En cada iteración, el tren publica su cuerpo y su estado (cabeza, cola, velocidad, estado de conducción, PZB) por un canal informativo. Si el canal está lleno o el dato tiene más de 1 s, se pierde, y el siguiente lo sustituye. El mundo detecta las colisiones: dos cuerpos que se solapan en la misma vía son un error en el registro y un fallo en los tests. Sustituye el <code>Posicion</code> que iba al sistema.</p></div>
+
+  <h3>Decisiones de la implementación</h3>
+  <div class="rule"><b class="id">IMP-01</b><p>El tiempo es <code>jiff::Timestamp</code>, que ya usa el workspace, en lugar de <code>chrono</code> (TMP-01).</p></div>
+  <div class="rule"><b class="id">IMP-02</b><p>El reloj es un tipo concreto que deriva la hora simulada del reloj de tokio: <code>t₀ + factor · (ahora − t₀)</code>. Al cambiar de factor, t₀ se reancla para que la hora no salte. La pausa es el factor 0. Los tests controlan el reloj con <code>tokio::time::pause</code> y <code>advance</code>, sin reloj falso ni <code>Arc&lt;dyn Clock&gt;</code> (TMP-06).</p></div>
+  <div class="rule"><b class="id">IMP-03</b><p>Todos los periodos son de tiempo simulado: el bucle del tren, el panel y el tráfico automático. El periodo real es <code>periodo / factor</code>, así que con ×50 el tren sigue iterando cada 200 ms simulados y dt nunca supera 1 s simulado (TMP-02).</p></div>
+  <div class="rule"><b class="id">IMP-04</b><p>Tres clases de mensaje. <b>Control</b>, que nunca se pierde: un <code>mpsc</code> sin límite. Enviar nunca espera ni falla mientras el receptor existe, y se mide la profundidad de cada cola; por encima de 1000 mensajes hay alarma. <b>Estado</b>: un <code>watch</code> con el último valor. <b>Informativo</b>: un <code>mpsc</code> acotado con <code>try_send</code>. Si el buzón está lleno o el dato supera su TTL, se descarta. Sustituye TMP-08 y TMP-09.</p></div>
+  <div class="rule"><b class="id">IMP-05</b><p>Ningún actor espera nunca a otro, así que no puede haber interbloqueos. Cada actor atiende primero el control, después las órdenes, después los temporizadores y por último lo informativo (<code>select!</code> con <code>biased</code>).</p></div>
+  <div class="rule"><b class="id">IMP-06</b><p>Todo el comportamiento está en funciones puras, una por actor, que reciben su estado y sus entradas y devuelven el nuevo estado y sus salidas. Hay dos ejecutores del mismo núcleo: los <b>actores tokio</b> para la demostración y un <b>ejecutor determinista</b> para los tests. Este avanza con paso fijo, tiene colas explícitas y latencia de radio, y puede perder a propósito mensajes informativos con una semilla. Las propiedades (ninguna colisión, ningún Hp 0 rebasado sin autorización, toda la ocupación liberada al final) se comprueban en él de forma reproducible.</p></div>
+  <div class="rule"><b class="id">IMP-07</b><p>El registro de eventos está solo en memoria: las últimas 150 entradas en pantalla, y se pierde al cerrar. Así se resuelve la contradicción entre el «histórico completo, persistido» de d) y «Persistencia: ninguna».</p></div>
+  <div class="rule"><b class="id">IMP-08</b><p>Tras cada cambio, el enclavamiento recalcula todas las señales de la vía y publica las que cambian. El resultado es el mismo que recalcular solo las afectadas, y no hay que razonar cuáles son.</p></div>
+  <div class="rule"><b class="id">IMP-09</b><p>El tráfico automático usa un generador propio (SplitMix64) con semilla configurable: la misma semilla da el mismo tráfico en cualquier versión de las dependencias (TMP-07).</p></div>
+  <div class="rule"><b class="id">IMP-10</b><p>Ejes por tipo, estimados: Intercity 48 (BR 101 y 11 coches de 4 ejes), Alvia 20 (dos cabezas de 4 ejes y 12 ejes Talgo), FLIRT 10 (5 bogies), mercancías 4 de la Vectron más 4 por vagón.</p></div>
+  <div class="rule"><b class="id">IMP-11</b><p>El puesto de mando es una web servida por el propio proceso con axum. <code>GET /</code> sirve la página, <code>GET /ws</code> envía por WebSocket el panel en JSON (el último estado, que se puede perder) y <code>POST /ordenes</code> recibe las órdenes. Rust calcula todo lo que se ve; el JavaScript solo pinta. La capa de simulador (posición a escala, velocidad, PZB) se puede ocultar para ver solo lo que ve un CTC: cantones ocupados, números del describidor, señales y bloqueos.</p></div>
+  <div class="rule"><b class="id">IMP-12</b><p>Expedir e insertar. El enclavamiento comprueba y reserva los cantones; en la cuenta de ejes es como si el tren ya hubiera entrado. Después, el ejecutor crea el actor tren. La expedición retenida no consume número (TRN-02, TRN-03).</p></div>
+
+  <h3>Parámetros nuevos</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Parámetro</th><th class="n">Valor</th></tr></thead>
+    <tbody>
+      <tr><td>Visibilidad de las señales (COM-05)</td><td class="n">1000 m</td></tr>
+      <tr><td>Visibilidad de la cola del tren de delante (COM-07)</td><td class="n">500 m</td></tr>
+      <tr><td>Latencia de la radio, en cada sentido (COM-08)</td><td class="n">3 s</td></tr>
+      <tr><td>Reintento de una orden sin acuse (COM-08)</td><td class="n">10 s</td></tr>
+      <tr><td>Llamada del maquinista detenido ante Hp 0 (COM-09)</td><td class="n">3 min</td></tr>
+      <tr><td>Instrumentación: periodo y TTL (COM-11)</td><td class="n">200 ms · 1 s</td></tr>
+      <tr><td>Panel web: periodo de tiempo real</td><td class="n">250 ms</td></tr>
+      <tr><td>Alarma de cola de control (IMP-04)</td><td class="n">1000 mensajes</td></tr>
+    </tbody>
+  </table></div>
+  <p class="meta">La visibilidad de 1000 m deja que todos los tipos lleguen a un Ks 2 a la velocidad <i>v<sub>m</sub></i> con su deceleración de servicio: un IC necesita unos 840 m para pasar de 160 a 121 km/h con 0,5 m/s².</p>
+</section>
+
+<section id="parametros">
+  <h2>Parámetros: todos los números</h2>
+  <p class="sub">Sacarlos a configuración permite cambiar de línea, de tipos de tren o de sistema de señalización sin tocar la lógica.</p>
+
+  <h3>Línea Madrid – Sevilla: cantones reales y grupos de pantalla</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Tramo</th><th class="n">km</th><th class="n">Cantones</th><th class="n">Último</th><th>Grupos en pantalla</th></tr></thead>
+    <tbody id="tramos"></tbody>
+  </table></div>
+  <p class="meta" id="codes"></p>
+
+  <h3>Tipos de tren</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Tipo</th><th>Prefijo</th><th>Composición</th><th class="n">Longitud</th><th class="n">Masa</th><th class="n">vmáx</th><th>Zugart</th><th class="n">a₀ / v<sub>b</sub></th><th class="n">b</th><th class="n">e</th></tr></thead>
+    <tbody>
+      <tr><td>Intercity</td><td>IC</td><td>BR 101 (19,10 m) + 11 coches de 26,40 m</td><td class="n">309,5 m</td><td class="n">604 t</td><td class="n">200 → 160</td><td>O</td><td class="n">0,45 / 77</td><td class="n">0,5</td><td class="n">0,9</td></tr>
+      <tr><td>Alvia S-130</td><td>AV</td><td>2 cabezas de 20,75 m + 11 coches Talgo VII</td><td class="n">184,2 m</td><td class="n">312 t</td><td class="n">250 → 160</td><td>O</td><td class="n">0,5 / 80</td><td class="n">0,6</td><td class="n">1,1</td></tr>
+      <tr><td>Regional FLIRT 160</td><td>RE</td><td>Stadler FLIRT 160, 4 coches</td><td class="n">80,7 m</td><td class="n">—</td><td class="n">160</td><td>O</td><td class="n">1,2 / 55</td><td class="n">0,6</td><td class="n">1,2</td></tr>
+      <tr><td>Cisternas</td><td>CIS</td><td>Vectron AC + N × Zacns 95 m³ (16,88 m, 90 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td class="n">tracción</td><td class="n">0,3</td><td class="n">0,5</td></tr>
+      <tr><td>Contenedores</td><td>CON</td><td>Vectron AC + N × Sgns 60′ (19,64 m, 60 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>M</td><td class="n">tracción</td><td class="n">0,35</td><td class="n">0,6</td></tr>
+      <tr><td>Carbón</td><td>CAR</td><td>Vectron AC + N × tolva Falns (12,54 m, 90 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td class="n">tracción</td><td class="n">0,3</td><td class="n">0,5</td></tr>
+      <tr><td>Bobinas</td><td>BOB</td><td>Vectron AC + N × Shimmns (12,04 m, 88 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td class="n">tracción</td><td class="n">0,3</td><td class="n">0,5</td></tr>
+    </tbody>
+  </table></div>
+  <p class="meta">Aceleración y deceleración en m/s²; velocidades en km/h. Vectron AC: 18,98 m, 87 t, 320 kN, 5.600 kW. Masas de vagón cargado estimadas.</p>
+
+  <h3>PZB 90 por Zugart</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Zugart</th><th>Frenado</th><th class="n">vmáx</th><th class="n">1000 Hz</th><th class="n">500 Hz (153 m)</th><th class="n">Restrictiva 1000 / 500</th></tr></thead>
+    <tbody>
+      <tr><td>O</td><td>desde 111 %</td><td class="n">165</td><td class="n">165 → 85 en 23 s</td><td class="n">65 → 45</td><td class="n">45 / 25</td></tr>
+      <tr><td>M</td><td>66 – 110 %</td><td class="n">125</td><td class="n">125 → 70 en 29 s</td><td class="n">50 → 35</td><td class="n">45 / 25</td></tr>
+      <tr><td>U</td><td>hasta 65 %</td><td class="n">105</td><td class="n">105 → 55 en 38 s</td><td class="n">40 → 25</td><td class="n">45 / 25</td></tr>
+    </tbody>
+  </table></div>
+  <p class="meta">Comunes: tecla de vigilancia en 4 s; 1000 Hz activa 1250 m y efectiva 700 m; 500 Hz a 250 m de la señal; velocidad de conmutación 10 km/h durante 15 s; PZB averiada 50 km/h. Simulador: margen del maquinista 5 km/h, parada 40 m antes de la señal, marcha a la vista 40 km/h a 200 m del obstáculo, reacción a la tecla de vigilancia 1,5 s.</p>
+
+  <h3>Tiempo y mensajes</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Parámetro</th><th class="n">Valor</th></tr></thead>
+    <tbody>
+      <tr><td>Periodo del bucle de control del tren</td><td class="n">200 ms</td></tr>
+      <tr><td>dt máximo por iteración</td><td class="n">1 s</td></tr>
+      <tr><td>Informe de posición del tren</td><td class="n">cada 1 s</td></tr>
+      <tr><td>Latido y obstáculo del sistema</td><td class="n">cada 1 s</td></tr>
+      <tr><td>Caducidad del aspecto conocido</td><td class="n">3 s</td></tr>
+      <tr><td>Factor de tiempo (demostración)</td><td class="n">1 (real)</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Carga remolcada máxima</h3>
+  <ul>
+    <li><b>A · Arranque:</b> <code>m<sub>total</sub> ≤ F₀ / (g·(i + 0,004) + 1,06 · 0,02)</code>.</li>
+    <li><b>B · Mantener 100 km/h:</b> <code>m<sub>total</sub> ≤ min(F₀, P/v) / (g·(i + r(v)/1000))</code>.</li>
+    <li><b>C · Enganche de tornillo:</b> 450 kN (no limita con una Vectron de 320 kN).</li>
+    <li><b>D · Longitud:</b> tren ≤ 740 m.</li>
+    <li>Carga remolcada = <code>min(A, B) − 87 t</code>. Pendiente: 0; 2,5; 5 (por defecto); 10; 12,5; 15 ‰.</li>
+  </ul>
+</section>
+
+<section id="olvidos">
+  <h2>No olvidar: detalles fáciles de perder al portarlo</h2>
+  <p class="sub">Comportamientos que no se ven a simple vista pero de los que depende que la simulación sea creíble.</p>
+  <ol>
+    <li>La señal <b>pertenece</b> al cantón que deja atrás y protege el siguiente: hay un desfase de un índice entre dónde se dibuja y qué cantón evalúa.</li>
+    <li>La ocupación se libera con la <b>cola</b> (<code>EjeSale</code>), no con la cabeza: un tren largo retiene la señal de atrás.</li>
+    <li>El límite exacto de un cantón se asigna distinto según el sentido (GEO-05).</li>
+    <li>Agrupar es solo pintar: un Hp 0 intermedio dentro de un grupo existe y detiene trenes aunque la celda parezca una sola.</li>
+    <li>Zs 1 es de un solo uso y se anula sola si la señal mejora. Al pasar con Zs 1 no hay Zwangsbremsung.</li>
+    <li>La marcha a la vista acaba al entrar en el cantón siguiente al autorizado.</li>
+    <li>Tras un Ks 2 el maquinista no vuelve a acelerar hacia una Hp 0, aunque termine la vigilancia de 1000 Hz.</li>
+    <li>La anticipación al Ks 2 depende del frenado del tren: un IC llega a unos 120 km/h, no a 160.</li>
+    <li>La baliza de 500 Hz actúa según el aspecto en el instante en que se cruza, y la de 1000 Hz según el de la señal al pasarla. El tren usa su último aspecto conocido; si ha caducado, Hp 0. <b>v4: los imanes actúan según el estado real de la señal (COM-06).</b></li>
+    <li>Zwangsbremsung de 1000 / 500 Hz: se libera a los 10 s. La de 2000 Hz exige orden escrita.</li>
+    <li>Eventos de parada y arranque solo en el flanco, nunca en cada iteración.</li>
+    <li>Una expedición retenida no consume número de tren.</li>
+    <li>La pendiente cambia solo la composición de los trenes futuros; el perfil de marcha sigue siendo llano.</li>
+    <li>Alvia e IC quedan en 160 km/h por la PZB: se diferencian por la aceleración.</li>
+    <li>Un tren que deja de comunicar no libera sus cantones: el fallo es seguro, pero bloquea la línea hasta que el operador actúe.</li>
+    <li>Con mensajes asíncronos, el tren puede enterarse de un Hp 0 unos cientos de milisegundos tarde. Las curvas ya tienen margen, pero conviene medir el retraso real en los tests.</li>
+  </ol>
+</section>
+
+<section id="abiertos">
+  <h2>Puntos abiertos</h2>
+  <p class="sub">Decisiones pendientes para la versión funcional o simplificaciones conscientes.</p>
+  <div class="scroll"><table>
+    <thead><tr><th>Tema</th><th>Situación</th><th>Opciones</th></tr></thead>
+    <tbody>
+      <tr><td>Prototipo JavaScript</td><td>Aún usa cantones visuales de 5 a 18 km y un bucle común.</td><td>Actualizarlo a cantones reales y grupos para que sirva de referencia visual.</td></tr>
+      <tr><td>Transporte de mensajes</td><td><b>Decidido:</b> en memoria, canales de tokio en un solo proceso (TMP-08).</td><td>Más adelante, si se reparten actores entre procesos: un broker (Kafka, NATS) con el id de tren como clave para conservar el orden. El dominio no cambia, solo el adaptador.</td></tr>
+      <tr><td>Relojes en procesos distintos</td><td>No aplica de momento: un proceso, un reloj.</td><td>Si se reparte, sincronizar por NTP y tolerar desfases en la caducidad (TMP-05).</td></tr>
+      <tr><td>Pérdida de mensajes</td><td><b>Decidido (IMP-04):</b> lo informativo se puede perder; el control, nunca.</td><td>Entrega al menos una vez con secuencia para descartar duplicados (TMP-04); latido para detectar silencios.</td></tr>
+      <tr><td>Estaciones</td><td>Solo delimitan tramos.</td><td>Paradas por tipo de tren, vías de apartado, enclavamiento de estación con itinerarios.</td></tr>
+      <tr><td>Perfil longitudinal</td><td>Llano.</td><td>Pendiente por tramo en tracción y frenado.</td></tr>
+      <tr><td>Averías</td><td>No se simulan.</td><td>PZB averiada (50 km/h), fallo de contador de ejes, señal apagada (Zs 1 de forma habitual).</td></tr>
+      <tr><td>Códigos de estación</td><td>Inventados.</td><td>Sustituir por los oficiales si se consiguen.</td></tr>
+      <tr><td>Masa de vagones</td><td>Estimada.</td><td>Cargado, vacío o carga media por tren.</td></tr>
+      <tr><td>Puesto de mando en Rust</td><td><b>Decidido (IMP-11):</b> web con axum y WebSocket.</td><td>Interfaz web servida por el propio proceso (axum + WebSocket que reenvía el <code>broadcast</code>), o escritorio/terminal con egui o ratatui.</td></tr>
+      <tr><td>Persistencia</td><td>Ninguna: el registro está solo en memoria (IMP-07).</td><td>Guardar todos los mensajes (event sourcing): sirven de registro, de auditoría y para reproducir una sesión.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="fuentes">
+  <h2>Fuentes de las reglas PZB</h2>
+  <p class="sub">Los valores de PZB-01 a PZB-10 se han contrastado con estos documentos.</p>
+  <ul>
+    <li><a href="https://www.dbinfrago.com/resource/blob/13191896/29bfb307653ead442549c7f0c88f2ef6/Ril-483-0101-INB-2026-data.pdf">DB InfraGO, Ril 483.0101</a>: curvas de 1000 Hz por Zugart y velocidades máximas.</li>
+    <li><a href="https://www.dbinfrago.com/resource/blob/13699430/d38943632dd25c6c1d6757d8b4fd4615/Ril-483-0101Z01-INB-2027-data.pdf">DB InfraGO, Ril 483.0101Z01</a>: 1000 Hz activa 1250 m y efectiva 700 m; restrictiva de 45 km/h; velocidad de conmutación de 10 km/h.</li>
+    <li><a href="https://www.dbinfrago.com/resource/blob/12595998/e42b003a9c5355b94805ba4c8c929d32/Ril-483-0113A01-NBN-2024-data.pdf">DB InfraGO, Ril 483.0113A01</a>: liberación tras 700 m, fin a los 1250 m, restrictiva a los 15 s.</li>
+    <li><a href="https://www.dbinfrago.com/resource/blob/12596168/8c043fdaaebfb3912e65d56d4c0196f0/Ril-483-0112A01-NBN-2025-data.pdf">DB InfraGO, Ril 483.0112A01</a>: PZB averiada, máximo 50 km/h.</li>
+    <li><a href="https://de.wikipedia.org/wiki/PZB_90">Wikipedia (de), PZB 90</a> y <a href="https://www.tf-ausbildung.de/BahnInfo/unterezugart.htm">TF-Ausbildung</a>: porcentajes de frenado por Zugart, 500 Hz y restrictiva de 25 km/h.</li>
+    <li><a href="https://locontact.de/pzb-zugarten-nicht-jeder-zug-gleich-ueberwacht/">Locontact</a>: tecla de vigilancia en 4 s.</li>
+  </ul>
+  <p class="meta">La distancia de la baliza de 500 Hz varía en la práctica; alguna fuente da unos 260 m. El simulador usa 250 m.</p>
+</section>
+</main>
+
+<script>
+{
+const STA=[['MPA','Madrid-Puerta de Atocha',0],['ARJ','Aranjuez',48.7],['VCA','Villacañas',120.0],['ASJ','Alcázar de San Juan',148.1],['MZN','Manzanares',197.3],['VDP','Valdepeñas',224.9],['LBZ','Linares-Baeza',314.7],['ESP','Espeluy',340.9],['AND','Andújar',362.8],['VDR','Villa del Río',387.4],['MTR','Montoro',397.6],['COR','Córdoba',442.0],['PSD','Posadas',472.5],['PDR','Palma del Río',492.8],['LDR','Lora del Río',515.9],['BRN','Brenes',550.1],['LRC','La Rinconada',559.9],['SSJ','Sevilla-Santa Justa',571.1]];
+const STD=2500;
+const km=m=>(m/1000).toFixed(1).replace('.',',');
+let rows='',total=0;
+for(let k=0;k<STA.length-1;k++){
+  const d=Math.round(STA[k+1][2]*1000)-Math.round(STA[k][2]*1000),n=Math.max(1,Math.round(d/STD));
+  const g=Math.min(5,n),base=Math.floor(n/g),ex=n%g,sizes=Array.from({length:g},(_,i)=>base+(i<ex?1:0));
+  total+=n;
+  rows+=`<tr><td>${STA[k][0]} → ${STA[k+1][0]}</td><td class="n">${km(d)}</td><td class="n">${n}</td><td class="n">${km(d-(n-1)*STD)} km</td><td>${g} · ${sizes.join(' + ')}</td></tr>`;
+}
+rows+=`<tr><td><b>Total</b></td><td class="n"><b>${km(Math.round(STA[STA.length-1][2]*1000))}</b></td><td class="n"><b>${total}</b></td><td></td><td></td></tr>`;
+document.getElementById('tramos').innerHTML=rows;
+document.getElementById('codes').textContent='Códigos: '+STA.map(s=>`${s[0]} ${s[1]} (PK ${km(s[2]*1000)})`).join(' · ');
+for(const b of document.querySelectorAll('[data-copy]'))b.addEventListener('click',async()=>{
+  const t=document.getElementById(b.dataset.copy).textContent;
+  try{await navigator.clipboard.writeText(t);b.textContent='Copiado'}catch(e){b.textContent='No se pudo copiar'}
+  setTimeout(()=>{b.textContent='Copiar'},1600);
+});
+}
+</script>
+</body>
+</html>

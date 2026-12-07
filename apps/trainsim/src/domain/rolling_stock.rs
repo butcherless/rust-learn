@@ -1,0 +1,643 @@
+//! El material rodante (especificación, «Tipos de tren», «PZB 90 por Zugart» y «Carga remolcada
+//! máxima»): los siete tipos, su Zugart, la composición de los mercancías (TRN-04), la carga
+//! remolcada de la Vectron AC, la velocidad efectiva (PZB-09) y la tracción.
+//!
+//! - [`TrainKind::spec`] da los datos de cada tipo.
+//! - [`trailing_load`] calcula la carga remolcada máxima en una pendiente (A y B; C y D no limitan
+//!   la masa).
+//! - [`consist`] compone un tren de un tipo para la pendiente vigente (TRN-04, IMP-10).
+//! - [`effective_vmax`] es `min(vtipo, vZugart, 160)` (PZB-09).
+//! - [`acceleration`] es la tracción de viajeros o de la Vectron, y [`time_to_vmax`] el arranque
+//!   hasta la velocidad máxima.
+
+use super::units::{G, Meters, Mps, format_km, kmh, mps};
+
+/// La velocidad máxima de la línea, que solo tiene PZB (PZB-09).
+pub const LINE_VMAX_KMH: f64 = 160.0;
+
+/// La longitud máxima de un tren (límite D).
+pub const MAX_TRAIN_LENGTH: Meters = 740.0;
+
+/// Las pendientes determinantes que se pueden elegir, en ‰; por defecto, 5.
+pub const GRADES: [f64; 6] = [0.0, 2.5, 5.0, 10.0, 12.5, 15.0];
+
+pub const DEFAULT_GRADE: f64 = 5.0;
+
+/// La Vectron AC de los mercancías.
+pub const VECTRON_LENGTH: Meters = 18.98;
+pub const VECTRON_MASS_T: f64 = 87.0;
+pub const VECTRON_FORCE_N: f64 = 320_000.0;
+pub const VECTRON_POWER_W: f64 = 5_600_000.0;
+pub const VECTRON_AXLES: u32 = 4;
+
+/// El factor de masas rotativas de la tracción de mercancías.
+const ROTATING_MASS: f64 = 1.06;
+
+/// La velocidad que debe poder mantener un mercancías al calcular la carga (límite B).
+const SUSTAINED_KMH: f64 = 100.0;
+
+/// La categoría PZB del tren según su porcentaje de frenado.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Zugart {
+    O,
+    M,
+    U,
+}
+
+/// La vigilancia de 1000 Hz: de `from` a `to` km/h en `seconds` (PZB-01).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Curve1000 {
+    pub from: f64,
+    pub to: f64,
+    pub seconds: f64,
+}
+
+/// La vigilancia de 500 Hz: de `from` a `to` km/h en 153 m (PZB-04).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Curve500 {
+    pub from: f64,
+    pub to: f64,
+}
+
+impl Zugart {
+    /// La velocidad máxima vigilada, en km/h (PZB-09).
+    pub fn vmax_kmh(self) -> f64 {
+        match self {
+            Zugart::O => 165.0,
+            Zugart::M => 125.0,
+            Zugart::U => 105.0,
+        }
+    }
+
+    pub fn curve_1000(self) -> Curve1000 {
+        match self {
+            Zugart::O => Curve1000 {
+                from: 165.0,
+                to: 85.0,
+                seconds: 23.0,
+            },
+            Zugart::M => Curve1000 {
+                from: 125.0,
+                to: 70.0,
+                seconds: 29.0,
+            },
+            Zugart::U => Curve1000 {
+                from: 105.0,
+                to: 55.0,
+                seconds: 38.0,
+            },
+        }
+    }
+
+    pub fn curve_500(self) -> Curve500 {
+        match self {
+            Zugart::O => Curve500 {
+                from: 65.0,
+                to: 45.0,
+            },
+            Zugart::M => Curve500 {
+                from: 50.0,
+                to: 35.0,
+            },
+            Zugart::U => Curve500 {
+                from: 40.0,
+                to: 25.0,
+            },
+        }
+    }
+
+    pub fn letter(self) -> &'static str {
+        match self {
+            Zugart::O => "O",
+            Zugart::M => "M",
+            Zugart::U => "U",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum TrainKind {
+    Intercity,
+    Alvia,
+    Regional,
+    Tanks,
+    Containers,
+    Coal,
+    Coils,
+}
+
+/// Cómo tracciona un tipo.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Traction {
+    /// Viajeros: `a(v) = a₀ · min(1, vb / v)`.
+    Passenger { a0: f64, vb_kmh: f64 },
+    /// Mercancías: una Vectron AC con la masa real del tren.
+    Locomotive,
+}
+
+/// Un vagón de mercancías cargado.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wagon {
+    /// Su nombre en plural, para la composición: «tolvas Falns».
+    pub plural: &'static str,
+    pub length: Meters,
+    pub mass_t: f64,
+    pub axles: u32,
+}
+
+/// La composición de un tipo: fija, o la Vectron y tantos vagones como admita la carga.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Body {
+    Fixed {
+        description: &'static str,
+        length: Meters,
+        mass_t: Option<f64>,
+        axles: u32,
+    },
+    Wagons(Wagon),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrainType {
+    pub kind: TrainKind,
+    pub name: &'static str,
+    /// El prefijo del identificador: `IC`, `CAR`… (TRN-01).
+    pub prefix: &'static str,
+    pub vmax_kmh: f64,
+    pub zugart: Zugart,
+    pub traction: Traction,
+    /// La deceleración de servicio `b`, en m/s².
+    pub service_brake: f64,
+    /// La deceleración de urgencia `e`, en m/s².
+    pub emergency_brake: f64,
+    pub body: Body,
+}
+
+impl TrainKind {
+    pub const ALL: [TrainKind; 7] = [
+        TrainKind::Intercity,
+        TrainKind::Alvia,
+        TrainKind::Regional,
+        TrainKind::Tanks,
+        TrainKind::Containers,
+        TrainKind::Coal,
+        TrainKind::Coils,
+    ];
+
+    pub fn is_freight(self) -> bool {
+        matches!(self.spec().traction, Traction::Locomotive)
+    }
+
+    /// Los datos de la tabla «Tipos de tren».
+    pub fn spec(self) -> TrainType {
+        let freight = |kind, name, prefix, zugart, b, e, wagon| TrainType {
+            kind,
+            name,
+            prefix,
+            vmax_kmh: 100.0,
+            zugart,
+            traction: Traction::Locomotive,
+            service_brake: b,
+            emergency_brake: e,
+            body: Body::Wagons(wagon),
+        };
+        match self {
+            TrainKind::Intercity => TrainType {
+                kind: self,
+                name: "Intercity",
+                prefix: "IC",
+                vmax_kmh: 200.0,
+                zugart: Zugart::O,
+                traction: Traction::Passenger {
+                    a0: 0.45,
+                    vb_kmh: 77.0,
+                },
+                service_brake: 0.5,
+                emergency_brake: 0.9,
+                body: Body::Fixed {
+                    description: "BR 101 (19,10 m) + 11 coches de 26,40 m",
+                    length: 309.5,
+                    mass_t: Some(604.0),
+                    axles: 48,
+                },
+            },
+            TrainKind::Alvia => TrainType {
+                kind: self,
+                name: "Alvia S-130",
+                prefix: "AV",
+                vmax_kmh: 250.0,
+                zugart: Zugart::O,
+                traction: Traction::Passenger {
+                    a0: 0.5,
+                    vb_kmh: 80.0,
+                },
+                service_brake: 0.6,
+                emergency_brake: 1.1,
+                body: Body::Fixed {
+                    description: "2 cabezas tractoras de 20,75 m + 11 coches Talgo VII",
+                    length: 184.2,
+                    mass_t: Some(312.0),
+                    axles: 20,
+                },
+            },
+            TrainKind::Regional => TrainType {
+                kind: self,
+                name: "Regional FLIRT 160",
+                prefix: "RE",
+                vmax_kmh: 160.0,
+                zugart: Zugart::O,
+                traction: Traction::Passenger {
+                    a0: 1.2,
+                    vb_kmh: 55.0,
+                },
+                service_brake: 0.6,
+                emergency_brake: 1.2,
+                body: Body::Fixed {
+                    description: "Stadler FLIRT 160, 4 coches",
+                    length: 80.7,
+                    mass_t: None,
+                    axles: 10,
+                },
+            },
+            TrainKind::Tanks => freight(
+                self,
+                "Mercancías cisternas",
+                "CIS",
+                Zugart::U,
+                0.3,
+                0.5,
+                Wagon {
+                    plural: "cisternas Zacns 95 m³",
+                    length: 16.88,
+                    mass_t: 90.0,
+                    axles: 4,
+                },
+            ),
+            TrainKind::Containers => freight(
+                self,
+                "Mercancías contenedores",
+                "CON",
+                Zugart::M,
+                0.35,
+                0.6,
+                Wagon {
+                    plural: "vagones Sgns 60′",
+                    length: 19.64,
+                    mass_t: 60.0,
+                    axles: 4,
+                },
+            ),
+            TrainKind::Coal => freight(
+                self,
+                "Mercancías carbón",
+                "CAR",
+                Zugart::U,
+                0.3,
+                0.5,
+                Wagon {
+                    plural: "tolvas Falns",
+                    length: 12.54,
+                    mass_t: 90.0,
+                    axles: 4,
+                },
+            ),
+            TrainKind::Coils => freight(
+                self,
+                "Mercancías bobinas",
+                "BOB",
+                Zugart::U,
+                0.3,
+                0.5,
+                Wagon {
+                    plural: "vagones Shimmns",
+                    length: 12.04,
+                    mass_t: 88.0,
+                    axles: 4,
+                },
+            ),
+        }
+    }
+}
+
+/// La resistencia al avance de un mercancías, en N/kN: `1,6 + 0,0002 · v²` con v en km/h.
+fn running_resistance(v_kmh: f64) -> f64 {
+    1.6 + 0.0002 * v_kmh * v_kmh
+}
+
+/// El esfuerzo de tracción de la Vectron, en N: `min(F₀, P / v)`.
+fn vectron_force(v: Mps) -> f64 {
+    VECTRON_FORCE_N.min(VECTRON_POWER_W / v)
+}
+
+/// La masa total, en t, que una Vectron puede arrancar (A) y mantener a 100 km/h (B) en una
+/// pendiente de `grade` ‰.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrailingLoad {
+    pub starting_t: f64,
+    pub sustaining_t: f64,
+}
+
+impl TrailingLoad {
+    /// La carga remolcada máxima: `min(A, B) − 87 t`.
+    pub fn max_t(&self) -> f64 {
+        self.starting_t.min(self.sustaining_t) - VECTRON_MASS_T
+    }
+}
+
+pub fn trailing_load(grade: f64) -> TrailingLoad {
+    let i = grade / 1000.0;
+    let starting_kg = VECTRON_FORCE_N / (G * (i + 0.004) + ROTATING_MASS * 0.02);
+    let v = mps(SUSTAINED_KMH);
+    let sustaining_kg = vectron_force(v) / (G * (i + running_resistance(SUSTAINED_KMH) / 1000.0));
+    TrailingLoad {
+        starting_t: starting_kg / 1000.0,
+        sustaining_t: sustaining_kg / 1000.0,
+    }
+}
+
+/// Lo que fija el número de vagones de un mercancías.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WagonLimit {
+    /// La carga que puede mantener o arrancar la Vectron.
+    Load,
+    /// Los 740 m de longitud máxima.
+    Length,
+}
+
+/// Cuántos vagones lleva un mercancías: `min(⌊carga / masa⌋, ⌊(740 − 18,98) / longitud⌋)`, al
+/// menos 1 (TRN-04), y qué lo limita.
+pub fn wagon_count(wagon: &Wagon, grade: f64) -> (u32, WagonLimit) {
+    let by_load = (trailing_load(grade).max_t() / wagon.mass_t)
+        .floor()
+        .max(0.0) as u32;
+    let by_length = ((MAX_TRAIN_LENGTH - VECTRON_LENGTH) / wagon.length).floor() as u32;
+    let (n, limit) = if by_load <= by_length {
+        (by_load, WagonLimit::Load)
+    } else {
+        (by_length, WagonLimit::Length)
+    };
+    (n.max(1), limit)
+}
+
+/// Un tren compuesto: lo que se registra al expedirlo.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Consist {
+    pub description: String,
+    pub wagons: u32,
+    pub length: Meters,
+    /// La masa total, en t; el FLIRT no la tiene en la especificación.
+    pub mass_t: Option<f64>,
+    pub axles: u32,
+}
+
+impl Consist {
+    /// La composición para el registro: «Vectron AC + 25 tolvas Falns, 332,5 m, 2337 t».
+    pub fn summary(&self) -> String {
+        let length = format!("{} m", format_km(self.length * 1000.0));
+        match self.mass_t {
+            Some(mass) => format!("{}, {length}, {mass:.0} t", self.description),
+            None => format!("{}, {length}", self.description),
+        }
+    }
+}
+
+/// Compone un tren del tipo `kind` con la pendiente determinante vigente (TRN-04).
+pub fn consist(kind: TrainKind, grade: f64) -> Consist {
+    match kind.spec().body {
+        Body::Fixed {
+            description,
+            length,
+            mass_t,
+            axles,
+        } => Consist {
+            description: description.to_string(),
+            wagons: 0,
+            length,
+            mass_t,
+            axles,
+        },
+        Body::Wagons(wagon) => {
+            let (n, _) = wagon_count(&wagon, grade);
+            Consist {
+                description: format!("Vectron AC + {n} {}", wagon.plural),
+                wagons: n,
+                length: VECTRON_LENGTH + f64::from(n) * wagon.length,
+                mass_t: Some(VECTRON_MASS_T + f64::from(n) * wagon.mass_t),
+                axles: VECTRON_AXLES + n * wagon.axles,
+            }
+        }
+    }
+}
+
+/// La velocidad máxima efectiva: `min(vtipo, vZugart, 160)` (PZB-09).
+pub fn effective_vmax(t: &TrainType) -> Mps {
+    mps(t.vmax_kmh.min(t.zugart.vmax_kmh()).min(LINE_VMAX_KMH))
+}
+
+/// La aceleración de tracción a la velocidad `v`, nunca negativa; el perfil es llano.
+pub fn acceleration(t: &TrainType, consist: &Consist, v: Mps) -> f64 {
+    match t.traction {
+        Traction::Passenger { a0, vb_kmh } => {
+            let v_kmh = kmh(v);
+            if v_kmh <= vb_kmh {
+                a0
+            } else {
+                a0 * vb_kmh / v_kmh
+            }
+        }
+        Traction::Locomotive => {
+            let mass_kg = consist.mass_t.unwrap_or(VECTRON_MASS_T) * 1000.0;
+            let a = vectron_force(v) / (mass_kg * ROTATING_MASS)
+                - running_resistance(kmh(v)) * G / 1000.0;
+            a.max(0.0)
+        }
+    }
+}
+
+/// El tiempo de 0 a la velocidad máxima efectiva, en s, o `None` si no la alcanza en una hora.
+pub fn time_to_vmax(t: &TrainType, consist: &Consist) -> Option<f64> {
+    const STEP: f64 = 0.1;
+    let vmax = effective_vmax(t);
+    std::iter::successors(Some((0.0_f64, 0.0_f64)), |&(time, v)| {
+        Some((
+            time + STEP,
+            (v + acceleration(t, consist, v) * STEP).min(vmax),
+        ))
+    })
+    .take_while(|&(time, _)| time <= 3_600.0)
+    .find(|&(_, v)| v >= vmax)
+    .map(|(time, _)| time)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn close(a: f64, b: f64, tolerance: f64) -> bool {
+        (a - b).abs() <= tolerance
+    }
+
+    #[test]
+    fn the_maximum_trailing_load_of_a_vectron_on_5_per_mille() {
+        let load = trailing_load(DEFAULT_GRADE);
+        // La captura: arrancar 2836 t y mantener 100 km/h 2303 t de carga remolcada.
+        assert!(
+            close(load.starting_t - VECTRON_MASS_T, 2_836.0, 1.0),
+            "{load:?}"
+        );
+        assert!(
+            close(load.sustaining_t - VECTRON_MASS_T, 2_303.0, 1.0),
+            "{load:?}"
+        );
+        assert!(close(load.max_t(), 2_303.0, 1.0));
+    }
+
+    #[test]
+    fn trn_04_freight_consists_on_5_per_mille() {
+        [
+            (TrainKind::Tanks, 25, WagonLimit::Load, 441.0, 2_337.0),
+            (
+                TrainKind::Containers,
+                36,
+                WagonLimit::Length,
+                726.0,
+                2_247.0,
+            ),
+            (TrainKind::Coal, 25, WagonLimit::Load, 332.5, 2_337.0),
+            (TrainKind::Coils, 26, WagonLimit::Load, 332.0, 2_375.0),
+        ]
+        .into_iter()
+        .for_each(|(kind, wagons, limit, length, mass)| {
+            let Body::Wagons(wagon) = kind.spec().body else {
+                panic!("{kind:?} no es un mercancías");
+            };
+            assert_eq!(
+                wagon_count(&wagon, DEFAULT_GRADE),
+                (wagons, limit),
+                "{kind:?}"
+            );
+            let c = consist(kind, DEFAULT_GRADE);
+            assert_eq!(c.wagons, wagons, "{kind:?}");
+            assert!(close(c.length, length, 0.05), "{kind:?}: {}", c.length);
+            assert_eq!(c.mass_t, Some(mass), "{kind:?}");
+            assert_eq!(c.axles, 4 + 4 * wagons, "{kind:?}");
+        });
+    }
+
+    #[test]
+    fn trn_04_a_steeper_grade_means_fewer_wagons_but_at_least_one() {
+        let Body::Wagons(coal) = TrainKind::Coal.spec().body else {
+            panic!("el carbón es un mercancías");
+        };
+        let counts: Vec<u32> = GRADES.iter().map(|&g| wagon_count(&coal, g).0).collect();
+        assert!(counts.windows(2).all(|w| w[0] >= w[1]), "{counts:?}");
+        let heavy = Wagon {
+            mass_t: 10_000.0,
+            ..coal
+        };
+        assert_eq!(wagon_count(&heavy, 15.0), (1, WagonLimit::Load));
+    }
+
+    #[test]
+    fn passenger_consists_are_fixed() {
+        let ic = consist(TrainKind::Intercity, DEFAULT_GRADE);
+        assert_eq!(
+            ic.summary(),
+            "BR 101 (19,10 m) + 11 coches de 26,40 m, 309,5 m, 604 t"
+        );
+        assert_eq!(ic.axles, 48);
+        let re = consist(TrainKind::Regional, 15.0);
+        assert_eq!(re.summary(), "Stadler FLIRT 160, 4 coches, 80,7 m");
+        assert_eq!(
+            consist(TrainKind::Coal, DEFAULT_GRADE).summary(),
+            "Vectron AC + 25 tolvas Falns, 332,5 m, 2337 t"
+        );
+    }
+
+    #[test]
+    fn pzb_09_the_effective_maximum_speed_is_the_lowest_of_type_zugart_and_line() {
+        [
+            (TrainKind::Intercity, 160.0),
+            (TrainKind::Alvia, 160.0),
+            (TrainKind::Regional, 160.0),
+            (TrainKind::Tanks, 100.0),
+            (TrainKind::Containers, 100.0),
+            (TrainKind::Coal, 100.0),
+            (TrainKind::Coils, 100.0),
+        ]
+        .into_iter()
+        .for_each(|(kind, v)| {
+            assert!(
+                close(kmh(effective_vmax(&kind.spec())), v, 1e-9),
+                "{kind:?}"
+            )
+        });
+    }
+
+    #[test]
+    fn each_zugart_has_its_curves() {
+        assert_eq!(
+            [Zugart::O, Zugart::M, Zugart::U].map(|z| (
+                z.letter(),
+                z.vmax_kmh(),
+                z.curve_1000().seconds,
+                z.curve_500().to
+            )),
+            [
+                ("O", 165.0, 23.0, 45.0),
+                ("M", 125.0, 29.0, 35.0),
+                ("U", 105.0, 38.0, 25.0)
+            ]
+        );
+        assert_eq!(
+            TrainKind::ALL.map(|k| k.spec().prefix),
+            ["IC", "AV", "RE", "CIS", "CON", "CAR", "BOB"]
+        );
+        assert_eq!(TrainKind::ALL.iter().filter(|k| k.is_freight()).count(), 4);
+    }
+
+    #[test]
+    fn passenger_traction_is_constant_up_to_the_base_speed() {
+        let ic = TrainKind::Intercity.spec();
+        let c = consist(TrainKind::Intercity, DEFAULT_GRADE);
+        assert_eq!(acceleration(&ic, &c, 0.0), 0.45);
+        assert_eq!(acceleration(&ic, &c, mps(77.0)), 0.45);
+        assert!(close(acceleration(&ic, &c, mps(154.0)), 0.225, 1e-9));
+    }
+
+    #[test]
+    fn freight_traction_falls_with_speed_and_is_never_negative() {
+        let coal = TrainKind::Coal.spec();
+        let c = consist(TrainKind::Coal, DEFAULT_GRADE);
+        let start = acceleration(&coal, &c, 0.0);
+        assert!(close(start, 0.11, 0.01), "{start}");
+        assert!(acceleration(&coal, &c, mps(100.0)) < start);
+        let heavy = Consist {
+            mass_t: Some(100_000.0),
+            ..c
+        };
+        assert_eq!(acceleration(&coal, &heavy, mps(100.0)), 0.0);
+    }
+
+    #[test]
+    fn time_from_zero_to_the_maximum_speed() {
+        // La captura: Intercity 2 min 06 s, Alvia 1 min 51 s, FLIRT 1 min 00 s, carbón 5 min 07 s.
+        [
+            (TrainKind::Intercity, 126.0),
+            (TrainKind::Alvia, 111.0),
+            (TrainKind::Regional, 60.0),
+            (TrainKind::Coal, 307.0),
+        ]
+        .into_iter()
+        .for_each(|(kind, seconds)| {
+            let t = time_to_vmax(&kind.spec(), &consist(kind, DEFAULT_GRADE));
+            assert!(t.is_some_and(|t| close(t, seconds, 2.0)), "{kind:?}: {t:?}")
+        });
+        let coal = TrainKind::Coal.spec();
+        let heavy = Consist {
+            mass_t: Some(100_000.0),
+            ..consist(TrainKind::Coal, DEFAULT_GRADE)
+        };
+        assert_eq!(time_to_vmax(&coal, &heavy), None);
+    }
+}

@@ -1,0 +1,680 @@
+//! La geometría fija de la línea (GEO-01 a GEO-06, SEN-01, SEN-03, COM-02): estaciones, tramos,
+//! cantones reales, juntas con contador de ejes, señales y grupos de pantalla.
+//!
+//! - [`Line::new`] divide cada tramo en cantones (GEO-02) y sus grupos de pantalla (GEO-03).
+//! - [`Line::canton_at`] asigna un PK a un cantón según el sentido (GEO-05).
+//! - [`Line::signal`] y [`Line::exit_signal`] sitúan las señales (SEN-01, SEN-03).
+//! - [`Line::crossed_junctions`] da las juntas que cruza un punto del tren al moverse (COM-02).
+//! - [`Line::canton_name`] y [`Line::group_name`] nombran cantones y grupos (GEO-06).
+
+use std::ops::Range;
+
+use thiserror::Error;
+
+use super::units::Meters;
+
+/// La longitud estándar de un cantón (GEO-02).
+pub const STANDARD_CANTON: Meters = 2_500.0;
+
+/// El máximo de grupos de pantalla por tramo (GEO-03).
+pub const MAX_GROUPS: usize = 5;
+
+/// Un cantón, numerado de 0 en adelante en sentido creciente de PK; el mismo índice existe en
+/// las dos vías (GEO-04).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct CantonId(pub usize);
+
+/// Una junta entre cantones, con su contador de ejes (COM-02): la junta `j` está al principio del
+/// cantón `j`; la última, al final de la línea.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct JunctionId(pub usize);
+
+/// La vía. Vía 1: ida, PK creciente, trenes impares. Vía 2: vuelta, PK decreciente, trenes pares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Track {
+    V1,
+    V2,
+}
+
+impl Track {
+    pub const ALL: [Track; 2] = [Track::V1, Track::V2];
+
+    /// El signo del avance: +1 en vía 1, −1 en vía 2.
+    pub fn direction(self) -> f64 {
+        match self {
+            Track::V1 => 1.0,
+            Track::V2 => -1.0,
+        }
+    }
+
+    /// El índice para tablas por vía.
+    pub fn index(self) -> usize {
+        match self {
+            Track::V1 => 0,
+            Track::V2 => 1,
+        }
+    }
+
+    /// El número que ve el operador: 1 o 2.
+    pub fn number(self) -> u8 {
+        match self {
+            Track::V1 => 1,
+            Track::V2 => 2,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Station {
+    /// El código de tres letras, propio del simulador.
+    pub code: &'static str,
+    pub name: &'static str,
+    pub pk: Meters,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Canton {
+    pub id: CantonId,
+    /// El tramo al que pertenece.
+    pub section: usize,
+    /// Su número dentro del tramo, desde 1 (GEO-06).
+    pub number: usize,
+    pub start: Meters,
+    pub end: Meters,
+}
+
+impl Canton {
+    pub fn length(&self) -> Meters {
+        self.end - self.start
+    }
+}
+
+/// Un tramo entre dos estaciones consecutivas: una fila del cuadro de mando.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Section {
+    /// El índice de su estación de origen; la de destino es la siguiente.
+    pub from: usize,
+    /// Los índices de sus cantones.
+    pub cantons: Range<usize>,
+    /// Los grupos de pantalla, como rangos de índices de cantón (GEO-03).
+    pub groups: Vec<Range<usize>>,
+}
+
+/// Una señal: pertenece al cantón que deja atrás (`owner`), está a su salida y protege el
+/// siguiente (SEN-01).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Signal {
+    pub track: Track,
+    pub protects: CantonId,
+    pub owner: CantonId,
+    pub position: Meters,
+}
+
+#[derive(Clone, Debug, Error, PartialEq)]
+pub enum LineError {
+    #[error("una línea necesita al menos dos estaciones")]
+    TooFewStations,
+    #[error("la estación {0} no está después de la anterior")]
+    NotIncreasing(&'static str),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Line {
+    pub name: &'static str,
+    stations: Vec<Station>,
+    cantons: Vec<Canton>,
+    sections: Vec<Section>,
+}
+
+/// Las 18 estaciones de la línea Madrid – Sevilla, con códigos propios del simulador.
+const MADRID_SEVILLA: [(&str, &str, Meters); 18] = [
+    ("MPA", "Madrid-Puerta de Atocha", 0.0),
+    ("ARJ", "Aranjuez", 48_700.0),
+    ("VCA", "Villacañas", 120_000.0),
+    ("ASJ", "Alcázar de San Juan", 148_100.0),
+    ("MZN", "Manzanares", 197_300.0),
+    ("VDP", "Valdepeñas", 224_900.0),
+    ("LBZ", "Linares-Baeza", 314_700.0),
+    ("ESP", "Espeluy", 340_900.0),
+    ("AND", "Andújar", 362_800.0),
+    ("VDR", "Villa del Río", 387_400.0),
+    ("MTR", "Montoro", 397_600.0),
+    ("COR", "Córdoba", 442_000.0),
+    ("PSD", "Posadas", 472_500.0),
+    ("PDR", "Palma del Río", 492_800.0),
+    ("LDR", "Lora del Río", 515_900.0),
+    ("BRN", "Brenes", 550_100.0),
+    ("LRC", "La Rinconada", 559_900.0),
+    ("SSJ", "Sevilla-Santa Justa", 571_100.0),
+];
+
+/// El reparto de `n` cantones en grupos de pantalla lo más iguales posible: `min(5, n)` grupos,
+/// y los `n mod g` primeros con uno más (GEO-03).
+pub fn group_sizes(n: usize) -> Vec<usize> {
+    let groups = MAX_GROUPS.min(n);
+    (0..groups)
+        .map(|i| n / groups + usize::from(i < n % groups))
+        .collect()
+}
+
+/// Cuántos cantones tiene un tramo de `distance` metros: `max(1, round(distance / 2,5 km))`
+/// (GEO-02).
+pub fn canton_count(distance: Meters) -> usize {
+    // Una distancia positiva entre dos estaciones: el redondeo cabe de sobra en usize.
+    ((distance / STANDARD_CANTON).round() as usize).max(1)
+}
+
+impl Line {
+    /// Construye la línea a partir de sus estaciones en orden de PK (GEO-01, GEO-02, GEO-03).
+    pub fn new(name: &'static str, stations: Vec<Station>) -> Result<Line, LineError> {
+        if stations.len() < 2 {
+            return Err(LineError::TooFewStations);
+        }
+        if let Some(pair) = stations.windows(2).find(|pair| pair[1].pk <= pair[0].pk) {
+            return Err(LineError::NotIncreasing(pair[1].code));
+        }
+        let (cantons, sections) = stations.windows(2).enumerate().fold(
+            (Vec::new(), Vec::new()),
+            |(mut cantons, mut sections), (section, pair)| {
+                let first = cantons.len();
+                let n = canton_count(pair[1].pk - pair[0].pk);
+                cantons.extend((0..n).map(|k| {
+                    let start = pair[0].pk + k as f64 * STANDARD_CANTON;
+                    Canton {
+                        id: CantonId(first + k),
+                        section,
+                        number: k + 1,
+                        start,
+                        // El último absorbe la diferencia (GEO-02).
+                        end: if k + 1 == n {
+                            pair[1].pk
+                        } else {
+                            start + STANDARD_CANTON
+                        },
+                    }
+                }));
+                let groups = group_sizes(n)
+                    .into_iter()
+                    .scan(first, |next, size| {
+                        let range = *next..*next + size;
+                        *next += size;
+                        Some(range)
+                    })
+                    .collect();
+                sections.push(Section {
+                    from: section,
+                    cantons: first..first + n,
+                    groups,
+                });
+                (cantons, sections)
+            },
+        );
+        Ok(Line {
+            name,
+            stations,
+            cantons,
+            sections,
+        })
+    }
+
+    /// La línea Madrid – Sevilla de la especificación: 571,1 km, 18 estaciones, 228 cantones.
+    pub fn madrid_sevilla() -> Result<Line, LineError> {
+        Line::new(
+            "Madrid – Sevilla",
+            MADRID_SEVILLA
+                .iter()
+                .map(|&(code, name, pk)| Station { code, name, pk })
+                .collect(),
+        )
+    }
+
+    pub fn stations(&self) -> &[Station] {
+        &self.stations
+    }
+
+    pub fn cantons(&self) -> &[Canton] {
+        &self.cantons
+    }
+
+    pub fn sections(&self) -> &[Section] {
+        &self.sections
+    }
+
+    pub fn canton(&self, id: CantonId) -> Option<&Canton> {
+        self.cantons.get(id.0)
+    }
+
+    /// El PK del origen de la línea.
+    pub fn start(&self) -> Meters {
+        self.stations.first().map_or(0.0, |s| s.pk)
+    }
+
+    /// El PK del final de la línea.
+    pub fn end(&self) -> Meters {
+        self.stations.last().map_or(0.0, |s| s.pk)
+    }
+
+    pub fn length(&self) -> Meters {
+        self.end() - self.start()
+    }
+
+    /// La estación de destino de una vía: Sevilla en vía 1, Madrid en vía 2.
+    pub fn terminus(&self, track: Track) -> Option<&Station> {
+        match track {
+            Track::V1 => self.stations.last(),
+            Track::V2 => self.stations.first(),
+        }
+    }
+
+    /// El PK de origen de una vía, donde empiezan los trenes expedidos.
+    pub fn origin(&self, track: Track) -> Meters {
+        match track {
+            Track::V1 => self.start(),
+            Track::V2 => self.end(),
+        }
+    }
+
+    /// El cantón donde está un punto del tren en `p`: `[inicio, fin)` en vía 1 e `(inicio, fin]`
+    /// en vía 2. Fuera de la línea no hay cantón (GEO-05, BLQ-04).
+    pub fn canton_at(&self, track: Track, p: Meters) -> Option<CantonId> {
+        let index = match track {
+            Track::V1 => self.cantons.partition_point(|c| c.end <= p),
+            Track::V2 => self.cantons.partition_point(|c| c.end < p),
+        };
+        self.cantons
+            .get(index)
+            .filter(|c| match track {
+                Track::V1 => c.start <= p,
+                Track::V2 => c.start < p,
+            })
+            .map(|c| c.id)
+    }
+
+    /// El cantón siguiente en el sentido de la vía.
+    pub fn next(&self, track: Track, c: CantonId) -> Option<CantonId> {
+        match track {
+            Track::V1 => Some(c.0 + 1),
+            Track::V2 => c.0.checked_sub(1),
+        }
+        .filter(|&i| i < self.cantons.len())
+        .map(CantonId)
+    }
+
+    /// El cantón anterior en el sentido de la vía.
+    pub fn previous(&self, track: Track, c: CantonId) -> Option<CantonId> {
+        match track {
+            Track::V1 => c.0.checked_sub(1),
+            Track::V2 => Some(c.0 + 1),
+        }
+        .filter(|&i| i < self.cantons.len())
+        .map(CantonId)
+    }
+
+    /// El PK de una junta.
+    pub fn junction_position(&self, j: JunctionId) -> Option<Meters> {
+        match self.cantons.get(j.0) {
+            Some(c) => Some(c.start),
+            None if j.0 == self.cantons.len() => Some(self.end()),
+            None => None,
+        }
+    }
+
+    /// Los cantones a los dos lados de una junta en el sentido de la vía: `(detrás, delante)`.
+    /// En los extremos de la línea, uno de los dos no existe.
+    pub fn junction_cantons(
+        &self,
+        track: Track,
+        j: JunctionId,
+    ) -> (Option<CantonId>, Option<CantonId>) {
+        let below = j.0.checked_sub(1).map(CantonId);
+        let above = Some(CantonId(j.0)).filter(|c| c.0 < self.cantons.len());
+        match track {
+            Track::V1 => (below, above),
+            Track::V2 => (above, below),
+        }
+    }
+
+    /// La junta por la que se entra en un cantón en el sentido de la vía.
+    pub fn entry_junction(&self, track: Track, c: CantonId) -> JunctionId {
+        match track {
+            Track::V1 => JunctionId(c.0),
+            Track::V2 => JunctionId(c.0 + 1),
+        }
+    }
+
+    /// La señal que protege `b`: a la salida del cantón anterior en el sentido de la vía. El
+    /// primer cantón de cada vía no tiene (SEN-01, SEN-03).
+    pub fn signal(&self, track: Track, protects: CantonId) -> Option<Signal> {
+        let owner = self.previous(track, protects)?;
+        let position = self.junction_position(self.entry_junction(track, protects))?;
+        Some(Signal {
+            track,
+            protects,
+            owner,
+            position,
+        })
+    }
+
+    /// La señal de salida de un cantón, la que protege el siguiente; el último de cada vía no
+    /// tiene (SEN-03).
+    pub fn exit_signal(&self, track: Track, c: CantonId) -> Option<Signal> {
+        self.next(track, c).and_then(|b| self.signal(track, b))
+    }
+
+    /// Las juntas que cruza un punto que pasa de `from` a `to` en el sentido de la vía, en el
+    /// orden en que las cruza. Un punto sobre la junta ya está en el cantón de delante (GEO-05).
+    pub fn crossed_junctions(&self, track: Track, from: Meters, to: Meters) -> Vec<JunctionId> {
+        let crossed = |p: Meters| match track {
+            Track::V1 => from < p && p <= to,
+            Track::V2 => to <= p && p < from,
+        };
+        let junctions = (0..=self.cantons.len())
+            .map(JunctionId)
+            .filter(|&j| self.junction_position(j).is_some_and(crossed));
+        match track {
+            Track::V1 => junctions.collect(),
+            Track::V2 => junctions.rev().collect(),
+        }
+    }
+
+    /// Los cantones que ocupa un tren entre su cola y su cabeza, en orden de marcha.
+    pub fn cantons_between(&self, track: Track, tail: Meters, head: Meters) -> Vec<CantonId> {
+        match (self.canton_at(track, tail), self.canton_at(track, head)) {
+            (Some(a), Some(b)) => {
+                let (low, high) = (a.0.min(b.0), a.0.max(b.0));
+                let ids = (low..=high).map(CantonId);
+                match track {
+                    Track::V1 => ids.collect(),
+                    Track::V2 => ids.rev().collect(),
+                }
+            }
+            (Some(c), None) | (None, Some(c)) => vec![c],
+            (None, None) => Vec::new(),
+        }
+    }
+
+    /// El código `ORI–DES` del tramo de un cantón.
+    fn section_code(&self, section: usize) -> String {
+        match (self.stations.get(section), self.stations.get(section + 1)) {
+            (Some(a), Some(b)) => format!("{}–{}", a.code, b.code),
+            _ => String::from("?"),
+        }
+    }
+
+    /// El nombre de un cantón: `ORI–DES Cii` (GEO-06).
+    pub fn canton_name(&self, c: CantonId) -> String {
+        self.canton(c).map_or_else(
+            || format!("C{}", c.0),
+            |canton| {
+                format!(
+                    "{} C{:02}",
+                    self.section_code(canton.section),
+                    canton.number
+                )
+            },
+        )
+    }
+
+    /// El nombre de un grupo de pantalla: `ORI–DES Gi`, desde 1 (GEO-06).
+    pub fn group_name(&self, section: usize, group: usize) -> String {
+        format!("{} G{}", self.section_code(section), group + 1)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::*;
+
+    /// La línea de la especificación, para los tests.
+    pub fn line() -> Line {
+        Line::madrid_sevilla().expect("la línea de la especificación es válida")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::line;
+    use super::*;
+
+    fn station(code: &'static str, pk: Meters) -> Station {
+        Station {
+            code,
+            name: code,
+            pk,
+        }
+    }
+
+    #[test]
+    fn geo_01_the_line_has_17_sections_between_18_stations() {
+        let line = line();
+        assert_eq!(line.stations().len(), 18);
+        assert_eq!(line.sections().len(), 17);
+        assert_eq!(line.length(), 571_100.0);
+        assert_eq!(line.terminus(Track::V1).map(|s| s.code), Some("SSJ"));
+        assert_eq!(line.terminus(Track::V2).map(|s| s.code), Some("MPA"));
+        assert_eq!(
+            (line.origin(Track::V1), line.origin(Track::V2)),
+            (0.0, 571_100.0)
+        );
+    }
+
+    #[test]
+    fn geo_01_rejects_a_line_without_two_increasing_stations() {
+        [
+            (vec![station("A", 0.0)], LineError::TooFewStations),
+            (
+                vec![
+                    station("A", 0.0),
+                    station("B", 5_000.0),
+                    station("C", 5_000.0),
+                ],
+                LineError::NotIncreasing("C"),
+            ),
+        ]
+        .into_iter()
+        .for_each(|(stations, error)| {
+            assert_eq!(Line::new("x", stations), Err(error.clone()), "{error}")
+        });
+    }
+
+    #[test]
+    fn geo_02_divides_each_section_into_cantons_of_two_and_a_half_kilometres() {
+        let line = line();
+        let first = &line.sections()[0];
+        assert_eq!(first.cantons.len(), 19, "MPA → ARJ, 48,7 km");
+        let last = &line.cantons()[first.cantons.end - 1];
+        assert!(
+            (last.length() - 3_700.0).abs() < 1e-6,
+            "el último absorbe 3,7 km"
+        );
+        assert_eq!(line.cantons().len(), 228);
+        line.cantons().iter().for_each(|c| {
+            assert!(
+                (1_250.0..=3_750.0).contains(&c.length()),
+                "{} mide {}",
+                line.canton_name(c.id),
+                c.length()
+            )
+        });
+    }
+
+    #[test]
+    fn geo_02_a_short_section_has_one_canton() {
+        assert_eq!(canton_count(900.0), 1);
+        assert_eq!(canton_count(3_700.0), 1);
+        assert_eq!(canton_count(3_800.0), 2);
+    }
+
+    #[test]
+    fn geo_03_groups_cantons_into_at_most_five_nearly_equal_groups() {
+        [
+            (36, vec![8, 7, 7, 7, 7]),
+            (18, vec![4, 4, 4, 3, 3]),
+            (4, vec![1, 1, 1, 1]),
+            (1, vec![1]),
+        ]
+        .into_iter()
+        .for_each(|(n, sizes)| assert_eq!(group_sizes(n), sizes, "{n} cantones"));
+        let line = line();
+        let vdp_lbz = &line.sections()[5];
+        assert_eq!(
+            vdp_lbz.groups.iter().map(|g| g.len()).collect::<Vec<_>>(),
+            vec![8, 7, 7, 7, 7]
+        );
+        assert_eq!(vdp_lbz.groups[0].start, vdp_lbz.cantons.start);
+        assert_eq!(vdp_lbz.groups[4].end, vdp_lbz.cantons.end);
+    }
+
+    #[test]
+    fn geo_04_numbers_the_cantons_from_0_to_227_by_increasing_pk() {
+        let line = line();
+        assert!(
+            line.cantons()
+                .iter()
+                .enumerate()
+                .all(|(i, c)| c.id == CantonId(i))
+        );
+        assert!(line.cantons().windows(2).all(|w| w[0].end == w[1].start));
+    }
+
+    #[test]
+    fn geo_05_a_boundary_belongs_to_the_canton_ahead_in_each_direction() {
+        let line = line();
+        [
+            (Track::V1, 0.0, Some(0)),
+            (Track::V1, 2_500.0, Some(1)),
+            (Track::V1, 2_499.9, Some(0)),
+            (Track::V1, 571_100.0, None),
+            (Track::V1, -1.0, None),
+            (Track::V2, 2_500.0, Some(0)),
+            (Track::V2, 2_500.1, Some(1)),
+            (Track::V2, 571_100.0, Some(227)),
+            (Track::V2, 0.0, None),
+        ]
+        .into_iter()
+        .for_each(|(track, p, canton)| {
+            assert_eq!(
+                line.canton_at(track, p),
+                canton.map(CantonId),
+                "{track:?} en {p}"
+            )
+        });
+    }
+
+    #[test]
+    fn geo_06_names_cantons_and_groups_within_their_section() {
+        let line = line();
+        let mtr_cor = &line.sections()[10];
+        assert_eq!(
+            line.canton_name(CantonId(mtr_cor.cantons.start + 1)),
+            "MTR–COR C02"
+        );
+        assert_eq!(line.canton_name(CantonId(0)), "MPA–ARJ C01");
+        assert_eq!(line.canton_name(CantonId(999)), "C999");
+        assert_eq!(line.group_name(10, 0), "MTR–COR G1");
+        assert_eq!(line.group_name(99, 0), "? G1");
+    }
+
+    #[test]
+    fn sen_01_the_signal_belongs_to_the_previous_canton_and_protects_the_next() {
+        let line = line();
+        let v1 = line.signal(Track::V1, CantonId(5));
+        assert_eq!(
+            v1.map(|s| (s.owner, s.position)),
+            Some((CantonId(4), 12_500.0))
+        );
+        let v2 = line.signal(Track::V2, CantonId(5));
+        assert_eq!(
+            v2.map(|s| (s.owner, s.position)),
+            Some((CantonId(6), 15_000.0))
+        );
+        assert_eq!(line.exit_signal(Track::V1, CantonId(4)), v1);
+        assert_eq!(line.exit_signal(Track::V2, CantonId(6)), v2);
+    }
+
+    #[test]
+    fn sen_03_the_last_canton_of_each_track_has_no_exit_signal() {
+        let line = line();
+        assert_eq!(line.exit_signal(Track::V1, CantonId(227)), None);
+        assert_eq!(line.exit_signal(Track::V2, CantonId(0)), None);
+        assert_eq!(line.signal(Track::V1, CantonId(0)), None);
+        assert_eq!(line.signal(Track::V2, CantonId(227)), None);
+    }
+
+    #[test]
+    fn com_02_each_junction_has_the_cantons_behind_and_ahead_in_the_direction_of_travel() {
+        let line = line();
+        [
+            (Track::V1, 0, (None, Some(0))),
+            (Track::V1, 5, (Some(4), Some(5))),
+            (Track::V1, 228, (Some(227), None)),
+            (Track::V2, 228, (None, Some(227))),
+            (Track::V2, 5, (Some(5), Some(4))),
+            (Track::V2, 0, (Some(0), None)),
+        ]
+        .into_iter()
+        .for_each(|(track, j, (behind, ahead))| {
+            assert_eq!(
+                line.junction_cantons(track, JunctionId(j)),
+                (behind.map(CantonId), ahead.map(CantonId)),
+                "{track:?} junta {j}"
+            )
+        });
+        assert_eq!(line.junction_position(JunctionId(228)), Some(571_100.0));
+        assert_eq!(line.junction_position(JunctionId(229)), None);
+    }
+
+    #[test]
+    fn com_02_lists_the_junctions_a_point_crosses_in_order() {
+        let line = line();
+        [
+            (Track::V1, 2_400.0, 5_000.0, vec![1, 2]),
+            (Track::V1, 2_500.0, 2_600.0, vec![]),
+            (Track::V1, 571_000.0, 571_200.0, vec![228]),
+            (Track::V2, 5_100.0, 2_500.0, vec![2, 1]),
+            (Track::V2, 2_500.0, 2_400.0, vec![]),
+            (Track::V2, 100.0, -5.0, vec![0]),
+        ]
+        .into_iter()
+        .for_each(|(track, from, to, junctions)| {
+            assert_eq!(
+                line.crossed_junctions(track, from, to),
+                junctions.into_iter().map(JunctionId).collect::<Vec<_>>(),
+                "{track:?} de {from} a {to}"
+            )
+        });
+    }
+
+    #[test]
+    fn lists_the_cantons_between_tail_and_head_in_order_of_travel() {
+        let line = line();
+        [
+            (Track::V1, 2_000.0, 3_000.0, vec![0, 1]),
+            (Track::V2, 3_000.0, 2_000.0, vec![1, 0]),
+            (Track::V1, -100.0, 200.0, vec![0]),
+            (Track::V1, -300.0, -100.0, vec![]),
+        ]
+        .into_iter()
+        .for_each(|(track, tail, head, cantons)| {
+            assert_eq!(
+                line.cantons_between(track, tail, head),
+                cantons.into_iter().map(CantonId).collect::<Vec<_>>(),
+                "{track:?} de {tail} a {head}"
+            )
+        });
+    }
+
+    #[test]
+    fn neighbours_stop_at_the_ends_of_the_line() {
+        let line = line();
+        assert_eq!(line.next(Track::V1, CantonId(227)), None);
+        assert_eq!(line.next(Track::V2, CantonId(0)), None);
+        assert_eq!(line.previous(Track::V1, CantonId(0)), None);
+        assert_eq!(line.previous(Track::V2, CantonId(227)), None);
+        assert_eq!(line.next(Track::V2, CantonId(10)), Some(CantonId(9)));
+        assert_eq!(
+            Track::ALL.map(|t| (t.index(), t.number(), t.direction())),
+            [(0, 1, 1.0), (1, 2, -1.0)]
+        );
+    }
+}

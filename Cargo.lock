@@ -3479,6 +3479,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "trainsim"
+version = "0.2.0"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
