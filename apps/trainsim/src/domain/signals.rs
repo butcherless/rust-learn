@@ -1,10 +1,13 @@
 //! Las señales como estado en la vía (COM-04): el enclavamiento las escribe y los trenes las ven
 //! a distancia de visibilidad (COM-05) o al cruzar sus imanes (COM-06).
 
+use serde::Serialize;
+
 use super::line::{CantonId, Track};
 
-/// El aspecto de una señal Ks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// El aspecto de una señal Ks; en el JSON, `hp0`, `ks2` o `ks1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Aspect {
     /// Parada.
     Hp0,

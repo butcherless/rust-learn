@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use trainsim::domain::line::{CantonId, Line, Track};
-use trainsim::domain::post::OperatorCommand;
+use trainsim::domain::post::{OperatorCommand, TrafficInterval};
 use trainsim::domain::radio::Order;
 use trainsim::domain::rolling_stock::TrainKind;
 use trainsim::domain::train::DrivingStatus;
@@ -62,12 +62,12 @@ fn imp_06_safety_properties_hold_with_automatic_traffic_and_lost_telemetry() {
         )
         .operator(OperatorCommand::SetTraffic {
             enabled: true,
-            minutes: 10,
+            interval: TrafficInterval::Ten,
         })
         .run(2.0 * 3_600.0)
         .operator(OperatorCommand::SetTraffic {
             enabled: false,
-            minutes: 10,
+            interval: TrafficInterval::Ten,
         });
         let dispatched = sim
             .history()

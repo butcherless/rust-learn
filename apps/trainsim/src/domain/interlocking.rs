@@ -20,7 +20,7 @@ use jiff::Timestamp;
 
 use super::line::{CantonId, JunctionId, Line, Track};
 use super::log::LogEntry;
-use super::rolling_stock::{Consist, TrainKind, consist};
+use super::rolling_stock::{Consist, Grade, TrainKind, consist};
 use super::signals::{Aspect, SignalState, Trackside};
 use super::train_id::{TrainNumber, label};
 use super::units::{Meters, Mps, format_km, mps};
@@ -58,13 +58,13 @@ pub enum Command {
     Dispatch {
         track: Track,
         kind: TrainKind,
-        grade: f64,
+        grade: Grade,
     },
     Insert {
         track: Track,
         canton: CantonId,
         kind: TrainKind,
-        grade: f64,
+        grade: Grade,
     },
     ToggleBlock {
         track: Track,
@@ -354,10 +354,11 @@ impl Interlocking {
                     None => out.push(Output::Log(LogEntry::warning(
                         now,
                         format!(
-                            "Describidor: ejes sin número en la junta del PK {}, vía {}",
-                            self.line
-                                .junction_position(junction)
-                                .map_or_else(|| String::from("?"), format_km),
+                            "Describidor: ejes sin número en la junta {}, vía {}",
+                            self.line.junction_position(junction).map_or_else(
+                                || junction.0.to_string(),
+                                |pk| format!("del PK {}", format_km(pk))
+                            ),
                             track.number()
                         ),
                     ))),
@@ -409,7 +410,7 @@ impl Interlocking {
         track: Track,
         canton: Option<CantonId>,
         kind: TrainKind,
-        grade: f64,
+        grade: Grade,
         now: Timestamp,
     ) -> (Interlocking, Vec<Output>) {
         let consist = consist(kind, grade);
@@ -655,7 +656,7 @@ mod tests {
     use super::*;
     use crate::domain::line::fixtures::line;
     use crate::domain::log::Level;
-    use crate::domain::rolling_stock::DEFAULT_GRADE;
+    use crate::domain::rolling_stock::Grade;
 
     fn now() -> Timestamp {
         Timestamp::UNIX_EPOCH
@@ -704,7 +705,7 @@ mod tests {
                 track,
                 canton: CantonId(canton),
                 kind,
-                grade: DEFAULT_GRADE,
+                grade: Grade::default(),
             },
         )
     }
@@ -859,7 +860,7 @@ mod tests {
             Command::Dispatch {
                 track: Track::V1,
                 kind: TrainKind::Intercity,
-                grade: DEFAULT_GRADE,
+                grade: Grade::default(),
             },
         );
         let Some(Output::Spawn(spec)) = out.first() else {
@@ -888,7 +889,7 @@ mod tests {
             Command::Dispatch {
                 track: Track::V2,
                 kind: TrainKind::Regional,
-                grade: DEFAULT_GRADE,
+                grade: Grade::default(),
             },
         );
         let Some(Output::Spawn(spec)) = out.first() else {
@@ -906,7 +907,7 @@ mod tests {
                 Command::Dispatch {
                     track: Track::V1,
                     kind: TrainKind::Coal,
-                    grade: DEFAULT_GRADE,
+                    grade: Grade::default(),
                 },
             )
         };

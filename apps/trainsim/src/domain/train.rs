@@ -418,10 +418,11 @@ impl Train {
                     .into_iter()
                     .map(rest),
             );
-            let station = line.terminus(train.track).map_or("?", |s| s.code);
-            step.calls.push(Call::Arrived { station });
-            step.notes
-                .push(format!("{} llega a {station}", train.label()));
+            if let Some(station) = line.terminus(train.track).map(|s| s.code) {
+                step.calls.push(Call::Arrived { station });
+                step.notes
+                    .push(format!("{} llega a {station}", train.label()));
+            }
             train.finished = true;
         }
         (train, step)
@@ -602,7 +603,7 @@ mod tests {
     use crate::domain::interlocking::{Command, Input, Interlocking, Output};
     use crate::domain::line::JunctionId;
     use crate::domain::line::fixtures::line;
-    use crate::domain::rolling_stock::{DEFAULT_GRADE, consist};
+    use crate::domain::rolling_stock::{Grade, consist};
     use crate::domain::signals::DARK;
     use jiff::Timestamp;
     use std::sync::Arc;
@@ -614,7 +615,7 @@ mod tests {
             number: TrainNumber(if track == Track::V1 { 101 } else { 102 }),
             kind,
             track,
-            consist: consist(kind, DEFAULT_GRADE),
+            consist: consist(kind, Grade::default()),
             head,
             speed: mps(speed_kmh),
         }
@@ -979,7 +980,7 @@ mod tests {
                 track: Track::V1,
                 canton: CantonId(3),
                 kind: TrainKind::Containers,
-                grade: DEFAULT_GRADE,
+                grade: Grade::default(),
             }),
             Timestamp::UNIX_EPOCH,
         );

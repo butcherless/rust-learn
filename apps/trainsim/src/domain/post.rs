@@ -6,23 +6,86 @@
 //! [`Post::handle`] es su función de transición (IMP-06).
 
 use std::collections::{BTreeMap, VecDeque};
+use std::fmt;
 
 use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use super::interlocking::Command;
 use super::line::{CantonId, Line, Track};
 use super::log::LogEntry;
 use super::radio::{Call, Order, OrderMessage, RETRY};
 use super::rng::SplitMix64;
-use super::rolling_stock::{DEFAULT_GRADE, GRADES, TrainKind};
+use super::rolling_stock::{Grade, TrainKind};
 use super::train_id::TrainNumber;
 use super::units::format_km;
 
 /// Entradas del registro que se guardan (IMP-07).
 pub const LOG_SIZE: usize = 150;
-/// Intervalos del tráfico automático, en minutos (TMP-07).
-pub const TRAFFIC_INTERVALS: [i64; 4] = [10, 20, 30, 60];
-pub const DEFAULT_TRAFFIC_MINUTES: i64 = 20;
+/// El intervalo del tráfico automático (TMP-07): en el JSON, sus minutos.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(into = "i64", try_from = "i64")]
+pub enum TrafficInterval {
+    Ten,
+    #[default]
+    Twenty,
+    Thirty,
+    Sixty,
+}
+
+impl TrafficInterval {
+    pub const ALL: [TrafficInterval; 4] = [
+        TrafficInterval::Ten,
+        TrafficInterval::Twenty,
+        TrafficInterval::Thirty,
+        TrafficInterval::Sixty,
+    ];
+
+    pub fn minutes(self) -> i64 {
+        match self {
+            TrafficInterval::Ten => 10,
+            TrafficInterval::Twenty => 20,
+            TrafficInterval::Thirty => 30,
+            TrafficInterval::Sixty => 60,
+        }
+    }
+
+    pub fn duration(self) -> SignedDuration {
+        SignedDuration::from_mins(self.minutes())
+    }
+}
+
+/// Un intervalo que no está entre los que se pueden elegir.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+#[error("el intervalo de {0} min no está entre los que se pueden elegir")]
+pub struct UnknownInterval(pub i64);
+
+impl TryFrom<i64> for TrafficInterval {
+    type Error = UnknownInterval;
+
+    fn try_from(minutes: i64) -> Result<TrafficInterval, UnknownInterval> {
+        TrafficInterval::ALL
+            .into_iter()
+            .find(|i| i.minutes() == minutes)
+            .ok_or(UnknownInterval(minutes))
+    }
+}
+
+impl From<TrafficInterval> for i64 {
+    fn from(interval: TrafficInterval) -> i64 {
+        interval.minutes()
+    }
+}
+
+/// `20 min`.
+impl fmt::Display for TrafficInterval {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} min", self.minutes())
+    }
+}
 
 /// Lo que el operador puede pedir (especificación, e).
 #[derive(Clone, Debug, PartialEq)]
@@ -49,11 +112,11 @@ pub enum OperatorCommand {
         order: Order,
     },
     SetGrade {
-        grade: f64,
+        grade: Grade,
     },
     SetTraffic {
         enabled: bool,
-        minutes: i64,
+        interval: TrafficInterval,
     },
 }
 
@@ -106,13 +169,13 @@ struct Pending {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Traffic {
     pub enabled: bool,
-    pub minutes: i64,
+    pub interval: TrafficInterval,
     pub next_at: Timestamp,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Post {
-    pub grade: f64,
+    pub grade: Grade,
     pub traffic: Traffic,
     rng: SplitMix64,
     next_seq: u64,
@@ -127,10 +190,10 @@ impl Post {
     /// `start`, si `traffic` lo activa.
     pub fn new(start: Timestamp, seed: u64, traffic: bool) -> Post {
         Post {
-            grade: DEFAULT_GRADE,
+            grade: Grade::default(),
             traffic: Traffic {
                 enabled: traffic,
-                minutes: DEFAULT_TRAFFIC_MINUTES,
+                interval: TrafficInterval::default(),
                 next_at: start,
             },
             rng: SplitMix64::new(seed),
@@ -256,41 +319,30 @@ impl Post {
                 }]
             }
             OperatorCommand::SetGrade { grade } => {
-                if GRADES.contains(&grade) {
-                    self.grade = grade;
-                    let text = format!(
-                        "Pendiente determinante: {} ‰; cambia la composición de los próximos mercancías",
-                        format_grade(grade)
-                    );
-                    self.record(LogEntry::info(now, text));
-                } else {
-                    let text = format!("Pendiente de {grade} ‰ rechazada");
-                    self.record(LogEntry::warning(now, text));
-                }
+                self.grade = grade;
+                let text = format!(
+                    "Pendiente determinante: {grade}; cambia la composición de los próximos mercancías"
+                );
+                self.record(LogEntry::info(now, text));
                 Vec::new()
             }
-            OperatorCommand::SetTraffic { enabled, minutes } => {
-                if TRAFFIC_INTERVALS.contains(&minutes) {
-                    let next_at = if enabled && !self.traffic.enabled {
-                        now
-                    } else {
-                        self.traffic.next_at
-                    };
-                    self.traffic = Traffic {
-                        enabled,
-                        minutes,
-                        next_at,
-                    };
-                    let text = if enabled {
-                        format!("Tráfico automático cada {minutes} min")
-                    } else {
-                        String::from("Tráfico automático desactivado")
-                    };
-                    self.record(LogEntry::info(now, text));
+            OperatorCommand::SetTraffic { enabled, interval } => {
+                let next_at = if enabled && !self.traffic.enabled {
+                    now
                 } else {
-                    let text = format!("Intervalo de {minutes} min rechazado");
-                    self.record(LogEntry::warning(now, text));
-                }
+                    self.traffic.next_at
+                };
+                self.traffic = Traffic {
+                    enabled,
+                    interval,
+                    next_at,
+                };
+                let text = if enabled {
+                    format!("Tráfico automático cada {interval}")
+                } else {
+                    String::from("Tráfico automático desactivado")
+                };
+                self.record(LogEntry::info(now, text));
                 Vec::new()
             }
         }
@@ -396,16 +448,11 @@ impl Post {
                 }));
             }
             self.traffic.next_at = now
-                .checked_add(SignedDuration::from_mins(self.traffic.minutes))
+                .checked_add(self.traffic.interval.duration())
                 .unwrap_or(now);
         }
         out
     }
-}
-
-/// Una pendiente en ‰ con coma decimal: `2,5`.
-pub fn format_grade(grade: f64) -> String {
-    format!("{grade}").replace('.', ",")
 }
 
 #[cfg(test)]
@@ -447,7 +494,9 @@ mod tests {
     fn operator_commands_for_the_interlocking_carry_the_grade() {
         let line = line();
         let (post, _) = post().handle(
-            PostInput::Operator(OperatorCommand::SetGrade { grade: 2.5 }),
+            PostInput::Operator(OperatorCommand::SetGrade {
+                grade: Grade::TwoAndHalf,
+            }),
             &line,
             t(0),
         );
@@ -465,7 +514,7 @@ mod tests {
             vec![PostOutput::Interlocking(Command::Dispatch {
                 track: Track::V2,
                 kind: TrainKind::Coal,
-                grade: 2.5
+                grade: Grade::TwoAndHalf
             })]
         );
         assert_eq!(
@@ -498,16 +547,6 @@ mod tests {
                 (post, all)
             });
         assert_eq!(outputs.len(), 3);
-        let (post, _) = Post::new(t(0), 1, false).handle(
-            PostInput::Operator(OperatorCommand::SetGrade { grade: 7.0 }),
-            &line,
-            t(0),
-        );
-        assert_eq!(
-            texts(&post),
-            vec![String::from("Pendiente de 7 ‰ rechazada")]
-        );
-        assert_eq!(post.grade, DEFAULT_GRADE);
     }
 
     #[test]
@@ -708,7 +747,7 @@ mod tests {
         let (post, _) = post.handle(
             PostInput::Operator(OperatorCommand::SetTraffic {
                 enabled: false,
-                minutes: 10,
+                interval: TrafficInterval::Ten,
             }),
             &line,
             t(60 * 21),
@@ -719,16 +758,7 @@ mod tests {
         let (post, _) = post.handle(
             PostInput::Operator(OperatorCommand::SetTraffic {
                 enabled: true,
-                minutes: 15,
-            }),
-            &line,
-            t(60 * 60),
-        );
-        assert_eq!(texts(&post)[0], "Intervalo de 15 min rechazado");
-        let (post, _) = post.handle(
-            PostInput::Operator(OperatorCommand::SetTraffic {
-                enabled: true,
-                minutes: 30,
+                interval: TrafficInterval::Thirty,
             }),
             &line,
             t(60 * 61),
@@ -739,7 +769,7 @@ mod tests {
             "al activarlo, expide enseguida"
         );
         assert_eq!(texts(&post)[0], "Tráfico automático cada 30 min");
-        assert_eq!(texts(&post)[2], "Tráfico automático desactivado");
+        assert_eq!(texts(&post)[1], "Tráfico automático desactivado");
     }
 
     #[test]
@@ -755,6 +785,18 @@ mod tests {
         });
         assert_eq!(post.log().count(), LOG_SIZE);
         assert_eq!(post.log().next().map(|e| e.text.as_str()), Some("199"));
-        assert_eq!(format_grade(12.5), "12,5");
+    }
+
+    #[test]
+    fn tmp_07_traffic_intervals_round_trip_through_their_minutes() {
+        TrafficInterval::ALL.into_iter().for_each(|i| {
+            assert_eq!(TrafficInterval::try_from(i.minutes()), Ok(i), "{i:?}");
+        });
+        assert_eq!(TrafficInterval::try_from(15), Err(UnknownInterval(15)));
+        assert_eq!(
+            UnknownInterval(15).to_string(),
+            "el intervalo de 15 min no está entre los que se pueden elegir"
+        );
+        assert_eq!(TrafficInterval::default().to_string(), "20 min");
     }
 }

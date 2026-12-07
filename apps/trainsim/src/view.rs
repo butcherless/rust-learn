@@ -9,18 +9,18 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::domain::interlocking::{CtcState, CtcTrack};
-use crate::domain::line::{CantonId, Line, STANDARD_CANTON, Track};
+use crate::domain::line::{CantonId, Line, STANDARD_CANTON, Station, Track};
 use crate::domain::log::Level;
-use crate::domain::post::{Post, TRAFFIC_INTERVALS, format_grade};
+use crate::domain::post::{Post, TrafficInterval};
 use crate::domain::rolling_stock::{
-    Body, GRADES, MAX_TRAIN_LENGTH, Traction, TrainKind, VECTRON_FORCE_N, VECTRON_MASS_T,
+    Body, Grade, MAX_TRAIN_LENGTH, Traction, TrainKind, VECTRON_FORCE_N, VECTRON_MASS_T,
     VECTRON_POWER_W, WagonLimit, acceleration, consist, time_to_vmax, trailing_load, wagon_count,
 };
 use crate::domain::signals::Aspect;
 use crate::domain::train_id::label;
 use crate::domain::units::{format_km, kmh};
 use crate::domain::world::World;
-use crate::runtime::clock::FACTORS;
+use crate::runtime::clock::TimeFactor;
 
 /// La edad a partir de la cual un tren se dibuja atenuado, en s (especificación, d).
 pub const STALE_S: f64 = 3.0;
@@ -45,7 +45,7 @@ pub struct Header {
     pub summary: String,
     pub utc: String,
     pub madrid: String,
-    pub factor: f64,
+    pub factor: TimeFactor,
     pub paused: bool,
 }
 
@@ -109,7 +109,7 @@ pub struct SignalMark {
     pub position: f64,
     /// Dónde cae en su grupo, en % de su longitud desde el PK más bajo.
     pub offset: f64,
-    pub aspect: &'static str,
+    pub aspect: Aspect,
     pub zs1: bool,
     pub name: String,
     /// Lo que se lee al pasar por encima: `señal de salida de …: Hp 0 + Zs 1`.
@@ -126,7 +126,7 @@ pub struct CantonTip {
     pub blocked: bool,
     pub labels: Vec<String>,
     /// El aspecto de su señal de salida, si la tiene.
-    pub aspect: Option<&'static str>,
+    pub aspect: Option<Aspect>,
     /// Ese aspecto como se lee, o `—` si el cantón no tiene señal de salida.
     pub signal: String,
     /// El cantón que protege esa señal: es lo que se envía para el Zs 1.
@@ -138,8 +138,8 @@ pub struct CantonTip {
 pub struct TrainRow {
     pub number: u32,
     pub label: String,
-    pub kind: &'static str,
-    pub track: u8,
+    pub kind: TrainKind,
+    pub track: Track,
     /// El cantón de su cabeza según el describidor: lo que sabe el CTC.
     pub canton: String,
     pub composition: String,
@@ -196,57 +196,32 @@ pub struct LoadRow {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct KindRef {
-    pub code: &'static str,
+    pub code: TrainKind,
     pub name: &'static str,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Settings {
-    pub grade: f64,
+    pub grade: Grade,
     pub grades: Vec<GradeRef>,
     pub traffic: bool,
-    pub minutes: i64,
-    pub intervals: Vec<i64>,
-    pub factors: Vec<f64>,
+    pub minutes: TrafficInterval,
+    pub intervals: Vec<TrafficInterval>,
+    pub factors: Vec<TimeFactor>,
     pub kinds: Vec<KindRef>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GradeRef {
-    pub value: f64,
+    pub value: Grade,
     pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LogRow {
     pub time: String,
-    pub level: &'static str,
+    pub level: Level,
     pub text: String,
-}
-
-/// El código de un tipo en el JSON.
-pub fn kind_code(kind: TrainKind) -> &'static str {
-    match kind {
-        TrainKind::Intercity => "intercity",
-        TrainKind::Alvia => "alvia",
-        TrainKind::Regional => "regional",
-        TrainKind::Tanks => "tanks",
-        TrainKind::Containers => "containers",
-        TrainKind::Coal => "coal",
-        TrainKind::Coils => "coils",
-    }
-}
-
-pub fn kind_from_code(code: &str) -> Option<TrainKind> {
-    TrainKind::ALL.into_iter().find(|&k| kind_code(k) == code)
-}
-
-fn aspect_code(aspect: Aspect) -> &'static str {
-    match aspect {
-        Aspect::Hp0 => "hp0",
-        Aspect::Ks2 => "ks2",
-        Aspect::Ks1 => "ks1",
-    }
 }
 
 /// El aspecto que se ve, con el Zs 1 si está encendido: `Hp 0 + Zs 1`.
@@ -256,14 +231,6 @@ fn aspect_text(ctc: &CtcTrack, protects: CantonId) -> String {
         format!("{aspect} + Zs 1")
     } else {
         aspect.to_string()
-    }
-}
-
-fn level_code(level: Level) -> &'static str {
-    match level {
-        Level::Info => "info",
-        Level::Warning => "warning",
-        Level::Error => "error",
     }
 }
 
@@ -292,19 +259,12 @@ fn clock_texts(now: Timestamp) -> (String, String) {
     (utc, madrid)
 }
 
-fn station_ref(line: &Line, index: usize) -> StationRef {
-    line.stations().get(index).map_or(
-        StationRef {
-            code: "?",
-            name: "?",
-            pk: String::new(),
-        },
-        |s| StationRef {
-            code: s.code,
-            name: s.name,
-            pk: format_km(s.pk),
-        },
-    )
+fn station_ref(s: &Station) -> StationRef {
+    StationRef {
+        code: s.code,
+        name: s.name,
+        pk: format_km(s.pk),
+    }
 }
 
 /// Las marcas de las señales de salida de unos cantones en una vía.
@@ -325,7 +285,7 @@ fn mark(
             } else {
                 0.0
             },
-            aspect: aspect_code(ctc.aspects[s.protects.0]),
+            aspect: ctc.aspects[s.protects.0],
             zs1: ctc.zs1[s.protects.0],
             text: format!("{name}: {}", aspect_text(ctc, s.protects)),
             name,
@@ -392,7 +352,7 @@ fn cell(
                     .collect(),
                 aspect: line
                     .exit_signal(track, canton.id)
-                    .map(|s| aspect_code(ctc.aspects[s.protects.0])),
+                    .map(|s| ctc.aspects[s.protects.0]),
                 signal: line
                     .exit_signal(track, canton.id)
                     .map_or_else(|| String::from("—"), |s| aspect_text(ctc, s.protects)),
@@ -434,14 +394,12 @@ fn cell(
 fn rows(line: &Line, ctc: &CtcState, labels: &BTreeMap<u32, String>) -> Vec<Row> {
     line.sections()
         .iter()
-        .map(|section| {
-            let (start, end) = (
-                line.stations().get(section.from).map_or(0.0, |s| s.pk),
-                line.stations().get(section.from + 1).map_or(0.0, |s| s.pk),
-            );
-            Row {
-                from: station_ref(line, section.from),
-                to: station_ref(line, section.from + 1),
+        .filter_map(|section| {
+            let (from, to) = line.section_stations(section.from)?;
+            let (start, end) = (from.pk, to.pk);
+            Some(Row {
+                from: station_ref(from),
+                to: station_ref(to),
                 start,
                 end,
                 groups: section
@@ -473,7 +431,7 @@ fn rows(line: &Line, ctc: &CtcState, labels: &BTreeMap<u32, String>) -> Vec<Row>
                         }
                     })
                     .collect(),
-            }
+            })
         })
         .collect()
 }
@@ -489,10 +447,9 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                     .canton_at(body.track, body.head)
                     .and_then(|c| line.canton(c))
                     .map_or(0, |c| c.section);
-                let (start, end) = (
-                    line.stations().get(row).map_or(0.0, |s| s.pk),
-                    line.stations().get(row + 1).map_or(0.0, |s| s.pk),
-                );
+                let (start, end) = line
+                    .section_stations(row)
+                    .map_or((0.0, 0.0), |(a, b)| (a.pk, b.pk));
                 let percent = |m: f64| {
                     if end > start {
                         ((m - start) / (end - start) * 100.0).clamp(0.0, 100.0)
@@ -518,8 +475,8 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
             TrainRow {
                 number: record.number.0,
                 label: record.label(),
-                kind: kind_code(record.kind),
-                track: record.track.number(),
+                kind: record.kind,
+                track: record.track,
                 canton: t
                     .head_canton
                     .map_or_else(String::new, |c| line.canton_name(c)),
@@ -538,15 +495,12 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
 fn sections(line: &Line) -> Vec<SectionRow> {
     line.sections()
         .iter()
-        .map(|section| {
+        .filter_map(|section| {
+            let (from, to) = line.section_stations(section.from)?;
             let cantons = &line.cantons()[section.cantons.clone()];
             let km = cantons.iter().map(|c| c.length()).sum::<f64>();
-            SectionRow {
-                name: format!(
-                    "{} → {}",
-                    station_ref(line, section.from).code,
-                    station_ref(line, section.from + 1).code
-                ),
+            Some(SectionRow {
+                name: format!("{} → {}", from.code, to.code),
                 km: format_km(km),
                 cantons: cantons.len(),
                 standard: format_km(STANDARD_CANTON),
@@ -559,12 +513,12 @@ fn sections(line: &Line) -> Vec<SectionRow> {
                     .map(|g| g.len().to_string())
                     .collect::<Vec<_>>()
                     .join(" + "),
-            }
+            })
         })
         .collect()
 }
 
-fn types(grade: f64) -> Vec<TypeRow> {
+fn types(grade: Grade) -> Vec<TypeRow> {
     TrainKind::ALL
         .into_iter()
         .map(|kind| {
@@ -586,7 +540,7 @@ fn types(grade: f64) -> Vec<TypeRow> {
         .collect()
 }
 
-fn loads(grade: f64) -> (Vec<LoadRow>, String) {
+fn loads(grade: Grade) -> (Vec<LoadRow>, String) {
     let load = trailing_load(grade);
     let rows = TrainKind::ALL
         .into_iter()
@@ -615,10 +569,10 @@ fn loads(grade: f64) -> (Vec<LoadRow>, String) {
         })
         .collect();
     let note = format!(
-        "Carga remolcada máxima de una Vectron AC ({:.0} kN, {:.0} kW) en {} ‰: arrancar {:.0} t, mantener 100 km/h {:.0} t. Enganche de tornillo 450 kN: no limita con una sola locomotora. Longitud máxima del tren {:.0} m.",
+        "Carga remolcada máxima de una Vectron AC ({:.0} kN, {:.0} kW) en {}: arrancar {:.0} t, mantener 100 km/h {:.0} t. Enganche de tornillo 450 kN: no limita con una sola locomotora. Longitud máxima del tren {:.0} m.",
         VECTRON_FORCE_N / 1000.0,
         VECTRON_POWER_W / 1000.0,
-        format_grade(grade),
+        grade,
         load.starting_t - VECTRON_MASS_T,
         load.sustaining_t - VECTRON_MASS_T,
         MAX_TRAIN_LENGTH
@@ -633,7 +587,7 @@ pub fn panel(
     world: &World,
     post: &Post,
     now: Timestamp,
-    factor: f64,
+    factor: TimeFactor,
     paused: bool,
 ) -> Panel {
     let labels: BTreeMap<u32, String> = ctc
@@ -691,21 +645,21 @@ pub fn panel(
         load_note,
         settings: Settings {
             grade: post.grade,
-            grades: GRADES
-                .iter()
-                .map(|&g| GradeRef {
+            grades: Grade::ALL
+                .into_iter()
+                .map(|g| GradeRef {
                     value: g,
-                    text: format!("{} ‰", format_grade(g)),
+                    text: g.to_string(),
                 })
                 .collect(),
             traffic: post.traffic.enabled,
-            minutes: post.traffic.minutes,
-            intervals: TRAFFIC_INTERVALS.to_vec(),
-            factors: FACTORS.to_vec(),
+            minutes: post.traffic.interval,
+            intervals: TrafficInterval::ALL.to_vec(),
+            factors: TimeFactor::ALL.to_vec(),
             kinds: TrainKind::ALL
                 .into_iter()
                 .map(|k| KindRef {
-                    code: kind_code(k),
+                    code: k,
                     name: k.spec().name,
                 })
                 .collect(),
@@ -714,7 +668,7 @@ pub fn panel(
             .log()
             .map(|e| LogRow {
                 time: e.at.strftime("%H:%M:%S").to_string(),
-                level: level_code(e.level),
+                level: e.level,
                 text: e.text.clone(),
             })
             .collect(),
@@ -745,7 +699,7 @@ mod tests {
             sim.world(),
             sim.post(),
             sim.now(),
-            1.0,
+            TimeFactor::One,
             false,
         )
     }
@@ -808,7 +762,7 @@ mod tests {
 
     #[test]
     fn on_a_flat_grade_the_start_limits_the_load() {
-        let (rows, note) = loads(0.0);
+        let (rows, note) = loads(Grade::Flat);
         assert!(rows.iter().any(|r| r.limit == "arrancar"), "{rows:?}");
         assert!(note.contains("en 0 ‰"));
     }
@@ -836,14 +790,14 @@ mod tests {
         assert_eq!(v1.labels, vec![String::from("IC 101")]);
         assert_eq!(
             v1.signal.as_ref().map(|s| (s.protects, s.aspect)),
-            Some((4, "ks1"))
+            Some((4, Aspect::Ks1))
         );
         let protecting = v1
             .marks
             .iter()
             .find(|m| m.protects == 2)
             .expect("señal intermedia");
-        assert_eq!(protecting.aspect, "hp0");
+        assert_eq!(protecting.aspect, Aspect::Hp0);
         assert_eq!(v1.cantons[2].labels, vec![String::from("IC 101")]);
         assert_eq!(
             (v1.cantons[1].protects, v1.cantons[1].zs1),
@@ -874,7 +828,7 @@ mod tests {
         assert_eq!(p.indicators.hp0, 2);
         let train = &p.trains[0];
         assert_eq!(train.label, "IC 101");
-        assert_eq!(train.kind, "intercity");
+        assert_eq!(train.kind, TrainKind::Intercity);
         assert_eq!(train.canton, "MPA–ARJ C03");
         assert_eq!(train.mass, "604 t");
         let sim_layer = train.sim.as_ref().expect("hay instrumentación");
@@ -889,7 +843,7 @@ mod tests {
         assert!(!sim_layer.stale);
         assert_eq!(
             p.log.iter().map(|l| l.level).collect::<Vec<_>>(),
-            vec!["info", "warning", "info"]
+            vec![Level::Info, Level::Warning, Level::Info]
         );
     }
 
@@ -913,7 +867,7 @@ mod tests {
             sim.world(),
             sim.post(),
             later,
-            10.0,
+            TimeFactor::Ten,
             true,
         );
         let train = &p.trains[0];
@@ -928,17 +882,37 @@ mod tests {
     }
 
     #[test]
-    fn codes_round_trip() {
-        TrainKind::ALL
-            .into_iter()
-            .for_each(|k| assert_eq!(kind_from_code(kind_code(k)), Some(k)));
-        assert_eq!(kind_from_code("tren"), None);
-        assert_eq!(
-            [Level::Info, Level::Warning, Level::Error].map(level_code),
-            ["info", "warning", "error"]
-        );
+    fn imp_11_the_codes_of_the_panel_json() {
+        let json = |value: serde_json::Value| value.to_string();
+        [
+            (
+                serde_json::to_value(TrainKind::ALL),
+                r#"["intercity","alvia","regional","tanks","containers","coal","coils"]"#,
+            ),
+            (
+                serde_json::to_value([Aspect::Hp0, Aspect::Ks2, Aspect::Ks1]),
+                r#"["hp0","ks2","ks1"]"#,
+            ),
+            (
+                serde_json::to_value([Level::Info, Level::Warning, Level::Error]),
+                r#"["info","warning","error"]"#,
+            ),
+            (serde_json::to_value(Track::ALL), "[1,2]"),
+            (
+                serde_json::to_value(Grade::ALL),
+                "[0.0,2.5,5.0,10.0,12.5,15.0]",
+            ),
+            (serde_json::to_value(TrafficInterval::ALL), "[10,20,30,60]"),
+            (
+                serde_json::to_value(TimeFactor::ALL),
+                "[1.0,2.0,5.0,10.0,50.0]",
+            ),
+        ]
+        .into_iter()
+        .for_each(|(value, expected)| {
+            assert_eq!(value.map(json).ok().as_deref(), Some(expected));
+        });
         assert_eq!(duration(307.4), "5 min 07 s");
         assert_eq!(meters(332.48), "332,5 m");
-        assert_eq!(station_ref(&line(), 99).code, "?");
     }
 }

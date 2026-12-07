@@ -10,6 +10,11 @@
 //! - [`acceleration`] es la tracción de viajeros o de la Vectron, y [`time_to_vmax`] el arranque
 //!   hasta la velocidad máxima.
 
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+
 use super::units::{G, Meters, Mps, format_km, kmh, mps};
 
 /// La velocidad máxima de la línea, que solo tiene PZB (PZB-09).
@@ -18,10 +23,72 @@ pub const LINE_VMAX_KMH: f64 = 160.0;
 /// La longitud máxima de un tren (límite D).
 pub const MAX_TRAIN_LENGTH: Meters = 740.0;
 
-/// Las pendientes determinantes que se pueden elegir, en ‰; por defecto, 5.
-pub const GRADES: [f64; 6] = [0.0, 2.5, 5.0, 10.0, 12.5, 15.0];
+/// La pendiente determinante que se puede elegir (especificación, «Carga remolcada máxima»): en
+/// el JSON, su valor en ‰.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(into = "f64", try_from = "f64")]
+pub enum Grade {
+    Flat,
+    TwoAndHalf,
+    #[default]
+    Five,
+    Ten,
+    TwelveAndHalf,
+    Fifteen,
+}
 
-pub const DEFAULT_GRADE: f64 = 5.0;
+impl Grade {
+    pub const ALL: [Grade; 6] = [
+        Grade::Flat,
+        Grade::TwoAndHalf,
+        Grade::Five,
+        Grade::Ten,
+        Grade::TwelveAndHalf,
+        Grade::Fifteen,
+    ];
+
+    pub fn per_mille(self) -> f64 {
+        match self {
+            Grade::Flat => 0.0,
+            Grade::TwoAndHalf => 2.5,
+            Grade::Five => 5.0,
+            Grade::Ten => 10.0,
+            Grade::TwelveAndHalf => 12.5,
+            Grade::Fifteen => 15.0,
+        }
+    }
+}
+
+/// Una pendiente que no está entre las que se pueden elegir.
+#[derive(Clone, Copy, Debug, Error, PartialEq)]
+#[error("la pendiente de {0} ‰ no está entre las que se pueden elegir")]
+pub struct UnknownGrade(pub f64);
+
+impl TryFrom<f64> for Grade {
+    type Error = UnknownGrade;
+
+    fn try_from(per_mille: f64) -> Result<Grade, UnknownGrade> {
+        Grade::ALL
+            .into_iter()
+            .find(|g| g.per_mille() == per_mille)
+            .ok_or(UnknownGrade(per_mille))
+    }
+}
+
+impl From<Grade> for f64 {
+    fn from(grade: Grade) -> f64 {
+        grade.per_mille()
+    }
+}
+
+/// `2,5 ‰`.
+impl fmt::Display for Grade {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ‰", format!("{}", self.per_mille()).replace('.', ","))
+    }
+}
 
 /// La Vectron AC de los mercancías.
 pub const VECTRON_LENGTH: Meters = 18.98;
@@ -115,7 +182,9 @@ impl Zugart {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// El tipo de tren; en el JSON, su código en minúsculas: `intercity`, `tanks`…
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum TrainKind {
     Intercity,
     Alvia,
@@ -344,8 +413,8 @@ impl TrailingLoad {
     }
 }
 
-pub fn trailing_load(grade: f64) -> TrailingLoad {
-    let i = grade / 1000.0;
+pub fn trailing_load(grade: Grade) -> TrailingLoad {
+    let i = grade.per_mille() / 1000.0;
     let starting_kg = VECTRON_FORCE_N / (G * (i + 0.004) + ROTATING_MASS * 0.02);
     let v = mps(SUSTAINED_KMH);
     let sustaining_kg = vectron_force(v) / (G * (i + running_resistance(SUSTAINED_KMH) / 1000.0));
@@ -366,7 +435,7 @@ pub enum WagonLimit {
 
 /// Cuántos vagones lleva un mercancías: `min(⌊carga / masa⌋, ⌊(740 − 18,98) / longitud⌋)`, al
 /// menos 1 (TRN-04), y qué lo limita.
-pub fn wagon_count(wagon: &Wagon, grade: f64) -> (u32, WagonLimit) {
+pub fn wagon_count(wagon: &Wagon, grade: Grade) -> (u32, WagonLimit) {
     let by_load = (trailing_load(grade).max_t() / wagon.mass_t)
         .floor()
         .max(0.0) as u32;
@@ -402,7 +471,7 @@ impl Consist {
 }
 
 /// Compone un tren del tipo `kind` con la pendiente determinante vigente (TRN-04).
-pub fn consist(kind: TrainKind, grade: f64) -> Consist {
+pub fn consist(kind: TrainKind, grade: Grade) -> Consist {
     match kind.spec().body {
         Body::Fixed {
             description,
@@ -478,8 +547,25 @@ mod tests {
     }
 
     #[test]
+    fn grades_round_trip_through_their_value_in_per_mille() {
+        Grade::ALL.into_iter().for_each(|g| {
+            assert_eq!(Grade::try_from(g.per_mille()), Ok(g), "{g:?}");
+        });
+        assert_eq!(Grade::try_from(7.0), Err(UnknownGrade(7.0)));
+        assert_eq!(
+            UnknownGrade(7.0).to_string(),
+            "la pendiente de 7 ‰ no está entre las que se pueden elegir"
+        );
+        assert_eq!(
+            Grade::ALL.map(|g| g.to_string()),
+            ["0 ‰", "2,5 ‰", "5 ‰", "10 ‰", "12,5 ‰", "15 ‰"]
+        );
+        assert_eq!(Grade::default(), Grade::Five);
+    }
+
+    #[test]
     fn the_maximum_trailing_load_of_a_vectron_on_5_per_mille() {
-        let load = trailing_load(DEFAULT_GRADE);
+        let load = trailing_load(Grade::default());
         // La captura: arrancar 2836 t y mantener 100 km/h 2303 t de carga remolcada.
         assert!(
             close(load.starting_t - VECTRON_MASS_T, 2_836.0, 1.0),
@@ -512,11 +598,11 @@ mod tests {
                 panic!("{kind:?} no es un mercancías");
             };
             assert_eq!(
-                wagon_count(&wagon, DEFAULT_GRADE),
+                wagon_count(&wagon, Grade::default()),
                 (wagons, limit),
                 "{kind:?}"
             );
-            let c = consist(kind, DEFAULT_GRADE);
+            let c = consist(kind, Grade::default());
             assert_eq!(c.wagons, wagons, "{kind:?}");
             assert!(close(c.length, length, 0.05), "{kind:?}: {}", c.length);
             assert_eq!(c.mass_t, Some(mass), "{kind:?}");
@@ -529,27 +615,27 @@ mod tests {
         let Body::Wagons(coal) = TrainKind::Coal.spec().body else {
             panic!("el carbón es un mercancías");
         };
-        let counts: Vec<u32> = GRADES.iter().map(|&g| wagon_count(&coal, g).0).collect();
+        let counts: Vec<u32> = Grade::ALL.map(|g| wagon_count(&coal, g).0).to_vec();
         assert!(counts.windows(2).all(|w| w[0] >= w[1]), "{counts:?}");
         let heavy = Wagon {
             mass_t: 10_000.0,
             ..coal
         };
-        assert_eq!(wagon_count(&heavy, 15.0), (1, WagonLimit::Load));
+        assert_eq!(wagon_count(&heavy, Grade::Fifteen), (1, WagonLimit::Load));
     }
 
     #[test]
     fn passenger_consists_are_fixed() {
-        let ic = consist(TrainKind::Intercity, DEFAULT_GRADE);
+        let ic = consist(TrainKind::Intercity, Grade::default());
         assert_eq!(
             ic.summary(),
             "BR 101 (19,10 m) + 11 coches de 26,40 m, 309,5 m, 604 t"
         );
         assert_eq!(ic.axles, 48);
-        let re = consist(TrainKind::Regional, 15.0);
+        let re = consist(TrainKind::Regional, Grade::Fifteen);
         assert_eq!(re.summary(), "Stadler FLIRT 160, 4 coches, 80,7 m");
         assert_eq!(
-            consist(TrainKind::Coal, DEFAULT_GRADE).summary(),
+            consist(TrainKind::Coal, Grade::default()).summary(),
             "Vectron AC + 25 tolvas Falns, 332,5 m, 2337 t"
         );
     }
@@ -599,7 +685,7 @@ mod tests {
     #[test]
     fn passenger_traction_is_constant_up_to_the_base_speed() {
         let ic = TrainKind::Intercity.spec();
-        let c = consist(TrainKind::Intercity, DEFAULT_GRADE);
+        let c = consist(TrainKind::Intercity, Grade::default());
         assert_eq!(acceleration(&ic, &c, 0.0), 0.45);
         assert_eq!(acceleration(&ic, &c, mps(77.0)), 0.45);
         assert!(close(acceleration(&ic, &c, mps(154.0)), 0.225, 1e-9));
@@ -608,7 +694,7 @@ mod tests {
     #[test]
     fn freight_traction_falls_with_speed_and_is_never_negative() {
         let coal = TrainKind::Coal.spec();
-        let c = consist(TrainKind::Coal, DEFAULT_GRADE);
+        let c = consist(TrainKind::Coal, Grade::default());
         let start = acceleration(&coal, &c, 0.0);
         assert!(close(start, 0.11, 0.01), "{start}");
         assert!(acceleration(&coal, &c, mps(100.0)) < start);
@@ -630,13 +716,13 @@ mod tests {
         ]
         .into_iter()
         .for_each(|(kind, seconds)| {
-            let t = time_to_vmax(&kind.spec(), &consist(kind, DEFAULT_GRADE));
+            let t = time_to_vmax(&kind.spec(), &consist(kind, Grade::default()));
             assert!(t.is_some_and(|t| close(t, seconds, 2.0)), "{kind:?}: {t:?}")
         });
         let coal = TrainKind::Coal.spec();
         let heavy = Consist {
             mass_t: Some(100_000.0),
-            ..consist(TrainKind::Coal, DEFAULT_GRADE)
+            ..consist(TrainKind::Coal, Grade::default())
         };
         assert_eq!(time_to_vmax(&coal, &heavy), None);
     }

@@ -3,26 +3,107 @@
 //! `tokio::time::pause` y `advance`. Al cambiar el factor o pausar, t₀ se reancla y la hora no
 //! salta. Todos los actores comparten el mismo reloj.
 
+use std::fmt;
+use std::str::FromStr;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-/// Los factores de tiempo que se pueden elegir (×1 es tiempo real).
-pub const FACTORS: [f64; 5] = [1.0, 2.0, 5.0, 10.0, 50.0];
+/// El factor de tiempo que se puede elegir (TMP-06); ×1 es tiempo real. En el JSON y en la línea
+/// de órdenes, su número.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(into = "f64", try_from = "f64")]
+pub enum TimeFactor {
+    #[default]
+    One,
+    Two,
+    Five,
+    Ten,
+    Fifty,
+}
+
+impl TimeFactor {
+    pub const ALL: [TimeFactor; 5] = [
+        TimeFactor::One,
+        TimeFactor::Two,
+        TimeFactor::Five,
+        TimeFactor::Ten,
+        TimeFactor::Fifty,
+    ];
+
+    pub fn value(self) -> f64 {
+        match self {
+            TimeFactor::One => 1.0,
+            TimeFactor::Two => 2.0,
+            TimeFactor::Five => 5.0,
+            TimeFactor::Ten => 10.0,
+            TimeFactor::Fifty => 50.0,
+        }
+    }
+}
+
+/// Un factor que no está entre los que se pueden elegir.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+#[error("el factor de tiempo «{0}» no es 1, 2, 5, 10 ni 50")]
+pub struct UnknownFactor(pub String);
+
+impl TryFrom<f64> for TimeFactor {
+    type Error = UnknownFactor;
+
+    fn try_from(value: f64) -> Result<TimeFactor, UnknownFactor> {
+        TimeFactor::ALL
+            .into_iter()
+            .find(|f| f.value() == value)
+            .ok_or_else(|| UnknownFactor(value.to_string()))
+    }
+}
+
+impl From<TimeFactor> for f64 {
+    fn from(factor: TimeFactor) -> f64 {
+        factor.value()
+    }
+}
+
+/// Lee el número de la línea de órdenes: `10`.
+impl FromStr for TimeFactor {
+    type Err = UnknownFactor;
+
+    fn from_str(text: &str) -> Result<TimeFactor, UnknownFactor> {
+        text.parse::<f64>()
+            .ok()
+            .and_then(|value| TimeFactor::try_from(value).ok())
+            .ok_or_else(|| UnknownFactor(text.to_string()))
+    }
+}
+
+/// `×10`.
+impl fmt::Display for TimeFactor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "×{}", self.value())
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Anchor {
     real: Instant,
     sim: Timestamp,
-    factor: f64,
+    factor: TimeFactor,
     paused: bool,
 }
 
 impl Anchor {
     fn speed(&self) -> f64 {
-        if self.paused { 0.0 } else { self.factor }
+        if self.paused {
+            0.0
+        } else {
+            self.factor.value()
+        }
     }
 
     fn at(&self, real: Instant) -> Timestamp {
@@ -47,7 +128,7 @@ pub struct ClockControl {
 }
 
 /// Un reloj que empieza en `start` con el factor `factor`.
-pub fn clock(start: Timestamp, factor: f64) -> (ClockControl, Clock) {
+pub fn clock(start: Timestamp, factor: TimeFactor) -> (ClockControl, Clock) {
     let (tx, rx) = watch::channel(Anchor {
         real: Instant::now(),
         sim: start,
@@ -62,7 +143,7 @@ impl Clock {
         self.rx.borrow().at(Instant::now())
     }
 
-    pub fn factor(&self) -> f64 {
+    pub fn factor(&self) -> TimeFactor {
         self.rx.borrow().factor
     }
 
@@ -112,7 +193,7 @@ impl ClockControl {
         });
     }
 
-    pub fn set_factor(&self, factor: f64) {
+    pub fn set_factor(&self, factor: TimeFactor) {
         self.rebase(|anchor| anchor.factor = factor);
     }
 
@@ -133,14 +214,34 @@ mod tests {
         clock.now().duration_since(start()).as_secs_f64()
     }
 
+    #[test]
+    fn tmp_06_time_factors_parse_from_their_number() {
+        TimeFactor::ALL.into_iter().for_each(|f| {
+            assert_eq!(f.value().to_string().parse(), Ok(f), "{f:?}");
+            assert_eq!(TimeFactor::try_from(f.value()), Ok(f), "{f:?}");
+        });
+        ["3", "diez", ""].into_iter().for_each(|text| {
+            assert_eq!(
+                text.parse::<TimeFactor>(),
+                Err(UnknownFactor(text.to_string())),
+                "{text}"
+            );
+        });
+        assert_eq!(
+            UnknownFactor(String::from("3")).to_string(),
+            "el factor de tiempo «3» no es 1, 2, 5, 10 ni 50"
+        );
+        assert_eq!(TimeFactor::Fifty.to_string(), "×50");
+    }
+
     #[tokio::test(start_paused = true)]
     async fn imp_02_simulated_time_runs_at_the_factor_and_never_jumps() {
-        let (control, mut clock) = clock(start(), 1.0);
+        let (control, mut clock) = clock(start(), TimeFactor::One);
         tokio::time::advance(Duration::from_secs(10)).await;
         assert!((secs(&clock) - 10.0).abs() < 1e-6);
-        control.set_factor(10.0);
+        control.set_factor(TimeFactor::Ten);
         assert!((secs(&clock) - 10.0).abs() < 1e-6, "no salta al cambiar");
-        assert_eq!(clock.factor(), 10.0);
+        assert_eq!(clock.factor(), TimeFactor::Ten);
         tokio::time::advance(Duration::from_secs(1)).await;
         assert!((secs(&clock) - 20.0).abs() < 1e-6);
         control.set_paused(true);
@@ -161,7 +262,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn imp_03_a_paused_sleeper_wakes_when_the_clock_resumes() {
-        let (control, mut clock) = clock(start(), 1.0);
+        let (control, mut clock) = clock(start(), TimeFactor::One);
         control.set_paused(true);
         let sleeper = tokio::spawn(async move {
             clock.sleep(Duration::from_secs(1)).await;

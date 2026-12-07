@@ -19,6 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
+use thiserror::Error;
 use tokio::sync::{mpsc, watch};
 
 use crate::domain::interlocking::{
@@ -32,7 +33,7 @@ use crate::domain::signals::Trackside;
 use crate::domain::train::{Body, DriverParams, Train};
 use crate::domain::train_id::TrainNumber;
 use crate::domain::world::World;
-use clock::{Clock, ClockControl};
+use clock::{Clock, ClockControl, TimeFactor};
 
 /// El periodo del bucle de control del tren, en tiempo simulado (TMP-02, IMP-03).
 pub const TRAIN_PERIOD: Duration = Duration::from_millis(200);
@@ -52,7 +53,7 @@ pub const QUEUE_ALARM: usize = 1_000;
 pub struct Config {
     pub line: Arc<Line>,
     pub start: Timestamp,
-    pub factor: f64,
+    pub factor: TimeFactor,
     pub seed: u64,
     pub traffic: bool,
     pub params: DriverParams,
@@ -103,15 +104,22 @@ pub struct Handles {
     pub line: Arc<Line>,
 }
 
+/// El puesto ya no existe: la simulación ha terminado.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+#[error("la simulación ha terminado")]
+pub struct Stopped;
+
 impl Handles {
-    /// Envía una orden del operador al puesto; `false` si el puesto ya no existe.
-    pub fn command(&self, command: OperatorCommand) -> bool {
-        self.post.send(PostInput::Operator(command)).is_ok()
+    /// Envía una orden del operador al puesto.
+    pub fn command(&self, command: OperatorCommand) -> Result<(), Stopped> {
+        self.post
+            .send(PostInput::Operator(command))
+            .map_err(|_| Stopped)
     }
 
     /// Anota en el registro algo que no viene de un actor, como un cambio del factor de tiempo.
-    pub fn note(&self, entry: LogEntry) -> bool {
-        self.post.send(PostInput::Log(entry)).is_ok()
+    pub fn note(&self, entry: LogEntry) -> Result<(), Stopped> {
+        self.post.send(PostInput::Log(entry)).map_err(|_| Stopped)
     }
 
     pub fn now(&self) -> Timestamp {
@@ -512,7 +520,7 @@ mod tests {
         Config {
             line: Arc::new(Line::new("corta", stations).expect("línea válida")),
             start: "2026-12-07T05:00:00Z".parse().expect("hora válida"),
-            factor: 1.0,
+            factor: TimeFactor::One,
             seed: 3,
             traffic,
             params: DriverParams::default(),
@@ -536,10 +544,13 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn imp_06_the_actors_run_a_train_across_the_line() {
         let handles = start(config(false));
-        assert!(handles.command(OperatorCommand::Dispatch {
-            track: Track::V1,
-            kind: TrainKind::Regional,
-        }));
+        assert_eq!(
+            handles.command(OperatorCommand::Dispatch {
+                track: Track::V1,
+                kind: TrainKind::Regional,
+            }),
+            Ok(())
+        );
         wait(150).await;
         let ctc = Arc::clone(&handles.watches.ctc.borrow());
         assert_eq!(ctc.trains.len(), 1);
@@ -547,7 +558,7 @@ mod tests {
         let world = Arc::clone(&handles.watches.world.borrow());
         let body = world.bodies().next().expect("el tren está en el mundo");
         assert!(body.v > 0.0);
-        assert!(handles.note(LogEntry::info(handles.now(), "nota")));
+        assert_eq!(handles.note(LogEntry::info(handles.now(), "nota")), Ok(()));
         wait(3_600).await;
         let log = log(&handles);
         assert!(
@@ -562,19 +573,25 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn com_08_radio_orders_go_through_the_actors_with_their_latency() {
         let handles = start(config(false));
-        handles.command(OperatorCommand::Dispatch {
-            track: Track::V2,
-            kind: TrainKind::Intercity,
-        });
+        handles
+            .command(OperatorCommand::Dispatch {
+                track: Track::V2,
+                kind: TrainKind::Intercity,
+            })
+            .expect("el puesto existe");
         wait(30).await;
-        handles.command(OperatorCommand::Radio {
-            number: TrainNumber(102),
-            order: Order::Stop,
-        });
-        handles.command(OperatorCommand::Radio {
-            number: TrainNumber(500),
-            order: Order::Stop,
-        });
+        handles
+            .command(OperatorCommand::Radio {
+                number: TrainNumber(102),
+                order: Order::Stop,
+            })
+            .expect("el puesto existe");
+        handles
+            .command(OperatorCommand::Radio {
+                number: TrainNumber(500),
+                order: Order::Stop,
+            })
+            .expect("el puesto existe");
         wait(120).await;
         let log = log(&handles);
         assert!(
@@ -587,11 +604,13 @@ mod tests {
         );
         let world = Arc::clone(&handles.watches.world.borrow());
         assert_eq!(world.bodies().next().map(|b| b.v), Some(0.0));
-        handles.clock.set_factor(10.0);
-        handles.command(OperatorCommand::Radio {
-            number: TrainNumber(102),
-            order: Order::Withdraw,
-        });
+        handles.clock.set_factor(TimeFactor::Ten);
+        handles
+            .command(OperatorCommand::Radio {
+                number: TrainNumber(102),
+                order: Order::Withdraw,
+            })
+            .expect("el puesto existe");
         wait(5).await;
         let log = self::log(&handles);
         assert!(
@@ -621,8 +640,10 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn imp_04_a_deep_control_queue_raises_one_alarm() {
-        let (control, clock) =
-            clock::clock("2026-12-07T05:00:00Z".parse().expect("hora válida"), 1.0);
+        let (control, clock) = clock::clock(
+            "2026-12-07T05:00:00Z".parse().expect("hora válida"),
+            clock::TimeFactor::One,
+        );
         let (post, mut rx) = mpsc::unbounded_channel();
         let mut raised = false;
         queue_alarm(QUEUE_ALARM + 1, &mut raised, "prueba", &clock, &post);

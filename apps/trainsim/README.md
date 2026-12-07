@@ -87,8 +87,9 @@ La página usa tres rutas, que también sirven para guiones:
 
 - `GET /eventos`: el panel en JSON cada 250 ms (Server-Sent Events).
 - `GET /estado`: el panel en JSON una vez.
-- `POST /ordenes`: una orden en JSON. Responde 204 si la acepta, 400 con el motivo si un código no
-  existe, 422 si el JSON no es una orden y 503 si la simulación ha terminado.
+- `POST /ordenes`: una orden en JSON. Responde 204 si la acepta, 422 con el motivo si no es una
+  orden o si una vía, un tipo, un mensaje, una pendiente, un intervalo o un factor no existen, 400
+  si no es JSON y 503 si la simulación ha terminado.
 
 ```bash
 curl -X POST localhost:8080/ordenes -H 'content-type: application/json' \
@@ -108,5 +109,4 @@ curl -X POST localhost:8080/ordenes -H 'content-type: application/json' \
 | `pausa` | `activa` |
 
 Los tipos son `intercity`, `alvia`, `regional`, `tanks`, `containers`, `coal` y `coils`. El puesto
-anota en el registro las órdenes que no puede cumplir (un cantón ocupado, una pendiente que no
-existe).
+anota en el registro las órdenes que no puede cumplir, como insertar en un cantón ocupado.

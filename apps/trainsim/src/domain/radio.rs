@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::{SignedDuration, Timestamp};
+use serde::Deserialize;
 
 use super::line::CantonId;
 use super::pzb::ForcedCause;
@@ -22,12 +23,17 @@ pub const LATENCY: SignedDuration = SignedDuration::from_secs(3);
 /// Lo que espera el puesto un acuse antes de repetir la orden (COM-08).
 pub const RETRY: SignedDuration = SignedDuration::from_secs(10);
 
-/// Una orden del puesto de mando a un maquinista.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Una orden del puesto de mando a un maquinista; en el JSON de órdenes, `parar`, `continuar`,
+/// `orden_escrita` o `retirar`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Order {
+    #[serde(rename = "parar")]
     Stop,
+    #[serde(rename = "continuar")]
     Proceed,
+    #[serde(rename = "orden_escrita")]
     WrittenOrder,
+    #[serde(rename = "retirar")]
     Withdraw,
 }
 

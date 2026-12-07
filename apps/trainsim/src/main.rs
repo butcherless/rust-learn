@@ -9,7 +9,7 @@ use clap::Parser;
 use jiff::Timestamp;
 use trainsim::domain::line::Line;
 use trainsim::domain::train::DriverParams;
-use trainsim::runtime::clock::FACTORS;
+use trainsim::runtime::clock::TimeFactor;
 use trainsim::runtime::{Config, start};
 use trainsim::web;
 
@@ -21,21 +21,14 @@ struct Args {
     #[arg(long, default_value = "127.0.0.1:8080")]
     direccion: SocketAddr,
     /// Factor de tiempo inicial: 1, 2, 5, 10 o 50.
-    #[arg(long, default_value_t = 1.0, value_parser = factor)]
-    factor: f64,
+    #[arg(long, default_value = "1")]
+    factor: TimeFactor,
     /// Semilla del tráfico automático; por omisión, la hora de arranque.
     #[arg(long)]
     semilla: Option<u64>,
     /// Arranca con el tráfico automático activo.
     #[arg(long)]
     trafico: bool,
-}
-
-fn factor(text: &str) -> Result<f64, String> {
-    text.parse::<f64>()
-        .ok()
-        .filter(|f| FACTORS.contains(f))
-        .ok_or_else(|| String::from("debe ser 1, 2, 5, 10 o 50"))
 }
 
 /// Sale con 1 si no puede escuchar en la dirección, y con 0 al pulsar Ctrl+C; clap sale con 2 si

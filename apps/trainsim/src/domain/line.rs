@@ -9,6 +9,7 @@
 
 use std::ops::Range;
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::units::Meters;
@@ -21,7 +22,8 @@ pub const MAX_GROUPS: usize = 5;
 
 /// Un cantón, numerado de 0 en adelante en sentido creciente de PK; el mismo índice existe en
 /// las dos vías (GEO-04).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct CantonId(pub usize);
 
 /// Una junta entre cantones, con su contador de ejes (COM-02): la junta `j` está al principio del
@@ -30,7 +32,9 @@ pub struct CantonId(pub usize);
 pub struct JunctionId(pub usize);
 
 /// La vía. Vía 1: ida, PK creciente, trenes impares. Vía 2: vuelta, PK decreciente, trenes pares.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+/// En el JSON, su número.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(into = "u8", try_from = "u8")]
 pub enum Track {
     V1,
     V2,
@@ -61,6 +65,28 @@ impl Track {
             Track::V1 => 1,
             Track::V2 => 2,
         }
+    }
+}
+
+/// Una vía que no existe.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+#[error("la vía {0} no existe")]
+pub struct UnknownTrack(pub u8);
+
+impl TryFrom<u8> for Track {
+    type Error = UnknownTrack;
+
+    fn try_from(number: u8) -> Result<Track, UnknownTrack> {
+        Track::ALL
+            .into_iter()
+            .find(|t| t.number() == number)
+            .ok_or(UnknownTrack(number))
+    }
+}
+
+impl From<Track> for u8 {
+    fn from(track: Track) -> u8 {
+        track.number()
     }
 }
 
@@ -418,31 +444,36 @@ impl Line {
         }
     }
 
-    /// El código `ORI–DES` del tramo de un cantón.
-    fn section_code(&self, section: usize) -> String {
-        match (self.stations.get(section), self.stations.get(section + 1)) {
-            (Some(a), Some(b)) => format!("{}–{}", a.code, b.code),
-            _ => String::from("?"),
-        }
+    /// Las estaciones de origen y destino de un tramo, si existe.
+    pub fn section_stations(&self, section: usize) -> Option<(&Station, &Station)> {
+        self.stations
+            .get(section)
+            .zip(self.stations.get(section + 1))
     }
 
-    /// El nombre de un cantón: `ORI–DES Cii` (GEO-06).
+    /// El código `ORI–DES` de un tramo, si existe.
+    fn section_code(&self, section: usize) -> Option<String> {
+        self.section_stations(section)
+            .map(|(a, b)| format!("{}–{}", a.code, b.code))
+    }
+
+    /// El nombre de un cantón: `ORI–DES Cii` (GEO-06); fuera de la línea, su índice: `C230`.
     pub fn canton_name(&self, c: CantonId) -> String {
-        self.canton(c).map_or_else(
-            || format!("C{}", c.0),
-            |canton| {
-                format!(
-                    "{} C{:02}",
-                    self.section_code(canton.section),
-                    canton.number
-                )
-            },
-        )
+        self.canton(c)
+            .and_then(|canton| {
+                self.section_code(canton.section)
+                    .map(|code| format!("{code} C{:02}", canton.number))
+            })
+            .unwrap_or_else(|| format!("C{}", c.0))
     }
 
-    /// El nombre de un grupo de pantalla: `ORI–DES Gi`, desde 1 (GEO-06).
+    /// El nombre de un grupo de pantalla: `ORI–DES Gi`, desde 1 (GEO-06); fuera de la línea,
+    /// solo `Gi`.
     pub fn group_name(&self, section: usize, group: usize) -> String {
-        format!("{} G{}", self.section_code(section), group + 1)
+        self.section_code(section).map_or_else(
+            || format!("G{}", group + 1),
+            |code| format!("{code} G{}", group + 1),
+        )
     }
 }
 
@@ -597,7 +628,7 @@ mod tests {
         assert_eq!(line.canton_name(CantonId(0)), "MPA–ARJ C01");
         assert_eq!(line.canton_name(CantonId(999)), "C999");
         assert_eq!(line.group_name(10, 0), "MTR–COR G1");
-        assert_eq!(line.group_name(99, 0), "? G1");
+        assert_eq!(line.group_name(99, 0), "G1");
     }
 
     #[test]

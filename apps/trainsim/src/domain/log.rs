@@ -1,8 +1,11 @@
 //! Las entradas del registro de eventos (especificación, d): hora UTC del emisor, nivel y texto.
 
 use jiff::Timestamp;
+use serde::Serialize;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// La gravedad de una entrada; en el JSON, `info`, `warning` o `error`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Level {
     Info,
     Warning,
