@@ -38,23 +38,25 @@
   .station { font-weight: 600; text-align: center; border-bottom: 3px solid var(--muted); padding-bottom: 2px; }
   .station small { display: block; color: var(--muted); font-weight: 400; }
   .groups { display: flex; gap: 3px; position: relative; }
-  .group { display: grid; grid-template-rows: auto 18px 18px; gap: 2px; cursor: pointer; min-width: 0; }
+  .group { display: grid; grid-template-rows: auto 12px 18px 18px 12px; gap: 2px; cursor: pointer; min-width: 0; }
   .group .name { font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .group.selected .name { color: var(--accent); }
   .cell { position: relative; background: var(--free); border-radius: 2px; font-size: 10px; padding: 1px 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cell.occupied { background: var(--occupied); }
   .cell.selected { background: var(--selected); color: #000; }
   .cell.blocked { outline: 2px dashed var(--blocked); outline-offset: -2px; }
-  .cell.siding.v1 { box-shadow: inset 0 -3px 0 var(--accent); }
-  .cell.siding.v2 { box-shadow: inset 0 3px 0 var(--accent); }
   .sig { position: absolute; top: 4px; width: 9px; height: 9px; border-radius: 50%; border: 1px solid #000; }
   .v1 .sig.exit { right: 1px; } .v2 .sig.exit { left: 1px; }
   .sig.hp0 { background: var(--hp0); } .sig.ks2 { background: var(--ks2); } .sig.ks1 { background: var(--ks1); }
   .zs1dots { position: absolute; top: 0; color: var(--zs1); font-size: 11px; line-height: 16px; letter-spacing: -1px; }
   .v1 .zs1dots { right: 12px; } .v2 .zs1dots { left: 12px; }
   .sig.mid { width: 7px; height: 7px; top: 5px; }
-  /* La señal del apartadero: un triángulo, junto a la redonda del mismo punto. */
-  .loop { position: absolute; top: 3px; width: 13px; height: 12px; }
+  /* El apartadero va aparte de la vía general: su línea, a escala, con su señal triangular al
+     final; encima de la vía 2 y debajo de la vía 1. */
+  .lane { position: relative; font-size: 9px; line-height: 12px; white-space: nowrap; }
+  .lane i { position: absolute; top: 5px; height: 2px; background: var(--accent); }
+  .lane b { position: absolute; top: 0; font-weight: 500; }
+  .loop { position: absolute; top: 0; width: 13px; height: 12px; }
   .loop polygon { stroke: #000; stroke-width: 1.5; fill: var(--muted); }
   .loop.hp0 polygon { fill: var(--hp0); } .loop.ks1 polygon { fill: var(--ks1); }
   .simstrip { grid-column: 2; position: relative; height: 26px; border-top: 1px dashed var(--line); }
@@ -233,21 +235,26 @@ function signal(mark, cls) {
   return `<i class="sig ${cls} ${mark.aspect}"${at} title="${esc(mark.text)}"></i>`;
 }
 
-function sidingSignal(s, track) {
-  if (!s) return "";
-  // Antes de la señal redonda en el sentido de la marcha: a su izquierda en vía 1.
-  const shift = track === 1 ? "- 24px" : "+ 12px";
-  return `<svg class="loop ${s.aspect || "off"}" viewBox="0 0 13 12" style="left:calc(${s.offset}% ${shift})"><title>${esc(s.text)}</title><polygon points="6.5,1 12,11 1,11"/></svg>`;
+function lane(c, track) {
+  const s = c.siding;
+  if (!s) return `<div class="lane"></div>`;
+  const from = Math.min(s.start, s.offset);
+  const to = Math.max(s.start, s.offset);
+  // El tren apartado se nombra junto al apartadero, hacia el interior del grupo.
+  const side = track === 1 ? `left:calc(${to}% + 10px)` : `right:calc(${100 - from}% + 10px)`;
+  const aside = c.aside.length ? `<b style="${side}">⇥ ${esc(c.aside.join(" · "))}</b>` : "";
+  return `<div class="lane" title="${esc(s.text)}"><i style="left:${from}%;width:${to - from}%"></i>
+    <svg class="loop ${s.aspect || "off"}" viewBox="0 0 13 12" style="left:calc(${s.offset}% - 6px)"><polygon points="6.5,1 12,11 1,11"/></svg>${aside}</div>`;
 }
 
 function cell(c, track) {
   const mine = picked !== null && c.owners.includes(picked);
-  const cls = ["cell", `v${track}`, mine ? "selected" : c.occupied ? "occupied" : "", c.blocked ? "blocked" : "", c.siding ? "siding" : ""].join(" ");
+  const cls = ["cell", `v${track}`, mine ? "selected" : c.occupied ? "occupied" : "", c.blocked ? "blocked" : ""].join(" ");
   // Las señales intermedias se marcan con su color, para que un Hp 0 no quede oculto.
   const mids = c.marks.map((m) => signal(m, "mid")).join("");
   const zs1 = [c.signal, ...c.marks].some((m) => m && m.zs1) ? `<span class="zs1dots">∴</span>` : "";
-  const labels = [...c.labels, ...c.aside.map((a) => `⇥ ${a}`)].join(" · ");
-  return `<div class="${cls}" title="${esc(c.tooltip)}">${esc(labels)}${mids}${zs1}${sidingSignal(c.siding, track)}${signal(c.signal, "exit")}</div>`;
+  const labels = c.labels.join(" · ");
+  return `<div class="${cls}" title="${esc(c.tooltip)}">${esc(labels)}${mids}${zs1}${signal(c.signal, "exit")}</div>`;
 }
 
 function station(s) {
@@ -260,7 +267,7 @@ function paintRows(p) {
     const groups = row.groups.map((g, k) => {
       const sel = selected && selected[0] === r && selected[1] === k ? " selected" : "";
       return `<div class="group${sel}" style="flex:${g.end - g.start}" data-row="${r}" data-group="${k}" title="${esc(g.name)} · ${g.cantons} cantones · ${esc(g.length)} km">
-        <div class="name">${esc(g.name)}</div>${cell(g.tracks[1], 2)}${cell(g.tracks[0], 1)}</div>`;
+        <div class="name">${esc(g.name)}</div>${lane(g.tracks[1], 2)}${cell(g.tracks[1], 2)}${cell(g.tracks[0], 1)}${lane(g.tracks[0], 1)}</div>`;
     }).join("");
     const trains = sim ? p.trains.filter((t) => t.sim && t.sim.row === r).map((t) =>
       `<span class="simtrain v${t.track} k-${t.kind}${t.sim.stale ? " stale" : ""}${t.sim.aside ? " aside" : ""}" style="left:${t.sim.left}%;width:${t.sim.width}%" title="${esc(t.sim.status)}"><b>${esc(t.label)} · ${t.sim.kmh}</b></span>`

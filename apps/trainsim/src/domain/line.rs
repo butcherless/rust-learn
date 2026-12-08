@@ -18,6 +18,9 @@ use super::units::Meters;
 /// La longitud estándar de un cantón (GEO-02).
 pub const STANDARD_CANTON: Meters = 2_500.0;
 
+/// Lo que mide un apartadero, desde la entrada de su cantón (GEO-07).
+pub const SIDING_LENGTH: Meters = 1_000.0;
+
 /// El máximo de grupos de pantalla por tramo (GEO-03).
 pub const MAX_GROUPS: usize = 5;
 
@@ -345,6 +348,17 @@ impl Line {
                 .and_then(|p| self.canton(p))
                 .is_none_or(|previous| previous.section != canton.section)
         })
+    }
+
+    /// El PK en el que termina el apartadero del cantón `c`, donde está su señal; `None` si ese
+    /// cantón no tiene apartadero en la vía (GEO-07).
+    pub fn siding_end(&self, track: Track, c: CantonId) -> Option<Meters> {
+        let canton = self.canton(c).filter(|_| self.has_siding(track, c))?;
+        let end = match track {
+            Track::V1 => canton.start + SIDING_LENGTH,
+            Track::V2 => canton.end - SIDING_LENGTH,
+        };
+        Some(end.clamp(canton.start, canton.end))
     }
 
     /// El PK de una junta.
@@ -759,6 +773,42 @@ mod tests {
         assert_eq!(
             Track::ALL.map(|t| (t.index(), t.number(), t.direction())),
             [(0, 1, 1.0), (1, 2, -1.0)]
+        );
+    }
+
+    #[test]
+    fn geo_07_a_siding_is_the_first_kilometre_of_its_canton() {
+        let line = Line::madrid_sevilla().expect("geometría válida");
+        // En vía 1, desde el PK menor; en vía 2, desde el mayor; sin apartadero, nada.
+        [
+            (Track::V1, 19, Some(49_700.0)),
+            (Track::V2, 18, Some(47_700.0)),
+            (Track::V1, 18, None),
+        ]
+        .into_iter()
+        .for_each(|(track, canton, end)| {
+            assert_eq!(
+                line.siding_end(track, CantonId(canton)),
+                end,
+                "{track:?} cantón {canton}"
+            );
+        });
+        // Cabe el tren más largo, con su parada antes de la señal, en los 34.
+        let all: Vec<f64> = Track::ALL
+            .into_iter()
+            .flat_map(|track| line.cantons().iter().map(move |c| (track, c)))
+            .filter_map(|(track, c)| {
+                line.siding_end(track, c.id).map(|end| match track {
+                    Track::V1 => end - c.start,
+                    Track::V2 => c.end - end,
+                })
+            })
+            .collect();
+        assert_eq!(all.len(), 34);
+        assert!(
+            all.iter()
+                .all(|&length| (length - SIDING_LENGTH).abs() < 1e-6),
+            "{all:?}"
         );
     }
 }

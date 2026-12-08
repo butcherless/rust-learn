@@ -68,9 +68,9 @@ clap sale con 2.
   automático y su intervalo, y la capa de simulador.
 - **Cuadro de vías**: una fila por tramo, Madrid arriba, con el código y el PK de cada estación a los
   lados. Cada bloque es un grupo de cantones, con la vía 2 arriba y la vía 1 abajo. Gris es libre, rojo
-  ocupado, cian ocupado por el tren seleccionado y el borde naranja discontinuo, bloqueado. Una franja
-  azul marca los grupos con apartadero, uno después de cada estación en cada vía, y un **triángulo**
-  es la señal del apartadero: gris si está libre, rojo con un tren asignado o dentro y verde cuando
+  ocupado, cian ocupado por el tren seleccionado y el borde naranja discontinuo, bloqueado. Hay un
+  apartadero después de cada estación en cada vía, dibujado aparte, a escala, como una línea azul
+  (encima de la vía 2, debajo de la vía 1) que termina en un **triángulo**, su señal: gris si está libre, rojo con un tren asignado o dentro y verde cuando
   se le autoriza a salir. El punto
   grande es la señal de salida del grupo y los pequeños, las intermedias: rojo Hp 0, amarillo Ks 2,
   verde Ks 1; los tres puntos blancos (∴) son un Zs 1 encendido. Al pasar por encima se ven los
@@ -81,12 +81,14 @@ clap sale con 2.
   parar, continuar, orden escrita (tras un frenado de emergencia de 2000 Hz) y retirar de la línea.
   Al pulsar una fila se selecciona el tren.
 - **Adelantamientos**: **Apartar**, en la fila del tren que va delante, lo manda al siguiente
-  apartadero libre que esté al menos tres cantones por delante. La señal anterior al apartadero se
+  apartadero libre que esté al menos tres cantones por delante. Cada apartadero mide 1 km, desde el
+  principio de su cantón. La señal anterior al apartadero se
   pone en ámbar (Ks 2), el tren entra a 40 km/h como máximo, se detiene al final y deja libre la vía
   general, y el de detrás pasa. **Reanudar** se puede pulsar en cualquier momento desde que está
   apartado: sale solo cuando su cantón y los dos anteriores quedan libres. Antes de entrar en el
   apartadero, anula el apartamiento. Si se pulsa antes de que el otro tren esté a dos cantones, sale
-  sin esperar a que lo adelante. En el cuadro, `⇥` marca un tren apartado.
+  sin esperar a que lo adelante. En el cuadro, `⇥` marca un tren apartado,
+  junto a su apartadero.
 - **Registro**: los últimos 150 avisos, el más reciente arriba, con la hora UTC de quien los emite.
 - **Tablas**: los tramos, los tipos de tren y la carga de los mercancías con la pendiente actual.
 

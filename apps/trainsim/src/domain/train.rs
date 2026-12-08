@@ -233,12 +233,19 @@ impl Train {
     }
 
     fn ahead(&self, line: &Line) -> Option<Ahead> {
-        line.canton_at(self.track, self.head)
-            .and_then(|c| line.exit_signal(self.track, c))
-            .map(|signal| Ahead {
-                signal,
-                distance: (signal.position - self.head) * self.track.direction(),
-            })
+        let canton = line.canton_at(self.track, self.head)?;
+        let mut signal = line.exit_signal(self.track, canton)?;
+        // Dentro del cantón de su apartadero, la señal que tiene delante es la de este (TRN-12).
+        signal.position = match self.berth {
+            Berth::Heading(c) if c == canton => {
+                line.siding_end(self.track, c).unwrap_or(signal.position)
+            }
+            Berth::Heading(_) | Berth::Main | Berth::Aside => signal.position,
+        };
+        Some(Ahead {
+            signal,
+            distance: (signal.position - self.head) * self.track.direction(),
+        })
     }
 
     /// Atiende una orden: un duplicado solo se vuelve a repetir (TMP-04, COM-08).
@@ -263,6 +270,19 @@ impl Train {
             Order::Withdraw => self.finished = true,
             Order::TakeSiding(canton) => self.berth = Berth::Heading(canton),
             Order::LeaveSiding => {
+                let within = match self.berth {
+                    Berth::Aside => true,
+                    Berth::Heading(c) => line.canton_at(self.track, self.head) == Some(c),
+                    Berth::Main => false,
+                };
+                // Dentro del apartadero, su señal queda superada (TRN-11): sin esto se
+                // arrastraría con la vigilancia de 500 Hz hasta la señal de salida y, parado
+                // lejos de ella, no podría arrancar. Antes de llegar, las vigilancias son de las
+                // señales de la vía general.
+                if within {
+                    self.pzb = self.pzb.signal_passed();
+                    self.after_ks2 = false;
+                }
                 self.berth = Berth::Main;
                 self.stop_order = false;
             }
@@ -301,18 +321,16 @@ impl Train {
         let spec = train.kind.spec();
         let dir = train.track.direction();
 
-        // Lo que falta hasta la entrada y el final del cantón del apartadero asignado (TRN-10).
+        // Lo que falta hasta la entrada y el final del apartadero asignado (TRN-10).
         let berth = |train: &Train| match train.berth {
-            Berth::Heading(c) => {
-                let to = |j| line.junction_position(j).map(|pk| (pk - train.head) * dir);
-                to(line.entry_junction(train.track, c))
-                    .zip(to(line.exit_junction(train.track, c)))
-                    .map(|(entry, exit)| (c, entry, exit))
-            }
+            Berth::Heading(c) => line
+                .junction_position(line.entry_junction(train.track, c))
+                .zip(line.siding_end(train.track, c))
+                .map(|(entry, end)| (c, (entry - train.head) * dir, (end - train.head) * dir)),
             Berth::Main | Berth::Aside => None,
         };
-        // Con el cantón ya pasado, no se aparta.
-        if let Some((c, ..)) = berth(&train).filter(|&(.., exit)| exit < 0.0) {
+        // Con el apartadero ya pasado, no se aparta.
+        if let Some((c, ..)) = berth(&train).filter(|&(.., end)| end < 0.0) {
             train.berth = Berth::Main;
             step.notes.push(format!(
                 "{}: el apartadero de {} ya ha quedado atrás",
@@ -320,8 +338,8 @@ impl Train {
                 line.canton_name(c)
             ));
         }
-        let siding = berth(&train).map(|(_, entry, exit)| (entry, exit - STOP_BEFORE_SIGNAL));
-        // Camino del apartadero, el final de su cantón es una parada, no la señal de la general.
+        let siding = berth(&train).map(|(_, entry, end)| (entry, end - STOP_BEFORE_SIGNAL));
+        // Camino del apartadero, su final es una parada, no la señal de la general.
         let track = train.track;
         let stop_at = berth(&train).and_then(|(c, ..)| line.next(track, c));
         let signal_of = |protects: CantonId| {
@@ -461,8 +479,8 @@ impl Train {
         }
 
         // Detenido en el punto de parada de su apartadero, entra en él (TRN-10).
-        if let Some((c, ..)) = berth(&train).filter(|&(c, _, exit)| {
-            v == 0.0 && canton == Some(c) && exit <= STOP_BEFORE_SIGNAL + SIDING_TOLERANCE
+        if let Some((c, ..)) = berth(&train).filter(|&(c, _, end)| {
+            v == 0.0 && canton == Some(c) && end <= STOP_BEFORE_SIGNAL + SIDING_TOLERANCE
         }) {
             train.berth = Berth::Aside;
             step.calls.push(Call::InSiding { canton: c });
@@ -1175,7 +1193,7 @@ mod tests {
         let (train, _) = train.tick(&line, &params, DT, &[take], &side, None);
         assert_eq!(train.status, DrivingStatus::Siding);
         assert!(!train.body().aside);
-        // Entra en el cantón, a 48,7 km, sin superar los 40 km/h, ni dentro. La vía
+        // Entra en el apartadero, de 48,7 a 49,7 km, sin superar los 40 km/h, ni dentro. La vía
         // general está en Ks 1: la parada es la del apartadero.
         let mut train = train;
         let mut inside = Vec::new();
@@ -1197,7 +1215,7 @@ mod tests {
         assert!(inside.iter().all(|&v| v <= 40.0), "{inside:?}");
         assert_eq!(train.v, 0.0);
         assert!(train.body().aside);
-        let left = 51_200.0 - train.head;
+        let left = 49_700.0 - train.head;
         assert!(
             left > 0.0 && left <= STOP_BEFORE_SIGNAL + SIDING_TOLERANCE,
             "{left}"
@@ -1216,9 +1234,12 @@ mod tests {
         assert!(train.v == 0.0 && train.body().aside);
         let leave = order(3, Order::LeaveSiding);
         let (train, _) = train.tick(&line, &params, DT, &[leave], &side, None);
-        let (train, _) = run(train, &line, &side, 60.0);
-        assert!(train.v > 0.0 && !train.body().aside);
-        assert!(train.head > 51_200.0);
+        // La señal de salida del cantón queda a 1,5 km, sin verla todavía: arranca igual y sin la
+        // vigilancia de 500 Hz del apartadero.
+        assert!(!train.pzb.monitoring(), "{:?}", train.pzb);
+        let (train, _) = run(train, &line, &side, 120.0);
+        assert!(!train.body().aside);
+        assert!(train.head > 51_200.0, "{}", train.head);
     }
 
     #[test]
@@ -1241,17 +1262,25 @@ mod tests {
         let take = order(1, Order::TakeSiding(CantonId(19)));
         let (train, _) = train.tick(&line, &params, DT, &[take], &side, None);
         let train = (0..3_000).fold(train, |train, _| {
-            if train.head > 49_500.0 {
+            if train.head > 49_100.0 {
                 train
             } else {
                 train.tick(&line, &params, DT, &[], &side, None).0
             }
         });
-        assert!(train.head < 50_000.0 && train.v > 0.0);
+        assert!(train.head < 49_300.0 && train.v > 0.0);
         let stop = order(2, Order::Stop);
         let (train, _) = train.tick(&line, &params, DT, &[stop], &side, None);
         let (train, _) = run(train, &line, &side, 60.0);
         assert!(train.v == 0.0 && !train.body().aside);
+        // Si se anula el apartamiento ahí, sigue hasta pasar la señal de salida.
+        let cancel = order(3, Order::LeaveSiding);
+        let (cancelled, _) = train
+            .clone()
+            .tick(&line, &params, DT, &[cancel], &side, None);
+        let (cancelled, _) = run(cancelled, &line, &side, 600.0);
+        assert!(cancelled.head > 51_200.0, "{}", cancelled.head);
+        // Y si continúa, llega al apartadero.
         let proceed = order(3, Order::Proceed);
         let (train, _) = train.tick(&line, &params, DT, &[proceed], &side, None);
         let (train, _) = run(train, &line, &side, 600.0);

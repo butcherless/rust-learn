@@ -113,7 +113,9 @@ pub struct Cell {
 /// La señal triangular de un apartadero (TRN-12).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SidingSignal {
-    /// Dónde cae el final de su cantón en el grupo, en % desde el PK más bajo.
+    /// Dónde empieza el apartadero en el grupo, en % desde el PK más bajo.
+    pub start: f64,
+    /// Dónde termina, que es donde está la señal.
     pub offset: f64,
     /// Sin aspecto, está apagada: el apartadero está libre.
     pub aspect: Option<Aspect>,
@@ -265,11 +267,8 @@ fn siding_signal(
     c: CantonId,
     (start, end): (f64, f64),
 ) -> Option<SidingSignal> {
-    let canton = line.canton(c).filter(|_| line.has_siding(track, c))?;
-    let position = match track {
-        Track::V1 => canton.end,
-        Track::V2 => canton.start,
-    };
+    let end_pk = line.siding_end(track, c)?;
+    let entry = line.junction_position(line.entry_junction(track, c))?;
     let aspect = ctc
         .trains
         .iter()
@@ -278,7 +277,8 @@ fn siding_signal(
         .map(|s| siding_aspect(s.stage));
     let state = aspect.map_or_else(|| String::from("apagada"), |a| a.to_string());
     Some(SidingSignal {
-        offset: percent(position, (start, end)),
+        start: percent(entry, (start, end)),
+        offset: percent(end_pk, (start, end)),
         aspect,
         text: format!("señal del apartadero de {}: {state}", line.canton_name(c)),
     })
@@ -895,7 +895,8 @@ mod tests {
             heading.trains[0].siding.as_deref(),
             Some("va a apartarse en ARJ–VCA C01")
         );
-        // La señal triangular del apartadero, al final de su cantón (TRN-12).
+        // La señal triangular del apartadero, a 1 km de su entrada (TRN-12). El grupo empieza con
+        // el cantón, a 48,7 km.
         let signal = |p: &Panel| p.rows[1].groups[0].tracks[0].siding.clone();
         let aspect = |p: &Panel| signal(p).and_then(|s| s.aspect);
         assert_eq!(aspect(&heading), Some(Aspect::Hp0));
@@ -903,13 +904,22 @@ mod tests {
             signal(&heading).map(|s| s.text),
             Some(String::from("señal del apartadero de ARJ–VCA C01: Hp 0"))
         );
-        // En vía 2, libre, está apagada; un grupo sin apartadero no la tiene.
+        let group = &heading.rows[1].groups[0];
+        let length = group.end - group.start;
+        assert!(
+            signal(&heading)
+                .is_some_and(|s| s.start == 0.0 && (s.offset - 100_000.0 / length).abs() < 1e-6),
+            "{:?}",
+            signal(&heading)
+        );
+        // En vía 2 va en sentido contrario y, libre, está apagada; un grupo sin apartadero no la
+        // tiene.
         assert_eq!(
             heading.rows[1].groups[4].tracks[1]
                 .siding
                 .as_ref()
-                .map(|s| (s.aspect, s.offset > 0.0)),
-            Some((None, true))
+                .map(|s| (s.aspect, s.offset > 0.0, s.start > s.offset)),
+            Some((None, true, true))
         );
         assert_eq!(heading.rows[1].groups[1].tracks[0].siding, None);
         let sim = sim.run(600.0);
@@ -935,7 +945,7 @@ mod tests {
             leaving.trains[0].siding.as_deref(),
             Some("sale de ARJ–VCA C01")
         );
-        let p = view(&sim.run(60.0), &line);
+        let p = view(&sim.run(300.0), &line);
         assert_eq!(p.trains[0].siding, None);
         assert_eq!(aspect(&p), None);
     }
