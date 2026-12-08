@@ -75,8 +75,9 @@ clap sale con 2.
   parar, continuar, orden escrita (tras un frenado de emergencia de 2000 Hz) y retirar de la línea.
   Al pulsar una fila se selecciona el tren.
 - **Adelantamientos**: **Apartar**, en la fila del tren que va delante, lo manda al siguiente
-  apartadero libre que esté al menos dos cantones por delante; al llegar se detiene y deja libre la
-  vía general, y el de detrás pasa. **Reanudar** se puede pulsar en cualquier momento desde que está
+  apartadero libre que esté al menos tres cantones por delante. La señal anterior al apartadero se
+  pone en ámbar (Ks 2), el tren entra a 40 km/h como máximo, se detiene al final y deja libre la vía
+  general, y el de detrás pasa. **Reanudar** se puede pulsar en cualquier momento desde que está
   apartado: sale solo cuando su cantón y los dos anteriores quedan libres. Antes de entrar en el
   apartadero, anula el apartamiento. Si se pulsa antes de que el otro tren esté a dos cantones, sale
   sin esperar a que lo adelante. En el cuadro, `⇥` marca un tren apartado.

@@ -56,7 +56,7 @@ pub struct AxlePulse {
 
 /// Cuántos cantones por delante de la cabeza está, como mínimo, el apartadero que se asigna
 /// (TRN-10).
-pub const SIDING_AHEAD: usize = 2;
+pub const SIDING_AHEAD: usize = 3;
 /// Cuántos cantones anteriores deben estar libres para volver a la vía general (TRN-11).
 pub const SIDING_APPROACH: usize = 2;
 
@@ -894,12 +894,37 @@ impl Interlocking {
         (self, out)
     }
 
-    /// Hp 0 si `b` no está libre; si no, Ks 2 si el siguiente no está libre; si no, Ks 1 (SEN-02).
+    /// Si un tren que va a apartarse en `canton` es el siguiente en llegar: está a
+    /// [`SIDING_AHEAD`] cantones o menos y no hay ejes entre su cabeza y él (TRN-10).
+    fn route_to_siding(&self, track: Track, canton: CantonId) -> bool {
+        self.sidings
+            .iter()
+            .filter(|(_, s)| s.canton == canton && s.stage == SidingStage::Assigned)
+            .filter(|(n, _)| self.trains.get(n).is_some_and(|t| t.track == track))
+            .filter_map(|(&n, _)| self.head_canton(track, n))
+            .any(|head| {
+                let ahead: Vec<CantonId> =
+                    std::iter::successors(self.line.next(track, head), |&c| {
+                        self.line.next(track, c)
+                    })
+                    .take(SIDING_AHEAD)
+                    .collect();
+                ahead
+                    .iter()
+                    .position(|&c| c == canton)
+                    .is_some_and(|i| ahead[..=i].iter().all(|&c| !self.track(track).occupied(c)))
+            })
+    }
+
+    /// Hp 0 si `b` no está libre; si no, Ks 2 si el siguiente no está libre (SEN-02) o si es el
+    /// apartadero de un tren que llega (TRN-10); si no, Ks 1.
     fn aspect(&self, track: Track, b: CantonId) -> Aspect {
         let t = self.track(track);
         if !t.free(b) {
             Aspect::Hp0
-        } else if self.line.next(track, b).is_some_and(|b2| !t.free(b2)) {
+        } else if self.line.next(track, b).is_some_and(|b2| !t.free(b2))
+            || self.route_to_siding(track, b)
+        {
             Aspect::Ks2
         } else {
             Aspect::Ks1
@@ -1420,9 +1445,9 @@ mod tests {
     const FIRST: TrainNumber = TrainNumber(101);
 
     #[test]
-    fn trn_10_the_siding_is_the_first_free_one_two_cantons_ahead() {
+    fn trn_10_the_siding_is_the_first_free_one_three_cantons_ahead() {
         // Los apartaderos de vía 1 empiezan en los cantones 0, 19 y 48.
-        [(16, 19), (17, 19), (18, 48), (19, 48)]
+        [(15, 19), (16, 19), (17, 48), (19, 48)]
             .into_iter()
             .for_each(|(from, siding)| {
                 let (il, _) = insert(interlocking(), Track::V1, from, TrainKind::Regional);
@@ -1457,6 +1482,31 @@ mod tests {
     }
 
     #[test]
+    fn trn_10_the_signal_before_the_siding_announces_the_stop_to_its_train() {
+        let take = Command::TakeSiding { number: FIRST };
+        // La señal que protege el cantón 19, el del apartadero.
+        let entry = |il: &Interlocking| aspect(il, Track::V1, 19);
+        let (il, _) = insert(interlocking(), Track::V1, 15, TrainKind::Regional);
+        let (il, _) = command(il, take.clone());
+        assert_eq!(entry(&il), Aspect::Ks1, "a cuatro cantones, todavía no");
+        let il = pulse(il, Track::V1, 16, 1, Passage::First);
+        let il = pulse(il, Track::V1, 16, 9, Passage::Rest);
+        assert_eq!(entry(&il), Aspect::Ks2);
+        assert_eq!(aspect(&il, Track::V2, 19), Aspect::Ks1, "solo en su vía");
+        let (cancelled, _) = command(il, Command::LeaveSiding { number: FIRST });
+        assert_eq!(entry(&cancelled), Aspect::Ks1);
+        // Con otro tren entre medias, el anuncio no es para él.
+        let (il, _) = insert(interlocking(), Track::V1, 16, TrainKind::Regional);
+        let (il, _) = insert(il, Track::V1, 18, TrainKind::Regional);
+        let (il, _) = command(il, take);
+        assert_eq!(entry(&il), Aspect::Ks1);
+        // Y al apartarse el tren, la señal vuelve a Ks 1.
+        let il = arrived_at_siding();
+        let (il, _) = command(il, Command::OccupySiding { number: FIRST });
+        assert_eq!(entry(&il), Aspect::Ks1);
+    }
+
+    #[test]
     fn trn_10_trains_without_a_siding_ahead_are_refused() {
         let (il, _) = insert(interlocking(), Track::V1, 227, TrainKind::Regional);
         [
@@ -1484,9 +1534,9 @@ mod tests {
 
     /// Un regional asignado al apartadero del cantón 19 que ya ha llegado a él.
     fn arrived_at_siding() -> Interlocking {
-        let (il, _) = insert(interlocking(), Track::V1, 17, TrainKind::Regional);
+        let (il, _) = insert(interlocking(), Track::V1, 16, TrainKind::Regional);
         let (il, _) = command(il, Command::TakeSiding { number: FIRST });
-        [18, 19].into_iter().fold(il, |il, junction| {
+        [17, 18, 19].into_iter().fold(il, |il, junction| {
             let il = pulse(il, Track::V1, junction, 1, Passage::First);
             pulse(il, Track::V1, junction, 9, Passage::Rest)
         })
