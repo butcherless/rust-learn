@@ -63,6 +63,8 @@
   .simtrain.v2::after { right: 100%; border-right-color: var(--c); }
   .simtrain { background: var(--c); }
   .simtrain.stale { opacity: .4; }
+  /* Apartado: fuera de las líneas de la vía general. */
+  .simtrain.aside.v1 { top: 22px; } .simtrain.aside.v2 { top: -6px; }
   .k-intercity { --c: #e74c3c; } .k-alvia { --c: #9b59b6; } .k-regional { --c: #2ecc71; }
   .k-tanks { --c: #95a5a6; } .k-containers { --c: #3498db; } .k-coal { --c: #7f8c8d; } .k-coils { --c: #d35400; }
   tr.picked td { background: #12333b; }
@@ -127,7 +129,7 @@
       <thead><tr>
         <th>Tren</th><th>Vía</th><th>Cantón (describidor)</th><th>Composición</th><th>Longitud</th><th>Masa</th>
         <th class="sim">PK</th><th class="sim">km/h</th><th class="sim">PZB</th><th class="sim">Estado</th><th class="sim">Edad</th>
-        <th>Radio</th>
+        <th>Radio</th><th>Adelantamiento</th>
       </tr></thead>
       <tbody id="trains"></tbody>
     </table>
@@ -233,7 +235,8 @@ function cell(c, track) {
   // Las señales intermedias se marcan con su color, para que un Hp 0 no quede oculto.
   const mids = c.marks.map((m) => signal(m, "mid")).join("");
   const zs1 = [c.signal, ...c.marks].some((m) => m && m.zs1) ? `<span class="zs1dots">∴</span>` : "";
-  return `<div class="${cls}" title="${esc(c.tooltip)}">${esc(c.labels.join(" · "))}${mids}${zs1}${signal(c.signal, "exit")}</div>`;
+  const labels = [...c.labels, ...c.aside.map((a) => `⇥ ${a}`)].join(" · ");
+  return `<div class="${cls}" title="${esc(c.tooltip)}">${esc(labels)}${mids}${zs1}${signal(c.signal, "exit")}</div>`;
 }
 
 function station(s) {
@@ -249,7 +252,7 @@ function paintRows(p) {
         <div class="name">${esc(g.name)}</div>${cell(g.tracks[1], 2)}${cell(g.tracks[0], 1)}</div>`;
     }).join("");
     const trains = sim ? p.trains.filter((t) => t.sim && t.sim.row === r).map((t) =>
-      `<span class="simtrain v${t.track} k-${t.kind}${t.sim.stale ? " stale" : ""}" style="left:${t.sim.left}%;width:${t.sim.width}%" title="${esc(t.sim.status)}"><b>${esc(t.label)} · ${t.sim.kmh}</b></span>`
+      `<span class="simtrain v${t.track} k-${t.kind}${t.sim.stale ? " stale" : ""}${t.sim.aside ? " aside" : ""}" style="left:${t.sim.left}%;width:${t.sim.width}%" title="${esc(t.sim.status)}"><b>${esc(t.label)} · ${t.sim.kmh}</b></span>`
     ).join("") : "";
     return `<div class="row">${station(row.from)}<div class="groups">${groups}</div>${station(row.to)}${sim ? `<div class="simstrip">${trains}</div>` : ""}</div>`;
   }).join("");
@@ -285,7 +288,11 @@ function paintTrains(p) {
       : "";
     const radio = [["parar", "Parar"], ["continuar", "Continuar"], ["orden_escrita", "Orden escrita"], ["retirar", "Retirar"]]
       .map(([code, text]) => `<button data-radio="${t.number}:${code}">${text}</button>`).join("");
-    return `<tr data-train="${t.number}"${t.number === picked ? ' class="picked"' : ""}><td><b>${esc(t.label)}</b></td><td>${t.track}</td><td>${esc(t.canton)}</td><td>${esc(t.composition)}</td><td class="num">${esc(t.length)}</td><td class="num">${esc(t.mass)}</td>${simCells}<td>${radio}</td></tr>`;
+    const berth = t.siding === null
+      ? `<button data-aside="${t.number}">Apartar</button>`
+      : `<button data-resume="${t.number}">Reanudar</button>`;
+    const canton = [t.canton, t.siding].filter(Boolean).map(esc).join("<br>");
+    return `<tr data-train="${t.number}"${t.number === picked ? ' class="picked"' : ""}><td><b>${esc(t.label)}</b></td><td>${t.track}</td><td>${canton}</td><td>${esc(t.composition)}</td><td class="num">${esc(t.length)}</td><td class="num">${esc(t.mass)}</td>${simCells}<td>${radio}</td><td>${berth}</td></tr>`;
   }).join("");
 }
 
@@ -309,7 +316,7 @@ function paint() {
 }
 
 document.addEventListener("click", (event) => {
-  const el = event.target.closest("[data-dispatch],[data-block],[data-zs1],[data-insert],[data-radio],.group,[data-train]");
+  const el = event.target.closest("[data-dispatch],[data-block],[data-zs1],[data-insert],[data-radio],[data-aside],[data-resume],.group,[data-train]");
   if (!el) return;
   const d = el.dataset;
   const pair = (v) => v.split(":");
@@ -318,6 +325,8 @@ document.addEventListener("click", (event) => {
   else if (d.zs1) { const [v, c] = pair(d.zs1); send({ orden: "zs1", via: Number(v), canton: Number(c) }); }
   else if (d.insert) { const [v, c] = pair(d.insert); send({ orden: "insertar", via: Number(v), canton: Number(c), tipo: $("kind").value }); }
   else if (d.radio) { const [n, m] = pair(d.radio); send({ orden: "radio", tren: Number(n), mensaje: m }); }
+  else if (d.aside) send({ orden: "apartar", tren: Number(d.aside) });
+  else if (d.resume) send({ orden: "reanudar", tren: Number(d.resume) });
   else if (d.train) {
     picked = picked === Number(d.train) ? null : Number(d.train);
     paint();

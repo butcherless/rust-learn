@@ -21,6 +21,7 @@ use jiff::Timestamp;
 use super::itinerary::Itinerary;
 use super::line::{CantonId, JunctionId, Line, Track};
 use super::log::LogEntry;
+use super::radio::Order;
 use super::rolling_stock::{Consist, Grade, TrainKind, consist};
 use super::signals::{Aspect, SignalState, Trackside};
 use super::train_id::{TrainNumber, label};
@@ -53,6 +54,29 @@ pub struct AxlePulse {
     pub passage: Passage,
 }
 
+/// Cuántos cantones por delante de la cabeza está, como mínimo, el apartadero que se asigna
+/// (TRN-10).
+pub const SIDING_AHEAD: usize = 2;
+/// Cuántos cantones anteriores deben estar libres para volver a la vía general (TRN-11).
+pub const SIDING_APPROACH: usize = 2;
+
+/// En qué punto está un apartamiento (TRN-10, TRN-11).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SidingStage {
+    /// El tren va hacia el apartadero.
+    Assigned,
+    /// El tren está apartado, fuera de la vía general.
+    Occupied,
+    /// Apartado y esperando que la vía general quede libre.
+    Leaving,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Siding {
+    pub canton: CantonId,
+    pub stage: SidingStage,
+}
+
 /// Las órdenes del puesto de mando al enclavamiento.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -76,6 +100,16 @@ pub enum Command {
         protects: CantonId,
     },
     ResetCounters {
+        number: TrainNumber,
+    },
+    TakeSiding {
+        number: TrainNumber,
+    },
+    /// El maquinista ha comunicado que está en su apartadero.
+    OccupySiding {
+        number: TrainNumber,
+    },
+    LeaveSiding {
         number: TrainNumber,
     },
 }
@@ -103,6 +137,11 @@ pub struct TrainSpec {
 pub enum Output {
     Spawn(TrainSpec),
     Log(LogEntry),
+    /// Una orden que el puesto debe dar por radio a un maquinista.
+    Radio {
+        number: TrainNumber,
+        order: Order,
+    },
 }
 
 /// Lo que el enclavamiento sabe de un tren: lo que se planificó al expedirlo.
@@ -179,6 +218,7 @@ pub struct CtcTrack {
 pub struct CtcTrain {
     pub record: TrainRecord,
     pub head_canton: Option<CantonId>,
+    pub siding: Option<Siding>,
 }
 
 /// Lo que el enclavamiento indica al puesto de mando: un CTC real no sabe más.
@@ -193,6 +233,7 @@ pub struct Interlocking {
     line: Arc<Line>,
     tracks: [TrackState; 2],
     trains: BTreeMap<TrainNumber, TrainRecord>,
+    sidings: BTreeMap<TrainNumber, Siding>,
     next: [TrainNumber; 2],
     version: u64,
 }
@@ -204,6 +245,7 @@ impl Interlocking {
             line,
             tracks: [TrackState::new(n), TrackState::new(n)],
             trains: BTreeMap::new(),
+            sidings: BTreeMap::new(),
             next: [TrainNumber::first(Track::V1), TrainNumber::first(Track::V2)],
             version: 1,
         }
@@ -225,6 +267,8 @@ impl Interlocking {
             Input::Axle(pulse) => self.count(pulse, now),
             Input::Command(command) => self.command(command, now),
         };
+        let (next, released) = next.release_sidings(now);
+        out.extend(released);
         let (next, log) = next.refresh_signals(now);
         out.extend(log);
         (next, out)
@@ -270,6 +314,7 @@ impl Interlocking {
             .map(|record| CtcTrain {
                 record: record.clone(),
                 head_canton: self.head_canton(record.track, record.number),
+                siding: self.sidings.get(&record.number).copied(),
             })
             .collect();
         CtcState { tracks, trains }
@@ -373,6 +418,7 @@ impl Interlocking {
                 t.passages.retain(|_, q| !q.is_empty());
                 if let Some(number) = number.filter(|_| ahead.is_none()) {
                     self.trains.remove(&number);
+                    self.sidings.remove(&number);
                 }
             }
         }
@@ -404,6 +450,9 @@ impl Interlocking {
             Command::ToggleBlock { track, canton } => self.toggle_block(track, canton, now),
             Command::ToggleZs1 { track, protects } => self.toggle_zs1(track, protects, now),
             Command::ResetCounters { number } => self.reset_counters(number, now),
+            Command::TakeSiding { number } => self.take_siding(number, now),
+            Command::OccupySiding { number } => self.occupy_siding(number, now),
+            Command::LeaveSiding { number } => self.leave_siding(number, now),
         }
     }
 
@@ -571,6 +620,19 @@ impl Interlocking {
             return (self, vec![Output::Log(LogEntry::warning(now, text))]);
         };
         let track = record.track;
+        // Apartado, sus ejes ya no están en los contadores de la vía general (TRN-11).
+        if let Some(siding) = self
+            .sidings
+            .remove(&number)
+            .filter(|s| s.stage != SidingStage::Assigned)
+        {
+            let text = format!(
+                "Apartadero de {} libre tras retirar {}",
+                self.canton_text(track, siding.canton),
+                record.label()
+            );
+            return (self, vec![Output::Log(LogEntry::warning(now, text))]);
+        }
         let axles = i64::from(record.consist.axles);
         let line = Arc::clone(&self.line);
         let open = self
@@ -606,6 +668,183 @@ impl Interlocking {
             track.number()
         );
         (self, vec![Output::Log(LogEntry::warning(now, text))])
+    }
+
+    /// El primer apartadero asignable por delante de `head` en la vía (TRN-10).
+    fn next_siding(&self, track: Track, head: CantonId) -> Option<CantonId> {
+        std::iter::successors(Some(head), |&c| self.line.next(track, c))
+            .skip(SIDING_AHEAD)
+            .find(|&c| {
+                self.line.has_siding(track, c)
+                    && !self.sidings.iter().any(|(n, s)| {
+                        s.canton == c && self.trains.get(n).is_some_and(|t| t.track == track)
+                    })
+            })
+    }
+
+    /// Asigna un apartadero a un tren y manda decírselo (TRN-10).
+    fn take_siding(mut self, number: TrainNumber, now: Timestamp) -> (Interlocking, Vec<Output>) {
+        let refused = |il: Interlocking, reason: &str| {
+            let text = format!("Apartar el tren {number} rechazado: {reason}");
+            (il, vec![Output::Log(LogEntry::warning(now, text))])
+        };
+        let Some(record) = self.trains.get(&number).cloned() else {
+            return refused(self, "no está en la línea");
+        };
+        if self.sidings.contains_key(&number) {
+            return refused(self, "ya tiene un apartadero");
+        }
+        let Some(canton) = self
+            .head_canton(record.track, number)
+            .and_then(|head| self.next_siding(record.track, head))
+        else {
+            return refused(self, "no queda ningún apartadero libre por delante");
+        };
+        self.sidings.insert(
+            number,
+            Siding {
+                canton,
+                stage: SidingStage::Assigned,
+            },
+        );
+        let text = format!(
+            "{} se apartará en {}",
+            record.label(),
+            self.canton_text(record.track, canton)
+        );
+        (
+            self,
+            vec![
+                Output::Log(LogEntry::info(now, text)),
+                Output::Radio {
+                    number,
+                    order: Order::TakeSiding(canton),
+                },
+            ],
+        )
+    }
+
+    /// Saca de la vía general los ejes y el número de un tren que ya está en su apartadero
+    /// (TRN-10). Si la asignación se anuló mientras tanto, no hay nada que sacar.
+    fn occupy_siding(mut self, number: TrainNumber, now: Timestamp) -> (Interlocking, Vec<Output>) {
+        let assigned = self
+            .sidings
+            .get(&number)
+            .filter(|s| s.stage == SidingStage::Assigned)
+            .map(|s| s.canton);
+        let (Some(canton), Some(record)) = (assigned, self.trains.get(&number).cloned()) else {
+            return (self, Vec::new());
+        };
+        let track = record.track;
+        if self.head_canton(track, number) != Some(canton) {
+            let text = format!(
+                "{} dice estar apartado, pero el describidor no lo tiene en {}",
+                record.label(),
+                self.canton_text(track, canton)
+            );
+            return (self, vec![Output::Log(LogEntry::error(now, text))]);
+        }
+        let t = self.track_mut(track);
+        t.add(Some(canton), -i64::from(record.consist.axles));
+        t.heads[canton.0].retain(|&n| n != number);
+        self.sidings.insert(
+            number,
+            Siding {
+                canton,
+                stage: SidingStage::Occupied,
+            },
+        );
+        let text = format!(
+            "{} apartado en {}: la vía general queda libre",
+            record.label(),
+            self.canton_text(track, canton)
+        );
+        (self, vec![Output::Log(LogEntry::info(now, text))])
+    }
+
+    /// Anula una asignación o deja pedida la vuelta a la vía general (TRN-11).
+    fn leave_siding(mut self, number: TrainNumber, now: Timestamp) -> (Interlocking, Vec<Output>) {
+        let (Some(siding), Some(record)) = (
+            self.sidings.get(&number).copied(),
+            self.trains.get(&number).cloned(),
+        ) else {
+            let text = format!("Reanudar el tren {number} rechazado: no tiene apartadero");
+            return (self, vec![Output::Log(LogEntry::warning(now, text))]);
+        };
+        let label = record.label();
+        let place = self.canton_text(record.track, siding.canton);
+        match siding.stage {
+            SidingStage::Assigned => {
+                self.sidings.remove(&number);
+                let text = format!("{label} ya no se aparta en {place}");
+                (
+                    self,
+                    vec![
+                        Output::Log(LogEntry::info(now, text)),
+                        Output::Radio {
+                            number,
+                            order: Order::LeaveSiding,
+                        },
+                    ],
+                )
+            }
+            SidingStage::Occupied | SidingStage::Leaving => {
+                self.sidings.insert(
+                    number,
+                    Siding {
+                        stage: SidingStage::Leaving,
+                        ..siding
+                    },
+                );
+                let text = format!("{label} saldrá de {place} cuando la vía general esté libre");
+                (self, vec![Output::Log(LogEntry::info(now, text))])
+            }
+        }
+    }
+
+    /// Si el cantón y los anteriores que pide TRN-11 están libres.
+    fn clear_to_rejoin(&self, track: Track, canton: CantonId) -> bool {
+        std::iter::successors(Some(canton), |&c| self.line.previous(track, c))
+            .take(1 + SIDING_APPROACH)
+            .all(|c| self.track(track).free(c))
+    }
+
+    /// Devuelve a la vía general los trenes que esperan salir y ya pueden, de uno en uno: el que
+    /// vuelve ocupa vía para el siguiente (TRN-11).
+    fn release_sidings(self, now: Timestamp) -> (Interlocking, Vec<Output>) {
+        let waiting: Vec<(TrainNumber, CantonId)> = self
+            .sidings
+            .iter()
+            .filter(|(_, s)| s.stage == SidingStage::Leaving)
+            .map(|(&n, s)| (n, s.canton))
+            .collect();
+        waiting
+            .into_iter()
+            .fold((self, Vec::new()), |(mut il, mut out), (number, canton)| {
+                let Some(record) = il
+                    .trains
+                    .get(&number)
+                    .filter(|t| il.clear_to_rejoin(t.track, canton))
+                    .cloned()
+                else {
+                    return (il, out);
+                };
+                let t = il.track_mut(record.track);
+                t.add(Some(canton), i64::from(record.consist.axles));
+                t.heads[canton.0].push_back(number);
+                il.sidings.remove(&number);
+                let text = format!(
+                    "Vía general libre: {} sale de {}",
+                    record.label(),
+                    il.canton_text(record.track, canton)
+                );
+                out.push(Output::Log(LogEntry::info(now, text)));
+                out.push(Output::Radio {
+                    number,
+                    order: Order::LeaveSiding,
+                });
+                (il, out)
+            })
     }
 
     /// Recalcula los aspectos de las dos vías y apaga las Zs 1 de las señales que ya no están en
@@ -731,7 +970,7 @@ mod tests {
         out.iter()
             .filter_map(|o| match o {
                 Output::Log(e) => Some(e.text.clone()),
-                Output::Spawn(_) => None,
+                Output::Spawn(_) | Output::Radio { .. } => None,
             })
             .collect()
     }
@@ -1154,5 +1393,179 @@ mod tests {
             },
         );
         assert!(out.is_empty());
+    }
+
+    /// Las órdenes de radio que pide el enclavamiento.
+    fn radios(out: &[Output]) -> Vec<(u32, Order)> {
+        out.iter()
+            .filter_map(|o| match o {
+                Output::Radio { number, order } => Some((number.0, *order)),
+                Output::Log(_) | Output::Spawn(_) => None,
+            })
+            .collect()
+    }
+
+    fn siding_of(il: &Interlocking, number: u32) -> Option<Siding> {
+        il.ctc()
+            .trains
+            .into_iter()
+            .find(|t| t.record.number == TrainNumber(number))
+            .and_then(|t| t.siding)
+    }
+
+    fn occupied(il: &Interlocking, c: usize) -> bool {
+        il.ctc().tracks[0].occupied[c]
+    }
+
+    const FIRST: TrainNumber = TrainNumber(101);
+
+    #[test]
+    fn trn_10_the_siding_is_the_first_free_one_two_cantons_ahead() {
+        // Los apartaderos de vía 1 empiezan en los cantones 0, 19 y 48.
+        [(16, 19), (17, 19), (18, 48), (19, 48)]
+            .into_iter()
+            .for_each(|(from, siding)| {
+                let (il, _) = insert(interlocking(), Track::V1, from, TrainKind::Regional);
+                let (il, out) = command(il, Command::TakeSiding { number: FIRST });
+                assert_eq!(
+                    radios(&out),
+                    vec![(101, Order::TakeSiding(CantonId(siding)))],
+                    "desde el cantón {from}"
+                );
+                assert_eq!(
+                    siding_of(&il, 101),
+                    Some(Siding {
+                        canton: CantonId(siding),
+                        stage: SidingStage::Assigned
+                    })
+                );
+            });
+        // El que ya está asignado no se da a otro tren, ni dos veces al mismo.
+        let (il, _) = insert(interlocking(), Track::V1, 10, TrainKind::Regional);
+        let (il, _) = insert(il, Track::V1, 5, TrainKind::Regional);
+        let (il, _) = command(il, Command::TakeSiding { number: FIRST });
+        let second = TrainNumber(103);
+        let (il, out) = command(il, Command::TakeSiding { number: second });
+        assert_eq!(radios(&out), vec![(103, Order::TakeSiding(CantonId(48)))]);
+        let (_, out) = command(il, Command::TakeSiding { number: second });
+        assert_eq!(
+            texts(&out),
+            vec![String::from(
+                "Apartar el tren 103 rechazado: ya tiene un apartadero"
+            )]
+        );
+    }
+
+    #[test]
+    fn trn_10_trains_without_a_siding_ahead_are_refused() {
+        let (il, _) = insert(interlocking(), Track::V1, 227, TrainKind::Regional);
+        [
+            (
+                Command::TakeSiding { number: FIRST },
+                "Apartar el tren 101 rechazado: no queda ningún apartadero libre por delante",
+            ),
+            (
+                Command::TakeSiding {
+                    number: TrainNumber(555),
+                },
+                "Apartar el tren 555 rechazado: no está en la línea",
+            ),
+            (
+                Command::LeaveSiding { number: FIRST },
+                "Reanudar el tren 101 rechazado: no tiene apartadero",
+            ),
+        ]
+        .into_iter()
+        .for_each(|(order, text)| {
+            let (_, out) = command(il.clone(), order);
+            assert_eq!(texts(&out), vec![String::from(text)]);
+        });
+    }
+
+    /// Un regional asignado al apartadero del cantón 19 que ya ha llegado a él.
+    fn arrived_at_siding() -> Interlocking {
+        let (il, _) = insert(interlocking(), Track::V1, 17, TrainKind::Regional);
+        let (il, _) = command(il, Command::TakeSiding { number: FIRST });
+        [18, 19].into_iter().fold(il, |il, junction| {
+            let il = pulse(il, Track::V1, junction, 1, Passage::First);
+            pulse(il, Track::V1, junction, 9, Passage::Rest)
+        })
+    }
+
+    #[test]
+    fn trn_11_a_train_aside_frees_the_main_track_and_waits_to_come_back() {
+        let il = arrived_at_siding();
+        assert!(occupied(&il, 19));
+        let (il, _) = command(il, Command::OccupySiding { number: FIRST });
+        assert!(!occupied(&il, 19));
+        assert_eq!(aspect(&il, Track::V1, 19), Aspect::Ks1);
+        assert_eq!(il.ctc().trains[0].head_canton, None);
+        // Con un tren dos cantones antes, no puede volver todavía.
+        let (il, _) = insert(il, Track::V1, 17, TrainKind::Intercity);
+        let (il, out) = command(il, Command::LeaveSiding { number: FIRST });
+        assert!(radios(&out).is_empty());
+        assert_eq!(
+            siding_of(&il, 101).map(|s| s.stage),
+            Some(SidingStage::Leaving)
+        );
+        // El otro tren pasa de largo: al dejar libre el cantón 19, vuelve.
+        let il = [18, 19].into_iter().fold(il, |il, junction| {
+            let il = pulse(il, Track::V1, junction, 1, Passage::First);
+            pulse(il, Track::V1, junction, 47, Passage::Rest)
+        });
+        assert_eq!(
+            siding_of(&il, 101).map(|s| s.stage),
+            Some(SidingStage::Leaving)
+        );
+        let il = pulse(il, Track::V1, 20, 1, Passage::First);
+        let (il, out) = apply(
+            il,
+            Input::Axle(AxlePulse {
+                track: Track::V1,
+                junction: JunctionId(20),
+                axles: 47,
+                passage: Passage::Rest,
+            }),
+        );
+        assert_eq!(radios(&out), vec![(101, Order::LeaveSiding)]);
+        assert_eq!(siding_of(&il, 101), None);
+        assert!(occupied(&il, 19));
+        assert_eq!(il.ctc().trains[0].head_canton, Some(CantonId(19)));
+    }
+
+    #[test]
+    fn trn_11_resuming_before_arriving_cancels_and_withdrawing_aside_frees_the_siding() {
+        let (il, _) = insert(interlocking(), Track::V1, 10, TrainKind::Regional);
+        let (il, _) = command(il, Command::TakeSiding { number: FIRST });
+        let (il, out) = command(il, Command::LeaveSiding { number: FIRST });
+        assert_eq!(radios(&out), vec![(101, Order::LeaveSiding)]);
+        assert_eq!(siding_of(&il, 101), None);
+        // El aviso de llegada de una asignación anulada no saca ejes de la vía.
+        let (il, _) = command(il, Command::OccupySiding { number: FIRST });
+        assert!(occupied(&il, 10));
+        let (il, _) = command(arrived_at_siding(), Command::OccupySiding { number: FIRST });
+        let (il, out) = command(il, Command::ResetCounters { number: FIRST });
+        assert_eq!(
+            texts(&out),
+            vec![String::from(
+                "Apartadero de ARJ–VCA C01, vía 1 libre tras retirar RE 101"
+            )]
+        );
+        assert!(il.ctc().trains.is_empty());
+        assert!(il.ctc().tracks[0].occupied.iter().all(|&o| !o));
+    }
+
+    #[test]
+    fn trn_10_a_siding_report_the_describer_denies_is_an_error() {
+        let (il, _) = insert(interlocking(), Track::V1, 10, TrainKind::Regional);
+        let (il, _) = command(il, Command::TakeSiding { number: FIRST });
+        let (il, out) = command(il, Command::OccupySiding { number: FIRST });
+        assert_eq!(
+            texts(&out),
+            vec![String::from(
+                "RE 101 dice estar apartado, pero el describidor no lo tiene en ARJ–VCA C01, vía 1"
+            )]
+        );
+        assert!(occupied(&il, 10));
     }
 }

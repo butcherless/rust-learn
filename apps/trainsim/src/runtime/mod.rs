@@ -280,6 +280,9 @@ async fn interlocking_actor(
                 Output::Log(entry) => {
                     let _ = post.send(PostInput::Log(entry));
                 }
+                Output::Radio { number, order } => {
+                    let _ = post.send(PostInput::Relay { number, order });
+                }
             }
         }
     }

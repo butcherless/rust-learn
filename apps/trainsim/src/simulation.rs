@@ -187,6 +187,7 @@ impl Simulation {
         out.into_iter().fold(self, |sim, output| match output {
             Output::Spawn(spec) => sim.spawn(&spec),
             Output::Log(entry) => sim.record(entry),
+            Output::Radio { number, order } => sim.post_input(PostInput::Relay { number, order }),
         })
     }
 

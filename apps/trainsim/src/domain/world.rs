@@ -63,7 +63,13 @@ impl World {
         let hits: Vec<(TrainNumber, String, Meters)> = self
             .bodies
             .values()
-            .filter(|(other, _)| other.number != body.number && other.track == body.track)
+            // Un tren apartado está fuera de la vía general (TRN-10).
+            .filter(|(other, _)| {
+                other.number != body.number
+                    && other.track == body.track
+                    && !other.aside
+                    && !body.aside
+            })
             .filter_map(|(other, other_at)| {
                 let (head, tail) = extrapolate(other, *other_at, at);
                 let (o_low, o_high) = span(head, tail);
@@ -116,7 +122,7 @@ impl World {
         let dir = track.direction();
         self.bodies
             .values()
-            .filter(|(other, _)| other.number != exclude && other.track == track)
+            .filter(|(other, _)| other.number != exclude && other.track == track && !other.aside)
             .map(|(other, at)| extrapolate(other, *at, now))
             .filter(|(other_head, _)| (other_head - head) * dir > 0.0)
             .map(|(_, tail)| {
@@ -151,6 +157,7 @@ mod tests {
             status: DrivingStatus::Ks1,
             pzb: String::from("O"),
             itinerary: Itinerary::plan(&line(), track, CantonId(0), head),
+            aside: false,
         }
     }
 
@@ -212,5 +219,25 @@ mod tests {
         );
         let (_, log) = world.update(body(102, Track::V2, 4_950.0, 5.0), t(2));
         assert!(log.is_empty(), "otra vía");
+    }
+
+    #[test]
+    fn trn_10_a_train_aside_is_neither_an_obstacle_nor_a_collision() {
+        let aside = Body {
+            aside: true,
+            ..body(101, Track::V1, 1_000.0, 0.0)
+        };
+        let (world, _) = World::new().update(aside, t(0));
+        let (world, log) = world.update(body(103, Track::V1, 1_000.0, 20.0), t(0));
+        assert!(log.is_empty(), "{log:?}");
+        assert_eq!(
+            world.tail_ahead(Track::V1, 100.0, TrainNumber(105), t(0)),
+            Some(1_000.0 - 80.7)
+        );
+        let alone = world.remove(TrainNumber(103));
+        assert_eq!(
+            alone.tail_ahead(Track::V1, 100.0, TrainNumber(105), t(0)),
+            None
+        );
     }
 }

@@ -28,6 +28,8 @@ use super::units::{Meters, Mps, kmh, mps};
 pub const DRIVER_MARGIN_KMH: f64 = 5.0;
 /// Se detiene 40 m antes de una señal en Hp 0.
 pub const STOP_BEFORE_SIGNAL: Meters = 40.0;
+/// A cuánto del punto de parada, como mucho, un tren detenido entra en el apartadero (TRN-10).
+pub const SIDING_TOLERANCE: Meters = 50.0;
 /// La marcha a la vista: 40 km/h y parada a 200 m del obstáculo.
 pub const SIGHT_KMH: f64 = 40.0;
 pub const SIGHT_GAP: Meters = 200.0;
@@ -76,6 +78,8 @@ pub enum DrivingStatus {
     AwaitingOrder,
     Forced(ForcedCause),
     StopOrder,
+    /// Apartado, o camino del apartadero sin nada que lo frene antes (TRN-10).
+    Siding,
     Sight,
     Hp0,
     Ks2,
@@ -92,6 +96,8 @@ impl DrivingStatus {
             (DrivingStatus::Forced(cause), _) => format!("Zwangsbremsung {}", cause),
             (DrivingStatus::StopOrder, true) => String::from("Parado por orden"),
             (DrivingStatus::StopOrder, false) => String::from("Parando por orden"),
+            (DrivingStatus::Siding, true) => String::from("Apartado"),
+            (DrivingStatus::Siding, false) => String::from("Hacia el apartadero"),
             (DrivingStatus::Sight, _) => String::from("Marcha a la vista"),
             (DrivingStatus::Hp0, true) => String::from("Detenido ante Hp 0"),
             (DrivingStatus::Hp0, false) => String::from("Frenando ante Hp 0"),
@@ -99,6 +105,16 @@ impl DrivingStatus {
             (DrivingStatus::Ks1, _) => String::from("Fahrt"),
         }
     }
+}
+
+/// Dónde está el tren respecto a los apartaderos (TRN-10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Berth {
+    /// En la vía general, sin apartadero asignado.
+    Main,
+    /// Camino del apartadero de ese cantón.
+    Heading(CantonId),
+    Aside,
 }
 
 /// Lo que el tren publica en cada iteración para la instrumentación y el mundo (COM-11).
@@ -113,6 +129,8 @@ pub struct Body {
     pub status: DrivingStatus,
     pub pzb: String,
     pub itinerary: Itinerary,
+    /// Está en un apartadero, fuera de la vía general (TRN-10).
+    pub aside: bool,
 }
 
 /// Lo que produce una iteración.
@@ -144,6 +162,7 @@ pub struct Train {
     /// El cantón autorizado en marcha a la vista.
     sight: Option<CantonId>,
     stop_order: bool,
+    berth: Berth,
     last_order: u64,
     waiting_for: f64,
     called_waiting: bool,
@@ -174,6 +193,7 @@ impl Train {
             after_ks2: false,
             sight: None,
             stop_order: false,
+            berth: Berth::Main,
             last_order: 0,
             waiting_for: 0.0,
             called_waiting: false,
@@ -200,6 +220,7 @@ impl Train {
             status: self.status,
             pzb: self.pzb.summary(),
             itinerary: self.itinerary.clone(),
+            aside: self.berth == Berth::Aside,
         }
     }
 
@@ -232,6 +253,11 @@ impl Train {
                 }
             }
             Order::Withdraw => self.finished = true,
+            Order::TakeSiding(canton) => self.berth = Berth::Heading(canton),
+            Order::LeaveSiding => {
+                self.berth = Berth::Main;
+                self.stop_order = false;
+            }
         }
         (self, ack)
     }
@@ -279,8 +305,27 @@ impl Train {
             .map(|tail| ((tail - train.head) * dir).max(0.0))
             .filter(|&gap| gap <= params.obstacle_sighting);
 
+        // Lo que falta hasta detenerse en el apartadero asignado; con su cantón ya pasado, no se
+        // aparta (TRN-10).
+        let berth_stop = |train: &Train| match train.berth {
+            Berth::Heading(c) => line
+                .junction_position(line.exit_junction(train.track, c))
+                .map(|exit| (exit - train.head) * dir)
+                .map(|d| (c, d)),
+            Berth::Main | Berth::Aside => None,
+        };
+        if let Some((c, _)) = berth_stop(&train).filter(|&(_, d)| d < 0.0) {
+            train.berth = Berth::Main;
+            step.notes.push(format!(
+                "{}: el apartadero de {} ya ha quedado atrás",
+                train.label(),
+                line.canton_name(c)
+            ));
+        }
+        let siding = berth_stop(&train).map(|(_, d)| d - STOP_BEFORE_SIGNAL);
+
         // Conducir.
-        let target = train.target(&spec, ahead, seen, gap);
+        let target = train.target(&spec, ahead, seen, gap, siding);
         let excess = train.v > target + mps(EMERGENCY_EXCESS_KMH);
         let deceleration = if train.pzb.forced.is_some() || excess {
             spec.emergency_brake
@@ -397,6 +442,19 @@ impl Train {
             None => {}
         }
 
+        // Detenido en el punto de parada de su apartadero, entra en él (TRN-10).
+        if let Some((c, _)) = berth_stop(&train).filter(|&(c, d)| {
+            v == 0.0 && canton == Some(c) && d <= STOP_BEFORE_SIGNAL + SIDING_TOLERANCE
+        }) {
+            train.berth = Berth::Aside;
+            step.calls.push(Call::InSiding { canton: c });
+            step.notes.push(format!(
+                "{} entra en el apartadero de {}",
+                train.label(),
+                line.canton_name(c)
+            ));
+        }
+
         // Estado, paradas y llamadas (COM-09).
         let seen_now = train
             .ahead(line)
@@ -507,6 +565,14 @@ impl Train {
     }
 
     fn status_for(&self, seen: Option<SignalState>, has_signal: bool) -> DrivingStatus {
+        match (self.driving_status(seen, has_signal), self.berth) {
+            (DrivingStatus::Ks1 | DrivingStatus::Ks2, Berth::Heading(_)) => DrivingStatus::Siding,
+            (status, _) => status,
+        }
+    }
+
+    /// El estado sin contar que vaya camino del apartadero.
+    fn driving_status(&self, seen: Option<SignalState>, has_signal: bool) -> DrivingStatus {
         let expected = self.expected(seen);
         if self.pzb.awaiting_order() {
             DrivingStatus::AwaitingOrder
@@ -514,6 +580,8 @@ impl Train {
             DrivingStatus::Forced(forced.cause)
         } else if self.stop_order {
             DrivingStatus::StopOrder
+        } else if self.berth == Berth::Aside {
+            DrivingStatus::Siding
         } else if self.sight.is_some() || (expected.aspect == Aspect::Hp0 && expected.zs1) {
             DrivingStatus::Sight
         } else if !has_signal {
@@ -534,8 +602,9 @@ impl Train {
         ahead: Option<Ahead>,
         seen: Option<SignalState>,
         gap: Option<Meters>,
+        siding: Option<Meters>,
     ) -> Mps {
-        if self.pzb.forced.is_some() || self.stop_order {
+        if self.pzb.forced.is_some() || self.stop_order || self.berth == Berth::Aside {
             return 0.0;
         }
         let b = spec.service_brake;
@@ -596,10 +665,18 @@ impl Train {
                 mps(SIGHT_KMH).min(curve(0.0, g - SIGHT_GAP))
             })
         });
-        let target = [Some(effective_vmax(spec)), signal, m1000, m500, sight]
-            .into_iter()
-            .flatten()
-            .fold(f64::INFINITY, f64::min);
+        let siding = siding.map(|d| curve(0.0, d));
+        let target = [
+            Some(effective_vmax(spec)),
+            signal,
+            m1000,
+            m500,
+            sight,
+            siding,
+        ]
+        .into_iter()
+        .flatten()
+        .fold(f64::INFINITY, f64::min);
         if self.after_ks2 && expected.aspect == Aspect::Hp0 {
             target.min(self.v)
         } else {
@@ -1059,5 +1136,65 @@ mod tests {
             ]
             .map(String::from)
         );
+    }
+
+    fn order(seq: u64, order: Order) -> OrderMessage {
+        OrderMessage { seq, order }
+    }
+
+    #[test]
+    fn trn_10_a_train_stops_in_its_siding_and_only_leaves_when_told() {
+        let line = line();
+        let side = clear(&line);
+        let params = DriverParams::default();
+        // El apartadero de ARJ–VCA C01 es el cantón 19, de 48,7 a 51,2 km.
+        let train = Train::new(&spec(TrainKind::Regional, Track::V1, 44_000.0, 120.0));
+        let take = order(1, Order::TakeSiding(CantonId(19)));
+        let (train, _) = train.tick(&line, &params, DT, &[take], &side, None);
+        assert_eq!(train.status, DrivingStatus::Siding);
+        assert!(!train.body().aside);
+        let (train, step) = run(train, &line, &side, 600.0);
+        assert_eq!(train.v, 0.0);
+        assert!(train.body().aside);
+        let left = 51_200.0 - train.head;
+        assert!(
+            left > 0.0 && left <= STOP_BEFORE_SIGNAL + SIDING_TOLERANCE,
+            "{left}"
+        );
+        assert_eq!(
+            step.calls,
+            vec![Call::InSiding {
+                canton: CantonId(19)
+            }]
+        );
+        assert_eq!(train.status.text(true), "Apartado");
+        // «Continuar» no lo saca del apartadero.
+        let proceed = order(2, Order::Proceed);
+        let (train, _) = train.tick(&line, &params, DT, &[proceed], &side, None);
+        let (train, _) = run(train, &line, &side, 60.0);
+        assert!(train.v == 0.0 && train.body().aside);
+        let leave = order(3, Order::LeaveSiding);
+        let (train, _) = train.tick(&line, &params, DT, &[leave], &side, None);
+        let (train, _) = run(train, &line, &side, 60.0);
+        assert!(train.v > 0.0 && !train.body().aside);
+        assert!(train.head > 51_200.0);
+    }
+
+    #[test]
+    fn trn_10_a_siding_left_behind_is_ignored() {
+        let line = line();
+        let side = clear(&line);
+        let train = Train::new(&spec(TrainKind::Regional, Track::V1, 60_000.0, 100.0));
+        let take = order(1, Order::TakeSiding(CantonId(19)));
+        let (train, step) = train.tick(&line, &DriverParams::default(), DT, &[take], &side, None);
+        assert_eq!(
+            step.notes,
+            vec![String::from(
+                "RE 101: el apartadero de ARJ–VCA C01 ya ha quedado atrás"
+            )]
+        );
+        let (train, _) = run(train, &line, &side, 30.0);
+        assert!(train.v > 0.0);
+        assert_eq!(train.status, DrivingStatus::Ks1);
     }
 }

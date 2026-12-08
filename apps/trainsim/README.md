@@ -74,6 +74,12 @@ clap sale con 2.
 - **Trenes**: lo que sabe el CTC (cantón según el describidor, composición) y las órdenes de radio:
   parar, continuar, orden escrita (tras un frenado de emergencia de 2000 Hz) y retirar de la línea.
   Al pulsar una fila se selecciona el tren.
+- **Adelantamientos**: **Apartar**, en la fila del tren que va delante, lo manda al siguiente
+  apartadero libre que esté al menos dos cantones por delante; al llegar se detiene y deja libre la
+  vía general, y el de detrás pasa. **Reanudar** se puede pulsar en cualquier momento desde que está
+  apartado: sale solo cuando su cantón y los dos anteriores quedan libres. Antes de entrar en el
+  apartadero, anula el apartamiento. Si se pulsa antes de que el otro tren esté a dos cantones, sale
+  sin esperar a que lo adelante. En el cuadro, `⇥` marca un tren apartado.
 - **Registro**: los últimos 150 avisos, el más reciente arriba, con la hora UTC de quien los emite.
 - **Tablas**: los tramos, los tipos de tren y la carga de los mercancías con la pendiente actual.
 
@@ -110,6 +116,8 @@ curl -X POST localhost:8080/ordenes -H 'content-type: application/json' \
 | `trafico` | `activo`, `minutos`: 10, 20, 30 o 60 |
 | `factor` | `valor`: 1, 2, 5, 10 o 50 |
 | `pausa` | `activa` |
+| `apartar` | `tren`: lo aparta en el siguiente apartadero libre |
+| `reanudar` | `tren`: anula el apartamiento o lo devuelve a la vía cuando esté libre |
 
 Los tipos son `intercity`, `alvia`, `regional`, `tanks`, `containers`, `coal` y `coils`. El puesto
 anota en el registro las órdenes que no puede cumplir, como insertar en un cantón ocupado.

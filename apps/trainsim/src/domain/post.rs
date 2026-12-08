@@ -121,6 +121,14 @@ pub enum OperatorCommand {
         enabled: bool,
         interval: TrafficInterval,
     },
+    /// Apartar un tren para que lo adelanten (TRN-10).
+    TakeSiding {
+        number: TrainNumber,
+    },
+    /// Que siga un tren apartado o camino de un apartadero (TRN-11).
+    LeaveSiding {
+        number: TrainNumber,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +154,11 @@ pub enum PostInput {
     },
     /// Una entrada para el registro, de otro actor.
     Log(LogEntry),
+    /// El enclavamiento pide que se dé una orden por radio.
+    Relay {
+        number: TrainNumber,
+        order: Order,
+    },
     /// Los temporizadores: repeticiones y tráfico automático.
     Tick,
 }
@@ -274,6 +287,7 @@ impl Post {
                 self.record(entry);
                 Vec::new()
             }
+            PostInput::Relay { number, order } => self.radio(number, order, now),
             PostInput::Tick => self.tick(now),
         };
         out.extend(self.fresh.drain(..).map(PostOutput::Logged));
@@ -312,24 +326,12 @@ impl Post {
                     protects,
                 })]
             }
-            OperatorCommand::Radio { number, order } => {
-                let seq = self.next_seq;
-                self.next_seq += 1;
-                let retry_at = self.retry_at(now);
-                self.pending.insert(
-                    seq,
-                    Pending {
-                        number,
-                        order,
-                        retry_at,
-                    },
-                );
-                let text = format!("Radio a {}: {}", self.label(number), order);
-                self.record(LogEntry::info(now, text));
-                vec![PostOutput::Radio {
-                    number,
-                    message: OrderMessage { seq, order },
-                }]
+            OperatorCommand::Radio { number, order } => self.radio(number, order, now),
+            OperatorCommand::TakeSiding { number } => {
+                vec![PostOutput::Interlocking(Command::TakeSiding { number })]
+            }
+            OperatorCommand::LeaveSiding { number } => {
+                vec![PostOutput::Interlocking(Command::LeaveSiding { number })]
             }
             OperatorCommand::SetGrade { grade } => {
                 self.grade = grade;
@@ -359,6 +361,27 @@ impl Post {
                 Vec::new()
             }
         }
+    }
+
+    /// Envía una orden por radio y queda a la espera de su acuse (COM-08).
+    fn radio(&mut self, number: TrainNumber, order: Order, now: Timestamp) -> Vec<PostOutput> {
+        let seq = self.next_seq;
+        self.next_seq += 1;
+        let retry_at = self.retry_at(now);
+        self.pending.insert(
+            seq,
+            Pending {
+                number,
+                order,
+                retry_at,
+            },
+        );
+        let text = format!("Radio a {}: {}", self.label(number), order);
+        self.record(LogEntry::info(now, text));
+        vec![PostOutput::Radio {
+            number,
+            message: OrderMessage { seq, order },
+        }]
     }
 
     /// Una llamada de un maquinista (COM-09).
@@ -414,6 +437,14 @@ impl Post {
                     .map_or(station, |s| s.name);
                 self.record(LogEntry::info(now, format!("{label} ha llegado a {name}")));
                 Vec::new()
+            }
+            Call::InSiding { canton } => {
+                let text = format!(
+                    "{label} confirma que está en el apartadero de {}",
+                    line.canton_name(canton)
+                );
+                self.record(LogEntry::info(now, text));
+                vec![PostOutput::Interlocking(Command::OccupySiding { number })]
             }
             Call::Left { pk } => {
                 let text = format!(

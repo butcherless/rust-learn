@@ -22,7 +22,8 @@ use super::units::Meters;
 pub const LATENCY: SignedDuration = SignedDuration::from_secs(3);
 
 /// Una orden del puesto de mando a un maquinista; en el JSON de órdenes, `parar`, `continuar`,
-/// `orden_escrita` o `retirar`.
+/// `orden_escrita` o `retirar`. Las del apartadero solo las envía el puesto cuando el
+/// enclavamiento las ha preparado (TRN-10, TRN-11), así que no se leen del JSON.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 pub enum Order {
     #[serde(rename = "parar")]
@@ -33,6 +34,10 @@ pub enum Order {
     WrittenOrder,
     #[serde(rename = "retirar")]
     Withdraw,
+    #[serde(skip_deserializing)]
+    TakeSiding(CantonId),
+    #[serde(skip_deserializing)]
+    LeaveSiding,
 }
 
 /// Como se anota en el registro: `orden de parada`.
@@ -43,6 +48,8 @@ impl fmt::Display for Order {
             Order::Proceed => "autorización de marcha",
             Order::WrittenOrder => "orden escrita",
             Order::Withdraw => "orden de retirada",
+            Order::TakeSiding(_) => "orden de apartarse",
+            Order::LeaveSiding => "orden de salir del apartadero",
         })
     }
 }
@@ -76,6 +83,10 @@ pub enum Call {
     },
     Arrived {
         station: &'static str,
+    },
+    /// Está detenido en el apartadero que se le asignó (TRN-10).
+    InSiding {
+        canton: CantonId,
     },
     /// Ha dejado la línea tras la orden de retirada (COM-10).
     Left {

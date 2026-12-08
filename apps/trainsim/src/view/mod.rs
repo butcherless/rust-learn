@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::domain::interlocking::{CtcState, CtcTrack};
+use crate::domain::interlocking::{CtcState, CtcTrack, SidingStage};
 use crate::domain::line::{CantonId, Line, Station, Track};
 use crate::domain::log::Level;
 use crate::domain::post::{Post, TrafficInterval};
@@ -96,6 +96,8 @@ pub struct Cell {
     pub blocked: bool,
     /// Si alguno de sus cantones tiene apartadero (GEO-07).
     pub siding: bool,
+    /// Los trenes apartados en sus apartaderos (TRN-10).
+    pub aside: Vec<String>,
     /// Los números de los trenes que la ocupan según el describidor.
     pub owners: Vec<u32>,
     pub labels: Vec<String>,
@@ -149,6 +151,8 @@ pub struct TrainRow {
     pub track: Track,
     /// El cantón de su cabeza según el describidor: lo que sabe el CTC.
     pub canton: String,
+    /// Su apartadero, si tiene uno (TRN-10, TRN-11): la página ofrece entonces reanudarlo.
+    pub siding: Option<String>,
     pub composition: String,
     pub length: String,
     pub mass: String,
@@ -167,6 +171,7 @@ pub struct TrainSim {
     pub status: String,
     pub age: f64,
     pub stale: bool,
+    pub aside: bool,
     /// El rectángulo a escala en su fila: borde izquierdo y ancho en % del tramo.
     pub left: f64,
     pub width: f64,
@@ -267,6 +272,7 @@ fn cell(
     ctc: &CtcTrack,
     (group, cantons): (&str, std::ops::Range<usize>),
     labels: &BTreeMap<u32, String>,
+    aside: &Aside,
 ) -> Cell {
     let ids: Vec<CantonId> = cantons.clone().map(CantonId).collect();
     // El último cantón en el sentido de la vía: el de PK más alto en vía 1 y el más bajo en vía 2.
@@ -296,6 +302,10 @@ fn cell(
         occupied: ids.iter().any(|c| ctc.occupied[c.0]),
         blocked: ids.iter().any(|c| ctc.blocked[c.0]),
         siding: ids.iter().any(|&c| line.has_siding(track, c)),
+        aside: ids
+            .iter()
+            .filter_map(|&c| aside.get(&(track, c)).cloned())
+            .collect(),
         labels: owners.iter().map(|&n| label_of(n)).collect(),
         owners,
         signal: last.and_then(|c| mark(line, track, ctc, c, span)),
@@ -344,7 +354,11 @@ fn cell(
         } else {
             format!(" ({})", c.labels.join(", "))
         };
-        let siding = if c.siding { " · apartadero" } else { "" };
+        let siding = match (c.siding, aside.get(&(track, CantonId(c.id)))) {
+            (true, Some(train)) => format!(" · apartadero ({train})"),
+            (true, None) => String::from(" · apartadero"),
+            (false, _) => String::new(),
+        };
         format!("{}: {state}{trains} · señal {}{siding}", c.name, c.signal)
     });
     let head = format!(
@@ -362,7 +376,22 @@ fn cell(
     }
 }
 
+/// Los trenes que están dentro de un apartadero, por vía y cantón.
+type Aside = BTreeMap<(Track, CantonId), String>;
+
+fn aside(ctc: &CtcState) -> Aside {
+    ctc.trains
+        .iter()
+        .filter_map(|t| {
+            t.siding
+                .filter(|s| s.stage != SidingStage::Assigned)
+                .map(|s| ((t.record.track, s.canton), t.record.label()))
+        })
+        .collect()
+}
+
 fn rows(line: &Line, ctc: &CtcState, labels: &BTreeMap<u32, String>) -> Vec<Row> {
+    let aside = aside(ctc);
     line.sections()
         .iter()
         .filter_map(|section| {
@@ -397,6 +426,7 @@ fn rows(line: &Line, ctc: &CtcState, labels: &BTreeMap<u32, String>) -> Vec<Row>
                                     &ctc.tracks[track.index()],
                                     (&line.group_name(section.from, g), range.clone()),
                                     labels,
+                                    &aside,
                                 )
                             }),
                         }
@@ -439,6 +469,7 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                     status: body.status.text(body.v == 0.0),
                     age: (age * 10.0).round() / 10.0,
                     stale: age > STALE_S,
+                    aside: body.aside,
                     left: percent(low),
                     width: percent(high) - percent(low),
                 }
@@ -451,6 +482,16 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                 canton: t
                     .head_canton
                     .map_or_else(String::new, |c| line.canton_name(c)),
+                siding: t.siding.map(|s| {
+                    let place = line.canton_name(s.canton);
+                    match s.stage {
+                        SidingStage::Assigned => format!("va a apartarse en {place}"),
+                        SidingStage::Occupied => format!("apartado en {place}"),
+                        SidingStage::Leaving => {
+                            format!("apartado en {place}, esperando vía libre")
+                        }
+                    }
+                }),
                 composition: record.consist.description.clone(),
                 length: meters(record.consist.length),
                 mass: record
@@ -782,5 +823,43 @@ mod tests {
             assert_eq!(value.map(json).ok().as_deref(), Some(expected));
         });
         assert_eq!(meters(332.48), "332,5 m");
+    }
+
+    #[test]
+    fn trn_10_the_panel_shows_where_a_train_is_set_aside() {
+        let line = shared_line();
+        let sim = Simulation::new(line.clone(), start(), Options::default())
+            .operator(OperatorCommand::Insert {
+                track: Track::V1,
+                canton: CantonId(16),
+                kind: TrainKind::Regional,
+            })
+            .operator(OperatorCommand::TakeSiding {
+                number: TrainNumber(101),
+            });
+        let heading = view(&sim, &line);
+        assert_eq!(
+            heading.trains[0].siding.as_deref(),
+            Some("va a apartarse en ARJ–VCA C01")
+        );
+        let sim = sim.run(600.0);
+        let p = view(&sim, &line);
+        let train = &p.trains[0];
+        assert_eq!(train.siding.as_deref(), Some("apartado en ARJ–VCA C01"));
+        assert_eq!(train.canton, "");
+        assert!(train.sim.as_ref().is_some_and(|s| s.aside));
+        let cell = &p.rows[1].groups[0].tracks[0];
+        assert!(!cell.occupied);
+        assert_eq!(cell.aside, vec![String::from("RE 101")]);
+        assert!(
+            cell.tooltip.contains("apartadero (RE 101)"),
+            "{}",
+            cell.tooltip
+        );
+        let sim = sim.operator(OperatorCommand::LeaveSiding {
+            number: TrainNumber(101),
+        });
+        let p = view(&sim.run(60.0), &line);
+        assert_eq!(p.trains[0].siding, None);
     }
 }

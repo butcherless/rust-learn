@@ -74,6 +74,12 @@ pub enum WebOrder {
     Pausa {
         activa: bool,
     },
+    Apartar {
+        tren: TrainNumber,
+    },
+    Reanudar {
+        tren: TrainNumber,
+    },
 }
 
 /// A quién va una orden: al puesto o al reloj.
@@ -131,6 +137,8 @@ pub fn target(order: WebOrder) -> Target {
         }),
         WebOrder::Factor { valor } => Target::Factor(valor),
         WebOrder::Pausa { activa } => Target::Pause(activa),
+        WebOrder::Apartar { tren } => Target::Post(OperatorCommand::TakeSiding { number: tren }),
+        WebOrder::Reanudar { tren } => Target::Post(OperatorCommand::LeaveSiding { number: tren }),
     }
 }
 
@@ -375,6 +383,18 @@ mod tests {
                 Target::Factor(TimeFactor::Ten),
             ),
             (r#"{"orden":"pausa","activa":true}"#, Target::Pause(true)),
+            (
+                r#"{"orden":"apartar","tren":101}"#,
+                Target::Post(OperatorCommand::TakeSiding {
+                    number: TrainNumber(101),
+                }),
+            ),
+            (
+                r#"{"orden":"reanudar","tren":101}"#,
+                Target::Post(OperatorCommand::LeaveSiding {
+                    number: TrainNumber(101),
+                }),
+            ),
         ];
         cases.into_iter().for_each(|(json, expected)| {
             let order: WebOrder = serde_json::from_str(json).expect(json);
@@ -390,6 +410,11 @@ mod tests {
                 "la vía 3 no existe",
             ),
             (r#"{"orden":"expedir","via":1,"tipo":"ave"}"#, "`ave`"),
+            // Las órdenes del apartadero no se pueden dar a mano por radio.
+            (
+                r#"{"orden":"radio","tren":1,"mensaje":"LeaveSiding"}"#,
+                "`LeaveSiding`",
+            ),
             (
                 r#"{"orden":"radio","tren":1,"mensaje":"saltar"}"#,
                 "`saltar`",

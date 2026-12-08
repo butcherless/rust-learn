@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use jiff::Timestamp;
+use trainsim::domain::interlocking::SidingStage;
 use trainsim::domain::line::{CantonId, Line, Track};
 use trainsim::domain::post::{OperatorCommand, TrafficInterval};
 use trainsim::domain::radio::Order;
@@ -80,6 +81,137 @@ fn trn_09_on_a_clear_line_the_eta_matches_the_arrival() {
             (taken - eta).abs() < 0.02 * taken,
             "{kind:?}: ETA {eta} s, tarda {taken} s"
         );
+    });
+}
+
+const SLOW: TrainNumber = TrainNumber(101);
+const FAST: TrainNumber = TrainNumber(103);
+
+fn dispatch(sim: Simulation, kind: TrainKind) -> Simulation {
+    sim.operator(OperatorCommand::Dispatch {
+        track: Track::V1,
+        kind,
+    })
+}
+
+/// Avanza de segundo en segundo hasta que se cumpla `done`, como mucho una hora y media.
+fn run_until(sim: Simulation, what: &str, done: impl Fn(&Simulation) -> bool) -> Simulation {
+    let sim = (0..5_400).fold(sim, |sim, _| if done(&sim) { sim } else { sim.run(1.0) });
+    assert!(done(&sim), "no llega a: {what}");
+    sim
+}
+
+fn siding(sim: &Simulation, number: TrainNumber) -> Option<SidingStage> {
+    sim.ctc()
+        .trains
+        .into_iter()
+        .find(|t| t.record.number == number)
+        .and_then(|t| t.siding)
+        .map(|s| s.stage)
+}
+
+fn head(sim: &Simulation, number: TrainNumber) -> f64 {
+    sim.train(number).map_or(f64::INFINITY, |t| t.head)
+}
+
+/// Un carbonero que se aparta en Aranjuez con un Intercity detrás.
+fn slow_train_aside() -> Simulation {
+    let sim = dispatch(sim(short_line(), Options::default()), TrainKind::Coal)
+        .operator(OperatorCommand::TakeSiding { number: SLOW })
+        .run(300.0);
+    run_until(
+        dispatch(sim, TrainKind::Intercity),
+        "carbonero apartado",
+        |s| siding(s, SLOW) == Some(SidingStage::Occupied),
+    )
+}
+
+/// Al final: nada ha chocado ni rebasado un Hp 0, el rápido ha llegado antes y la línea queda
+/// libre.
+fn assert_overtaken(sim: Simulation) {
+    let sim = sim.run_until_empty(3.0 * 3_600.0);
+    assert_eq!(sim.overruns(), 0);
+    assert_eq!(sim.errors().count(), 0, "{:?}", texts(&sim));
+    assert!(all_free(&sim));
+    let arrival = |label: &str| {
+        texts(&sim)
+            .iter()
+            .position(|t| t.starts_with(label) && t.contains("ha llegado"))
+            .expect("ha llegado")
+    };
+    assert!(arrival("IC 103") < arrival("CAR 101"));
+}
+
+#[test]
+fn trn_11_a_fast_train_overtakes_a_slow_one_set_aside() {
+    let sim = slow_train_aside();
+    let berth = head(&sim, SLOW);
+    // El Intercity pasa de largo con el carbonero parado.
+    let sim = run_until(sim, "adelantamiento", |s| head(s, FAST) > berth + 8_000.0);
+    assert_eq!(head(&sim, SLOW), berth);
+    let sim = sim.operator(OperatorCommand::LeaveSiding { number: SLOW });
+    let sim = run_until(sim, "carbonero en marcha", |s| {
+        head(s, SLOW) > berth + 500.0
+    });
+    assert_eq!(siding(&sim, SLOW), None);
+    assert_overtaken(sim);
+}
+
+#[test]
+fn trn_11_resuming_before_the_overtake_waits_for_the_other_train() {
+    // El rápido ya está encima: a menos de dos cantones.
+    let sim = slow_train_aside();
+    let berth = head(&sim, SLOW);
+    let sim = run_until(sim, "Intercity cerca", |s| head(s, FAST) > berth - 4_000.0);
+    let sim = sim
+        .operator(OperatorCommand::LeaveSiding { number: SLOW })
+        .run(5.0);
+    assert_eq!(siding(&sim, SLOW), Some(SidingStage::Leaving));
+    assert_eq!(head(&sim, SLOW), berth);
+    assert_overtaken(sim);
+}
+
+#[test]
+fn trn_10_safety_properties_hold_while_trains_are_set_aside_and_resumed() {
+    [1, 2, 3].into_iter().for_each(|seed| {
+        let start = sim(
+            short_line(),
+            Options {
+                seed,
+                traffic: true,
+                loss: 0.3,
+                ..Options::default()
+            },
+        )
+        .operator(OperatorCommand::SetTraffic {
+            enabled: true,
+            interval: TrafficInterval::Ten,
+        });
+        // Cada 4 minutos reanuda los que ya están dentro de un apartadero y aparta otro tren.
+        let sim = (0..30).fold(start, |sim, round| {
+            let trains = sim.ctc().trains;
+            let resumed = trains
+                .iter()
+                .filter(|t| t.siding.is_some_and(|s| s.stage == SidingStage::Occupied))
+                .map(|t| OperatorCommand::LeaveSiding {
+                    number: t.record.number,
+                });
+            let set_aside = trains
+                .get(round % trains.len().max(1))
+                .filter(|t| t.siding.is_none())
+                .map(|t| OperatorCommand::TakeSiding {
+                    number: t.record.number,
+                });
+            let orders: Vec<OperatorCommand> = resumed.chain(set_aside).collect();
+            orders
+                .into_iter()
+                .fold(sim, Simulation::operator)
+                .run(240.0)
+        });
+        assert!(logged(&sim, "la vía general queda libre"), "semilla {seed}");
+        assert!(logged(&sim, "Vía general libre"), "semilla {seed}");
+        assert_eq!(sim.overruns(), 0, "semilla {seed}");
+        assert_eq!(sim.errors().count(), 0, "semilla {seed}: {:?}", texts(&sim));
     });
 }
 
