@@ -94,8 +94,8 @@ pub struct Group {
 pub struct Cell {
     pub occupied: bool,
     pub blocked: bool,
-    /// Si alguno de sus cantones tiene apartadero (GEO-07).
-    pub siding: bool,
+    /// La señal de su apartadero, si alguno de sus cantones tiene uno (GEO-07, TRN-12).
+    pub siding: Option<SidingSignal>,
     /// Los trenes apartados en sus apartaderos (TRN-10).
     pub aside: Vec<String>,
     /// Los números de los trenes que la ocupan según el describidor.
@@ -108,6 +108,16 @@ pub struct Cell {
     pub cantons: Vec<CantonTip>,
     /// Grupo, vía, PK y cada cantón con su estado y su señal (especificación, d: tooltips).
     pub tooltip: String,
+}
+
+/// La señal triangular de un apartadero (TRN-12).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SidingSignal {
+    /// Dónde cae el final de su cantón en el grupo, en % desde el PK más bajo.
+    pub offset: f64,
+    /// Sin aspecto, está apagada: el apartadero está libre.
+    pub aspect: Option<Aspect>,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -240,6 +250,49 @@ fn station_ref(s: &Station) -> StationRef {
     }
 }
 
+/// Lo que muestra la señal de un apartadero según la fase de su tren (TRN-12).
+fn siding_aspect(stage: SidingStage) -> Aspect {
+    match stage {
+        SidingStage::Assigned | SidingStage::Occupied | SidingStage::Leaving => Aspect::Hp0,
+        SidingStage::Departing => Aspect::Ks1,
+    }
+}
+
+fn siding_signal(
+    line: &Line,
+    ctc: &CtcState,
+    track: Track,
+    c: CantonId,
+    (start, end): (f64, f64),
+) -> Option<SidingSignal> {
+    let canton = line.canton(c).filter(|_| line.has_siding(track, c))?;
+    let position = match track {
+        Track::V1 => canton.end,
+        Track::V2 => canton.start,
+    };
+    let aspect = ctc
+        .trains
+        .iter()
+        .filter(|t| t.record.track == track)
+        .find_map(|t| t.siding.filter(|s| s.canton == c))
+        .map(|s| siding_aspect(s.stage));
+    let state = aspect.map_or_else(|| String::from("apagada"), |a| a.to_string());
+    Some(SidingSignal {
+        offset: percent(position, (start, end)),
+        aspect,
+        text: format!("señal del apartadero de {}: {state}", line.canton_name(c)),
+    })
+}
+
+/// Dónde cae `position` entre `start` y `end`, en %.
+fn percent(position: f64, (start, end): (f64, f64)) -> f64 {
+    if end > start {
+        ((position - start) / (end - start) * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    }
+}
+
 /// Las marcas de las señales de salida de unos cantones en una vía.
 fn mark(
     line: &Line,
@@ -253,11 +306,7 @@ fn mark(
         SignalMark {
             protects: s.protects.0,
             position: s.position,
-            offset: if end > start {
-                ((s.position - start) / (end - start) * 100.0).clamp(0.0, 100.0)
-            } else {
-                0.0
-            },
+            offset: percent(s.position, (start, end)),
             aspect: ctc.aspects[s.protects.0],
             zs1: ctc.zs1[s.protects.0],
             text: format!("{name}: {}", aspect_text(ctc, s.protects)),
@@ -269,11 +318,12 @@ fn mark(
 fn cell(
     line: &Line,
     track: Track,
-    ctc: &CtcTrack,
+    state: &CtcState,
     (group, cantons): (&str, std::ops::Range<usize>),
     labels: &BTreeMap<u32, String>,
     aside: &Aside,
 ) -> Cell {
+    let ctc = &state.tracks[track.index()];
     let ids: Vec<CantonId> = cantons.clone().map(CantonId).collect();
     // El último cantón en el sentido de la vía: el de PK más alto en vía 1 y el más bajo en vía 2.
     let last = match track {
@@ -301,7 +351,9 @@ fn cell(
     let cell = Cell {
         occupied: ids.iter().any(|c| ctc.occupied[c.0]),
         blocked: ids.iter().any(|c| ctc.blocked[c.0]),
-        siding: ids.iter().any(|&c| line.has_siding(track, c)),
+        siding: ids
+            .iter()
+            .find_map(|&c| siding_signal(line, state, track, c, span)),
         aside: ids
             .iter()
             .filter_map(|&c| aside.get(&(track, c)).cloned())
@@ -384,7 +436,7 @@ fn aside(ctc: &CtcState) -> Aside {
         .iter()
         .filter_map(|t| {
             t.siding
-                .filter(|s| s.stage != SidingStage::Assigned)
+                .filter(|s| matches!(s.stage, SidingStage::Occupied | SidingStage::Leaving))
                 .map(|s| ((t.record.track, s.canton), t.record.label()))
         })
         .collect()
@@ -423,7 +475,7 @@ fn rows(line: &Line, ctc: &CtcState, labels: &BTreeMap<u32, String>) -> Vec<Row>
                                 cell(
                                     line,
                                     track,
-                                    &ctc.tracks[track.index()],
+                                    ctc,
                                     (&line.group_name(section.from, g), range.clone()),
                                     labels,
                                     &aside,
@@ -490,6 +542,7 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                         SidingStage::Leaving => {
                             format!("apartado en {place}, esperando vía libre")
                         }
+                        SidingStage::Departing => format!("sale de {place}"),
                     }
                 }),
                 composition: record.consist.description.clone(),
@@ -842,6 +895,23 @@ mod tests {
             heading.trains[0].siding.as_deref(),
             Some("va a apartarse en ARJ–VCA C01")
         );
+        // La señal triangular del apartadero, al final de su cantón (TRN-12).
+        let signal = |p: &Panel| p.rows[1].groups[0].tracks[0].siding.clone();
+        let aspect = |p: &Panel| signal(p).and_then(|s| s.aspect);
+        assert_eq!(aspect(&heading), Some(Aspect::Hp0));
+        assert_eq!(
+            signal(&heading).map(|s| s.text),
+            Some(String::from("señal del apartadero de ARJ–VCA C01: Hp 0"))
+        );
+        // En vía 2, libre, está apagada; un grupo sin apartadero no la tiene.
+        assert_eq!(
+            heading.rows[1].groups[4].tracks[1]
+                .siding
+                .as_ref()
+                .map(|s| (s.aspect, s.offset > 0.0)),
+            Some((None, true))
+        );
+        assert_eq!(heading.rows[1].groups[1].tracks[0].siding, None);
         let sim = sim.run(600.0);
         let p = view(&sim, &line);
         let train = &p.trains[0];
@@ -859,7 +929,14 @@ mod tests {
         let sim = sim.operator(OperatorCommand::LeaveSiding {
             number: TrainNumber(101),
         });
+        let leaving = view(&sim, &line);
+        assert_eq!(aspect(&leaving), Some(Aspect::Ks1));
+        assert_eq!(
+            leaving.trains[0].siding.as_deref(),
+            Some("sale de ARJ–VCA C01")
+        );
         let p = view(&sim.run(60.0), &line);
         assert_eq!(p.trains[0].siding, None);
+        assert_eq!(aspect(&p), None);
     }
 }

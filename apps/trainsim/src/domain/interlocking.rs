@@ -69,6 +69,8 @@ pub enum SidingStage {
     Occupied,
     /// Apartado y esperando que la vía general quede libre.
     Leaving,
+    /// De vuelta en la vía general, hasta que su cabeza deje el cantón.
+    Departing,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -398,6 +400,12 @@ impl Interlocking {
                             t.heads[a.0].push_back(number);
                         }
                         t.passages.entry(junction).or_default().push_back(number);
+                        // Al dejar el cantón, el que salía libera su apartadero (TRN-11).
+                        if self.sidings.get(&number).is_some_and(|s| {
+                            s.stage == SidingStage::Departing && Some(s.canton) == behind
+                        }) {
+                            self.sidings.remove(&number);
+                        }
                     }
                     None => out.push(Output::Log(LogEntry::warning(
                         now,
@@ -624,7 +632,7 @@ impl Interlocking {
         if let Some(siding) = self
             .sidings
             .remove(&number)
-            .filter(|s| s.stage != SidingStage::Assigned)
+            .filter(|s| matches!(s.stage, SidingStage::Occupied | SidingStage::Leaving))
         {
             let text = format!(
                 "Apartadero de {} libre tras retirar {}",
@@ -774,6 +782,10 @@ impl Interlocking {
         let label = record.label();
         let place = self.canton_text(record.track, siding.canton);
         match siding.stage {
+            SidingStage::Departing => {
+                let text = format!("{label} ya está saliendo de {place}");
+                (self, vec![Output::Log(LogEntry::info(now, text))])
+            }
             SidingStage::Assigned => {
                 self.sidings.remove(&number);
                 let text = format!("{label} ya no se aparta en {place}");
@@ -832,7 +844,13 @@ impl Interlocking {
                 let t = il.track_mut(record.track);
                 t.add(Some(canton), i64::from(record.consist.axles));
                 t.heads[canton.0].push_back(number);
-                il.sidings.remove(&number);
+                il.sidings.insert(
+                    number,
+                    Siding {
+                        canton,
+                        stage: SidingStage::Departing,
+                    },
+                );
                 let text = format!(
                     "Vía general libre: {} sale de {}",
                     record.label(),
@@ -1578,9 +1596,20 @@ mod tests {
             }),
         );
         assert_eq!(radios(&out), vec![(101, Order::LeaveSiding)]);
-        assert_eq!(siding_of(&il, 101), None);
+        let departing = Some(SidingStage::Departing);
+        assert_eq!(siding_of(&il, 101).map(|s| s.stage), departing);
         assert!(occupied(&il, 19));
         assert_eq!(il.ctc().trains[0].head_canton, Some(CantonId(19)));
+        let (il, out) = command(il, Command::LeaveSiding { number: FIRST });
+        assert_eq!(
+            texts(&out),
+            vec![String::from(
+                "RE 101 ya está saliendo de ARJ–VCA C01, vía 1"
+            )]
+        );
+        // El apartadero queda libre cuando la cabeza deja el cantón.
+        let il = pulse(il, Track::V1, 20, 1, Passage::First);
+        assert_eq!(siding_of(&il, 101), None);
     }
 
     #[test]
