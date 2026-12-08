@@ -64,7 +64,8 @@ clap sale con 2.
   automático y su intervalo, y la capa de simulador.
 - **Cuadro de vías**: una fila por tramo, Madrid arriba, con el código y el PK de cada estación a los
   lados. Cada bloque es un grupo de cantones, con la vía 2 arriba y la vía 1 abajo. Gris es libre, rojo
-  ocupado, cian ocupado por el tren seleccionado y el borde naranja discontinuo, bloqueado. El punto
+  ocupado, cian ocupado por el tren seleccionado y el borde naranja discontinuo, bloqueado. Una franja
+  azul marca los grupos con apartadero, uno después de cada estación en cada vía. El punto
   grande es la señal de salida del grupo y los pequeños, las intermedias: rojo Hp 0, amarillo Ks 2,
   verde Ks 1; los tres puntos blancos (∴) son un Zs 1 encendido. Al pasar por encima se ven los
   cantones del grupo con su estado y su señal. Al pulsar un grupo se abre su detalle, cantón a

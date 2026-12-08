@@ -94,6 +94,8 @@ pub struct Group {
 pub struct Cell {
     pub occupied: bool,
     pub blocked: bool,
+    /// Si alguno de sus cantones tiene apartadero (GEO-07).
+    pub siding: bool,
     /// Los números de los trenes que la ocupan según el describidor.
     pub owners: Vec<u32>,
     pub labels: Vec<String>,
@@ -128,6 +130,7 @@ pub struct CantonTip {
     pub end: String,
     pub occupied: bool,
     pub blocked: bool,
+    pub siding: bool,
     pub labels: Vec<String>,
     /// El aspecto de su señal de salida, si la tiene.
     pub aspect: Option<Aspect>,
@@ -292,6 +295,7 @@ fn cell(
     let cell = Cell {
         occupied: ids.iter().any(|c| ctc.occupied[c.0]),
         blocked: ids.iter().any(|c| ctc.blocked[c.0]),
+        siding: ids.iter().any(|&c| line.has_siding(track, c)),
         labels: owners.iter().map(|&n| label_of(n)).collect(),
         owners,
         signal: last.and_then(|c| mark(line, track, ctc, c, span)),
@@ -311,6 +315,7 @@ fn cell(
                 end: format_km(canton.end),
                 occupied: ctc.occupied[canton.id.0],
                 blocked: ctc.blocked[canton.id.0],
+                siding: line.has_siding(track, canton.id),
                 labels: ctc.owners[canton.id.0]
                     .iter()
                     .map(|n| label_of(n.0))
@@ -339,7 +344,8 @@ fn cell(
         } else {
             format!(" ({})", c.labels.join(", "))
         };
-        format!("{}: {state}{trains} · señal {}", c.name, c.signal)
+        let siding = if c.siding { " · apartadero" } else { "" };
+        format!("{}: {state}{trains} · señal {}{siding}", c.name, c.signal)
     });
     let head = format!(
         "{group} · vía {} · PK {} – {}",
@@ -674,7 +680,7 @@ mod tests {
             v1.tooltip.lines().take(4).collect::<Vec<_>>(),
             [
                 "MPA–ARJ G1 · vía 1 · PK 0,0 – 10,0",
-                "MPA–ARJ C01: libre · señal Ks 2",
+                "MPA–ARJ C01: libre · señal Ks 2 · apartadero",
                 "MPA–ARJ C02: libre · señal Hp 0",
                 "MPA–ARJ C03: ocupado (IC 101) · señal Ks 1",
             ]

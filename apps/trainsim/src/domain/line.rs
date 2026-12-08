@@ -4,6 +4,7 @@
 //! - [`Line::new`] divide cada tramo en cantones (GEO-02) y sus grupos de pantalla (GEO-03).
 //! - [`Line::canton_at`] asigna un PK a un cantón según el sentido (GEO-05).
 //! - [`Line::signal`] y [`Line::exit_signal`] sitúan las señales (SEN-01, SEN-03).
+//! - [`Line::has_siding`] dice qué cantones tienen apartadero (GEO-07).
 //! - [`Line::crossed_junctions`] da las juntas que cruza un punto del tren al moverse (COM-02).
 //! - [`Line::canton_name`] y [`Line::group_name`] nombran cantones y grupos (GEO-06).
 
@@ -336,6 +337,16 @@ impl Line {
         .map(CantonId)
     }
 
+    /// Si el cantón tiene apartadero en esa vía: es el primero después de una estación en el
+    /// sentido de la marcha (GEO-07).
+    pub fn has_siding(&self, track: Track, c: CantonId) -> bool {
+        self.canton(c).is_some_and(|canton| {
+            self.previous(track, c)
+                .and_then(|p| self.canton(p))
+                .is_none_or(|previous| previous.section != canton.section)
+        })
+    }
+
     /// El PK de una junta.
     pub fn junction_position(&self, j: JunctionId) -> Option<Meters> {
         match self.cantons.get(j.0) {
@@ -474,6 +485,34 @@ impl Line {
 mod tests {
     use super::*;
     use crate::fixtures::line;
+
+    #[test]
+    fn geo_07_each_track_has_a_siding_after_every_station() {
+        let line = line();
+        [Track::V1, Track::V2].into_iter().for_each(|track| {
+            let sidings: Vec<usize> = line
+                .cantons()
+                .iter()
+                .filter(|c| line.has_siding(track, c.id))
+                .map(|c| c.section)
+                .collect();
+            assert_eq!(sidings, (0..17).collect::<Vec<_>>(), "{track:?}");
+        });
+        // Madrid – Aranjuez tiene 19 cantones: el primero en vía 1 y el último en vía 2.
+        [
+            (Track::V1, 0, true),
+            (Track::V1, 18, false),
+            (Track::V1, 19, true),
+            (Track::V2, 0, false),
+            (Track::V2, 18, true),
+            (Track::V2, 227, true),
+            (Track::V1, 228, false),
+        ]
+        .into_iter()
+        .for_each(|(track, c, siding)| {
+            assert_eq!(line.has_siding(track, CantonId(c)), siding, "{track:?} {c}");
+        });
+    }
 
     fn station(code: &'static str, pk: Meters) -> Station {
         Station {

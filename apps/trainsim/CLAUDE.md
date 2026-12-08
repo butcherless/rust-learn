@@ -26,7 +26,7 @@ Tras tocar `view/`, `web.rs` o `web/index.html`, arranca la web y mírala: los t
 Actores con estado propio que solo se comunican por mensajes, y cuyo comportamiento es una función pura (IMP-06). Cada módulo explica en su `//!` qué hace y qué reglas cumple.
 
 - **`domain`**, puro y síncrono, sin tokio. Cada actor es un valor con una transición `handle`/`tick` que recibe el estado y un mensaje y devuelve el estado nuevo y lo que envía:
-  - `line` (geometría, cantones, grupos de pantalla, señales), `rolling_stock` (tipos, composición, tracción y carga), `units`, `train_id`, `log`, `rng` (SplitMix64 propio, para no depender de `rand`), `jitter` (la dispersión de los temporizadores, TMP-10).
+  - `line` (geometría, cantones, grupos de pantalla, señales, apartaderos), `rolling_stock` (tipos, composición, tracción y carga), `units`, `train_id`, `log`, `rng` (SplitMix64 propio, para no depender de `rand`), `jitter` (la dispersión de los temporizadores, TMP-10).
   - `interlocking`: contadores de ejes, describidor, aspectos de las señales, bloqueos, Zs 1, expedición e inserción. Publica `Trackside` (lo que ve el tren en la vía) y `CtcState` (lo que ve el puesto).
   - `train`: el tren con su maquinista y su `pzb`. Solo sabe lo que ve (señales a 1000 m, la cola de delante a 500 m), lo que le dicen los imanes y lo que recibe por radio.
   - `itinerary`: el viaje de cada tren, con los cantones visitados y por visitar (TRN-08), las distancias y el tiempo con vía libre de la ETA (TRN-09).

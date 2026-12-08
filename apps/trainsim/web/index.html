@@ -45,6 +45,8 @@
   .cell.occupied { background: var(--occupied); }
   .cell.selected { background: var(--selected); color: #000; }
   .cell.blocked { outline: 2px dashed var(--blocked); outline-offset: -2px; }
+  .cell.siding.v1 { box-shadow: inset 0 -3px 0 var(--accent); }
+  .cell.siding.v2 { box-shadow: inset 0 3px 0 var(--accent); }
   .sig { position: absolute; top: 4px; width: 9px; height: 9px; border-radius: 50%; border: 1px solid #000; }
   .v1 .sig.exit { right: 1px; } .v2 .sig.exit { left: 1px; }
   .sig.hp0 { background: var(--hp0); } .sig.ks2 { background: var(--ks2); } .sig.ks1 { background: var(--ks1); }
@@ -227,7 +229,7 @@ function signal(mark, cls) {
 
 function cell(c, track) {
   const mine = picked !== null && c.owners.includes(picked);
-  const cls = ["cell", `v${track}`, mine ? "selected" : c.occupied ? "occupied" : "", c.blocked ? "blocked" : ""].join(" ");
+  const cls = ["cell", `v${track}`, mine ? "selected" : c.occupied ? "occupied" : "", c.blocked ? "blocked" : "", c.siding ? "siding" : ""].join(" ");
   // Las señales intermedias se marcan con su color, para que un Hp 0 no quede oculto.
   const mids = c.marks.map((m) => signal(m, "mid")).join("");
   const zs1 = [c.signal, ...c.marks].some((m) => m && m.zs1) ? `<span class="zs1dots">∴</span>` : "";
@@ -267,7 +269,7 @@ function paintDetail(p) {
     const state = k.blocked ? "bloqueado" : k.occupied ? "ocupado" : "libre";
     const zs1 = k.protects === null ? "" :
       `<button data-zs1="${track}:${k.protects}">${k.zs1 ? "Anular Zs 1" : "Zs 1"}</button>`;
-    return `<tr><td>${track}</td><td>${esc(k.name)}</td><td>${esc(k.start)} – ${esc(k.end)}</td><td>${state}</td><td>${esc(k.labels.join(", "))}</td><td>${esc(k.signal)}</td>
+    return `<tr><td>${track}</td><td>${esc(k.name)}${k.siding ? " · apartadero" : ""}</td><td>${esc(k.start)} – ${esc(k.end)}</td><td>${state}</td><td>${esc(k.labels.join(", "))}</td><td>${esc(k.signal)}</td>
       <td><button data-block="${track}:${k.id}">${k.blocked ? "Desbloquear" : "Bloquear"}</button>${zs1}<button data-insert="${track}:${k.id}">Insertar tren</button></td></tr>`;
   })).join("");
 }
