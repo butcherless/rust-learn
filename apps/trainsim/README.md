@@ -90,7 +90,7 @@ La página usa las tres primeras rutas; todas sirven para guiones:
 - `POST /ordenes`: una orden en JSON. Responde 204 si la acepta, 422 con el motivo si no es una
   orden o si una vía, un tipo, un mensaje, una pendiente, un intervalo o un factor no existen, 400
   si no es JSON y 503 si la simulación ha terminado.
-- `GET /trenes`: el viaje de cada tren en la línea, en JSON. `GET /trenes/{numero}`: el de uno, o
+- `GET /trains`: el viaje de cada tren en la línea, en JSON. `GET /trains/{number}`: el de uno, o
   404 si no está.
 
 ```bash
@@ -116,7 +116,7 @@ anota en el registro las órdenes que no puede cumplir, como insertar en un cant
 ### Seguir un tren
 
 ```bash
-curl localhost:8080/trenes/101
+curl localhost:8080/trains/101
 ```
 
 | Campo | Qué es |

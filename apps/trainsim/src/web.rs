@@ -1,5 +1,5 @@
 //! El adaptador web (IMP-11): `GET /` sirve la página, `GET /eventos` empuja el panel cada 250 ms
-//! de media de tiempo real, con dispersión (TMP-10), como Server-Sent Events, `GET /estado` lo da una vez, `GET /trenes` y `GET /trenes/{numero}` dan los viajes (IMP-14) y
+//! de media de tiempo real, con dispersión (TMP-10), como Server-Sent Events, `GET /estado` lo da una vez, `GET /trains` y `GET /trains/{number}` dan los viajes (IMP-14) y
 //! `POST /ordenes` recibe las órdenes del operador. La
 //! página solo pinta lo que calcula [`crate::view`] y envía órdenes; no decide nada.
 
@@ -241,8 +241,8 @@ pub fn router(handles: Arc<Handles>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/estado", get(state))
-        .route("/trenes", get(trains))
-        .route("/trenes/{numero}", get(train))
+        .route("/trains", get(trains))
+        .route("/trains/{number}", get(train))
         .route("/ordenes", post(orders))
         .route("/eventos", get(events))
         .with_state(handles)
@@ -536,12 +536,12 @@ mod tests {
     async fn imp_14_the_trips_are_served_one_by_one_or_all_together() {
         let handles = handles();
         assert_eq!(
-            fetch(&handles, "/trenes").await,
+            fetch(&handles, "/trains").await,
             (StatusCode::OK, String::from("[]"))
         );
         send(&handles, r#"{"orden":"expedir","via":1,"tipo":"alvia"}"#).await;
         tokio::time::sleep(Duration::from_secs(120)).await;
-        let (status, body) = fetch(&handles, "/trenes/101").await;
+        let (status, body) = fetch(&handles, "/trains/101").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let one: serde_json::Value = serde_json::from_str(&body).expect("JSON válido");
         // El contrato del JSON.
@@ -567,18 +567,18 @@ mod tests {
         ]
         .into_iter()
         .for_each(|field| assert!(!one[field].is_null(), "{field}: {body}"));
-        let (_, all) = fetch(&handles, "/trenes").await;
+        let (_, all) = fetch(&handles, "/trains").await;
         let all: serde_json::Value = serde_json::from_str(&all).expect("JSON válido");
         assert_eq!(all.as_array().map(Vec::len), Some(1));
         assert_eq!(
-            fetch(&handles, "/trenes/999").await,
+            fetch(&handles, "/trains/999").await,
             (
                 StatusCode::NOT_FOUND,
                 String::from("el tren 999 no está en la línea")
             )
         );
         assert_eq!(
-            fetch(&handles, "/trenes/ave").await.0,
+            fetch(&handles, "/trains/ave").await.0,
             StatusCode::BAD_REQUEST
         );
     }

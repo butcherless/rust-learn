@@ -1,4 +1,4 @@
-//! Los viajes que da `GET /trenes` (IMP-14): por cada tren en la línea, su recorrido, sus
+//! Los viajes que da `GET /trains` (IMP-14): por cada tren en la línea, su recorrido, sus
 //! cantones visitados y por visitar (TRN-08) y su ETA (TRN-09), calculados con su última
 //! instrumentación. Es capa de simulador: un CTC no sabe tanto.
 
