@@ -19,16 +19,16 @@ use trainsim::web;
 struct Args {
     /// Dirección en la que escucha la web.
     #[arg(long, default_value = "127.0.0.1:8080")]
-    direccion: SocketAddr,
+    address: SocketAddr,
     /// Factor de tiempo inicial: 1, 2, 5, 10 o 50.
     #[arg(long, default_value = "1")]
     factor: TimeFactor,
     /// Semilla del tráfico automático; por omisión, la hora de arranque.
     #[arg(long)]
-    semilla: Option<u64>,
+    seed: Option<u64>,
     /// Arranca con el tráfico automático activo.
     #[arg(long)]
-    trafico: bool,
+    traffic: bool,
 }
 
 /// Sale con 1 si no puede escuchar en la dirección, y con 0 al pulsar Ctrl+C; clap sale con 2 si
@@ -47,23 +47,21 @@ async fn main() -> ExitCode {
 async fn run(args: Args) -> anyhow::Result<()> {
     let line = Line::madrid_sevilla().context("la geometría de la línea no es válida")?;
     let now = Timestamp::now();
-    let seed = args
-        .semilla
-        .unwrap_or_else(|| now.as_second().unsigned_abs());
+    let seed = args.seed.unwrap_or_else(|| now.as_second().unsigned_abs());
     let handles = Arc::new(start(Config {
         line: Arc::new(line),
         start: now,
         factor: args.factor,
         seed,
-        traffic: args.trafico,
+        traffic: args.traffic,
         params: DriverParams::default(),
     }));
-    let listener = tokio::net::TcpListener::bind(args.direccion)
+    let listener = tokio::net::TcpListener::bind(args.address)
         .await
-        .with_context(|| format!("no se puede escuchar en {}", args.direccion))?;
+        .with_context(|| format!("no se puede escuchar en {}", args.address))?;
     println!(
         "Puesto de mando en http://{} (semilla {seed}); Ctrl+C para salir",
-        args.direccion
+        args.address
     );
     web::serve(listener, handles, async {
         // Si no se puede esperar a Ctrl+C, el servidor sigue hasta que lo maten.

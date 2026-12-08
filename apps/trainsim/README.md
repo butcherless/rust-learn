@@ -16,7 +16,7 @@ Solo hace falta Rust (ver el [README raíz](../../README.md#requirements)): no u
 datos ni red externa. Desde la raíz del workspace:
 
 ```bash
-cargo ctc --trafico --factor 10             # compila, arranca y deja el puesto en http://127.0.0.1:8080
+cargo ctc --traffic --factor 10             # compila, arranca y deja el puesto en http://127.0.0.1:8080
 ```
 
 Abre esa dirección en el navegador. La terminal muestra
@@ -27,15 +27,15 @@ Otras formas de arrancarlo:
 
 ```bash
 cargo ctc                                   # tiempo real y sin tráfico: la línea vacía
-cargo ctc --direccion 127.0.0.1:8081        # en otro puerto, por ejemplo si escrutinio-servicio usa el 8080
-cargo ctc --trafico --semilla 7             # el mismo tráfico cada vez que se arranca con la semilla 7
+cargo ctc --address 127.0.0.1:8081        # en otro puerto, por ejemplo si escrutinio-servicio usa el 8080
+cargo ctc --traffic --seed 7             # el mismo tráfico cada vez que se arranca con la semilla 7
 cargo build --release -p trainsim           # el binario optimizado, sin cargo para ejecutarlo:
-./target/release/trainsim --trafico --factor 10
+./target/release/trainsim --traffic --factor 10
 ```
 
 Para ver algo enseguida:
 
-1. Arranca con `--trafico --factor 10`: sale un tren por sentido al momento y otro cada 20 minutos
+1. Arranca con `--traffic --factor 10`: sale un tren por sentido al momento y otro cada 20 minutos
    simulados (2 minutos reales).
 2. Pulsa un grupo de cantones de la fila MPA → ARJ para abrir su detalle y bloquea un cantón por
    delante del tren de vía 1: la señal que lo protege pasa a Hp 0 y el tren se detiene ante ella.
@@ -46,10 +46,10 @@ Para ver algo enseguida:
 
 | Opción | Por omisión | Qué hace |
 |---|---|---|
-| `--direccion` | `127.0.0.1:8080` | Dónde escucha la web. |
+| `--address` | `127.0.0.1:8080` | Dónde escucha la web. |
 | `--factor` | `1` | Factor de tiempo inicial: 1, 2, 5, 10 o 50. Se cambia luego en la página. |
-| `--semilla` | la hora de arranque | Semilla del tráfico automático: con la misma, el mismo tráfico. |
-| `--trafico` | apagado | Arranca con el tráfico automático (cada 20 min por sentido). |
+| `--seed` | la hora de arranque | Semilla del tráfico automático: con la misma, el mismo tráfico. |
+| `--traffic` | apagado | Arranca con el tráfico automático (cada 20 min por sentido). |
 
 Sale con 0 al pulsar Ctrl+C y con 1 si no puede escuchar en la dirección; con argumentos no válidos,
 clap sale con 2.
@@ -95,32 +95,32 @@ desde hace más de 3 s se ve atenuado.
 
 La página usa las tres primeras rutas; todas sirven para guiones:
 
-- `GET /eventos`: el panel en JSON cada 250 ms de media (Server-Sent Events).
-- `GET /estado`: el panel en JSON una vez.
-- `POST /ordenes`: una orden en JSON. Responde 204 si la acepta, 422 con el motivo si no es una
+- `GET /events`: el panel en JSON cada 250 ms de media (Server-Sent Events).
+- `GET /state`: el panel en JSON una vez.
+- `POST /orders`: una orden en JSON. Responde 204 si la acepta, 422 con el motivo si no es una
   orden o si una vía, un tipo, un mensaje, una pendiente, un intervalo o un factor no existen, 400
   si no es JSON y 503 si la simulación ha terminado.
 - `GET /trains`: el viaje de cada tren en la línea, en JSON. `GET /trains/{number}`: el de uno, o
   404 si no está.
 
 ```bash
-curl -X POST localhost:8080/ordenes -H 'content-type: application/json' \
-  -d '{"orden":"expedir","via":1,"tipo":"intercity"}'
+curl -X POST localhost:8080/orders -H 'content-type: application/json' \
+  -d '{"order":"dispatch","track":1,"kind":"intercity"}'
 ```
 
-| `orden` | Campos |
+| `order` | Campos |
 |---|---|
-| `expedir` | `via` (1 o 2), `tipo` |
-| `insertar` | `via`, `canton` (índice desde 0, del PK 0 hacia Sevilla), `tipo` |
-| `bloqueo` | `via`, `canton`: bloquea o desbloquea |
-| `zs1` | `via`, `canton`: el cantón que protege la señal; enciende o apaga su Zs 1 |
-| `radio` | `tren` (número), `mensaje`: `parar`, `continuar`, `orden_escrita` o `retirar` |
-| `pendiente` | `valor`: 0, 2.5, 5, 10, 12.5 o 15 ‰ |
-| `trafico` | `activo`, `minutos`: 10, 20, 30 o 60 |
-| `factor` | `valor`: 1, 2, 5, 10 o 50 |
-| `pausa` | `activa` |
-| `apartar` | `tren`: lo aparta en el siguiente apartadero libre |
-| `reanudar` | `tren`: anula el apartamiento o lo devuelve a la vía cuando esté libre |
+| `dispatch` | `track` (1 o 2), `kind` |
+| `insert` | `track`, `canton` (índice desde 0, del PK 0 hacia Sevilla), `kind` |
+| `block` | `track`, `canton`: bloquea o desbloquea |
+| `zs1` | `track`, `canton`: el cantón que protege la señal; enciende o apaga su Zs 1 |
+| `radio` | `train` (número), `message`: `stop` (parar), `proceed` (continuar), `written_order` (orden escrita) o `withdraw` (retirar) |
+| `grade` | `value`: la pendiente, 0, 2.5, 5, 10, 12.5 o 15 ‰ |
+| `traffic` | `enabled`, `minutes`: 10, 20, 30 o 60 |
+| `factor` | `value`: 1, 2, 5, 10 o 50 |
+| `pause` | `paused` |
+| `take_siding` | `train`: lo aparta en el siguiente apartadero libre |
+| `leave_siding` | `train`: anula el apartamiento o lo devuelve a la vía cuando esté libre |
 
 Los tipos son `intercity`, `alvia`, `regional`, `tanks`, `containers`, `coal` y `coils`. El puesto
 anota en el registro las órdenes que no puede cumplir, como insertar en un cantón ocupado.

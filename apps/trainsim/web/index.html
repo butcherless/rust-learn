@@ -6,7 +6,7 @@
 <title>Puesto de mando</title>
 <!--
   Esta página solo pinta el panel que calcula el servidor (src/view.rs) y envía órdenes a
-  POST /ordenes. No decide nada: los textos, los colores de estado y los números vienen hechos.
+  POST /orders. No decide nada: los textos, los colores de estado y los números vienen hechos.
 -->
 <style>
   :root {
@@ -177,7 +177,7 @@ let built = false;
 async function send(order) {
   $("error").textContent = "";
   try {
-    const response = await fetch("/ordenes", {
+    const response = await fetch("/orders", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(order),
@@ -297,7 +297,7 @@ function paintTrains(p) {
       ? (s ? `<td class="num">${esc(s.pk)}</td><td class="num">${s.kmh}</td><td>${esc(s.pzb)}</td><td>${esc(s.status)}</td><td class="num">${s.age.toFixed(1)} s</td>`
            : `<td colspan="5">sin instrumentación</td>`)
       : "";
-    const radio = [["parar", "Parar"], ["continuar", "Continuar"], ["orden_escrita", "Orden escrita"], ["retirar", "Retirar"]]
+    const radio = [["stop", "Parar"], ["proceed", "Continuar"], ["written_order", "Orden escrita"], ["withdraw", "Retirar"]]
       .map(([code, text]) => `<button data-radio="${t.number}:${code}">${text}</button>`).join("");
     const berth = t.siding === null
       ? `<button data-aside="${t.number}">Apartar</button>`
@@ -331,13 +331,13 @@ document.addEventListener("click", (event) => {
   if (!el) return;
   const d = el.dataset;
   const pair = (v) => v.split(":");
-  if (d.dispatch) send({ orden: "expedir", via: Number(d.dispatch), tipo: $("kind").value });
-  else if (d.block) { const [v, c] = pair(d.block); send({ orden: "bloqueo", via: Number(v), canton: Number(c) }); }
-  else if (d.zs1) { const [v, c] = pair(d.zs1); send({ orden: "zs1", via: Number(v), canton: Number(c) }); }
-  else if (d.insert) { const [v, c] = pair(d.insert); send({ orden: "insertar", via: Number(v), canton: Number(c), tipo: $("kind").value }); }
-  else if (d.radio) { const [n, m] = pair(d.radio); send({ orden: "radio", tren: Number(n), mensaje: m }); }
-  else if (d.aside) send({ orden: "apartar", tren: Number(d.aside) });
-  else if (d.resume) send({ orden: "reanudar", tren: Number(d.resume) });
+  if (d.dispatch) send({ order: "dispatch", track: Number(d.dispatch), kind: $("kind").value });
+  else if (d.block) { const [v, c] = pair(d.block); send({ order: "block", track: Number(v), canton: Number(c) }); }
+  else if (d.zs1) { const [v, c] = pair(d.zs1); send({ order: "zs1", track: Number(v), canton: Number(c) }); }
+  else if (d.insert) { const [v, c] = pair(d.insert); send({ order: "insert", track: Number(v), canton: Number(c), kind: $("kind").value }); }
+  else if (d.radio) { const [n, m] = pair(d.radio); send({ order: "radio", train: Number(n), message: m }); }
+  else if (d.aside) send({ order: "take_siding", train: Number(d.aside) });
+  else if (d.resume) send({ order: "leave_siding", train: Number(d.resume) });
   else if (d.train) {
     picked = picked === Number(d.train) ? null : Number(d.train);
     paint();
@@ -348,16 +348,16 @@ document.addEventListener("click", (event) => {
     paint();
   }
 });
-$("pause").addEventListener("click", () => send({ orden: "pausa", activa: !(panel && panel.header.paused) }));
-$("factor").addEventListener("change", (e) => send({ orden: "factor", valor: Number(e.target.value) }));
-$("grade").addEventListener("change", (e) => send({ orden: "pendiente", valor: Number(e.target.value) }));
-const traffic = () => send({ orden: "trafico", activo: $("traffic").checked, minutos: Number($("minutes").value) });
+$("pause").addEventListener("click", () => send({ order: "pause", paused: !(panel && panel.header.paused) }));
+$("factor").addEventListener("change", (e) => send({ order: "factor", value: Number(e.target.value) }));
+$("grade").addEventListener("change", (e) => send({ order: "grade", value: Number(e.target.value) }));
+const traffic = () => send({ order: "traffic", enabled: $("traffic").checked, minutes: Number($("minutes").value) });
 $("traffic").addEventListener("change", traffic);
 $("minutes").addEventListener("change", traffic);
 $("simlayer").addEventListener("change", paint);
 
 // EventSource se reconecta solo si el servidor se cae.
-const events = new EventSource("/eventos");
+const events = new EventSource("/events");
 events.onopen = () => { $("status").textContent = "en línea"; $("status").classList.remove("down"); };
 events.onmessage = (m) => { panel = JSON.parse(m.data); paint(); };
 events.onerror = () => { $("status").textContent = "sin conexión"; $("status").classList.add("down"); };

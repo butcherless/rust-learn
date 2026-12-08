@@ -1,6 +1,6 @@
-//! El adaptador web (IMP-11): `GET /` sirve la página, `GET /eventos` empuja el panel cada 250 ms
-//! de media de tiempo real, con dispersión (TMP-10), como Server-Sent Events, `GET /estado` lo da una vez, `GET /trains` y `GET /trains/{number}` dan los viajes (IMP-14) y
-//! `POST /ordenes` recibe las órdenes del operador. La
+//! El adaptador web (IMP-11): `GET /` sirve la página, `GET /events` empuja el panel cada 250 ms
+//! de media de tiempo real, con dispersión (TMP-10), como Server-Sent Events, `GET /state` lo da una vez, `GET /trains` y `GET /trains/{number}` dan los viajes (IMP-14) y
+//! `POST /orders` recibe las órdenes del operador. La
 //! página solo pinta lo que calcula [`crate::view`] y envía órdenes; no decide nada.
 
 use std::future::Future;
@@ -38,47 +38,47 @@ const INDEX: &str = include_str!("../web/index.html");
 /// Una orden de la página. Los nombres son los del JSON que envía; serde rechaza una vía, un
 /// tipo, un mensaje, una pendiente, un intervalo o un factor que no existan.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
-#[serde(tag = "orden", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "order", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WebOrder {
-    Expedir {
-        via: Track,
-        tipo: TrainKind,
+    Dispatch {
+        track: Track,
+        kind: TrainKind,
     },
-    Insertar {
-        via: Track,
+    Insert {
+        track: Track,
         canton: CantonId,
-        tipo: TrainKind,
+        kind: TrainKind,
     },
-    Bloqueo {
-        via: Track,
+    Block {
+        track: Track,
         canton: CantonId,
     },
     Zs1 {
-        via: Track,
+        track: Track,
         canton: CantonId,
     },
     Radio {
-        tren: TrainNumber,
-        mensaje: Order,
+        train: TrainNumber,
+        message: Order,
     },
-    Pendiente {
-        valor: Grade,
+    Grade {
+        value: Grade,
     },
-    Trafico {
-        activo: bool,
-        minutos: TrafficInterval,
+    Traffic {
+        enabled: bool,
+        minutes: TrafficInterval,
     },
     Factor {
-        valor: TimeFactor,
+        value: TimeFactor,
     },
-    Pausa {
-        activa: bool,
+    Pause {
+        paused: bool,
     },
-    Apartar {
-        tren: TrainNumber,
+    TakeSiding {
+        train: TrainNumber,
     },
-    Reanudar {
-        tren: TrainNumber,
+    LeaveSiding {
+        train: TrainNumber,
     },
 }
 
@@ -110,35 +110,42 @@ impl IntoResponse for UnknownTrain {
 /// A quién va una orden de la página, y con qué.
 pub fn target(order: WebOrder) -> Target {
     match order {
-        WebOrder::Expedir { via, tipo } => Target::Post(OperatorCommand::Dispatch {
-            track: via,
-            kind: tipo,
-        }),
-        WebOrder::Insertar { via, canton, tipo } => Target::Post(OperatorCommand::Insert {
-            track: via,
-            canton,
-            kind: tipo,
-        }),
-        WebOrder::Bloqueo { via, canton } => {
-            Target::Post(OperatorCommand::ToggleBlock { track: via, canton })
+        WebOrder::Dispatch { track, kind } => {
+            Target::Post(OperatorCommand::Dispatch { track, kind })
         }
-        WebOrder::Zs1 { via, canton } => Target::Post(OperatorCommand::ToggleZs1 {
-            track: via,
+        WebOrder::Insert {
+            track,
+            canton,
+            kind,
+        } => Target::Post(OperatorCommand::Insert {
+            track,
+            canton,
+            kind,
+        }),
+        WebOrder::Block { track, canton } => {
+            Target::Post(OperatorCommand::ToggleBlock { track, canton })
+        }
+        WebOrder::Zs1 { track, canton } => Target::Post(OperatorCommand::ToggleZs1 {
+            track,
             protects: canton,
         }),
-        WebOrder::Radio { tren, mensaje } => Target::Post(OperatorCommand::Radio {
-            number: tren,
-            order: mensaje,
+        WebOrder::Radio { train, message } => Target::Post(OperatorCommand::Radio {
+            number: train,
+            order: message,
         }),
-        WebOrder::Pendiente { valor } => Target::Post(OperatorCommand::SetGrade { grade: valor }),
-        WebOrder::Trafico { activo, minutos } => Target::Post(OperatorCommand::SetTraffic {
-            enabled: activo,
-            interval: minutos,
+        WebOrder::Grade { value } => Target::Post(OperatorCommand::SetGrade { grade: value }),
+        WebOrder::Traffic { enabled, minutes } => Target::Post(OperatorCommand::SetTraffic {
+            enabled,
+            interval: minutes,
         }),
-        WebOrder::Factor { valor } => Target::Factor(valor),
-        WebOrder::Pausa { activa } => Target::Pause(activa),
-        WebOrder::Apartar { tren } => Target::Post(OperatorCommand::TakeSiding { number: tren }),
-        WebOrder::Reanudar { tren } => Target::Post(OperatorCommand::LeaveSiding { number: tren }),
+        WebOrder::Factor { value } => Target::Factor(value),
+        WebOrder::Pause { paused } => Target::Pause(paused),
+        WebOrder::TakeSiding { train } => {
+            Target::Post(OperatorCommand::TakeSiding { number: train })
+        }
+        WebOrder::LeaveSiding { train } => {
+            Target::Post(OperatorCommand::LeaveSiding { number: train })
+        }
     }
 }
 
@@ -248,11 +255,11 @@ fn real(wait: SignedDuration) -> Duration {
 pub fn router(handles: Arc<Handles>) -> Router {
     Router::new()
         .route("/", get(index))
-        .route("/estado", get(state))
+        .route("/state", get(state))
         .route("/trains", get(trains))
         .route("/trains/{number}", get(train))
-        .route("/ordenes", post(orders))
-        .route("/eventos", get(events))
+        .route("/orders", post(orders))
+        .route("/events", get(events))
         .with_state(handles)
 }
 
@@ -291,7 +298,7 @@ mod tests {
     async fn send(handles: &Arc<Handles>, body: &str) -> (StatusCode, String) {
         let response = router(Arc::clone(handles))
             .oneshot(
-                Request::post("/ordenes")
+                Request::post("/orders")
                     .header("content-type", "application/json")
                     .body(Body::from(body.to_string()))
                     .expect("petición válida"),
@@ -309,14 +316,14 @@ mod tests {
     fn web_orders_go_to_the_post_or_the_clock() {
         let cases = [
             (
-                r#"{"orden":"expedir","via":1,"tipo":"alvia"}"#,
+                r#"{"order":"dispatch","track":1,"kind":"alvia"}"#,
                 Target::Post(OperatorCommand::Dispatch {
                     track: Track::V1,
                     kind: TrainKind::Alvia,
                 }),
             ),
             (
-                r#"{"orden":"insertar","via":2,"canton":9,"tipo":"coal"}"#,
+                r#"{"order":"insert","track":2,"canton":9,"kind":"coal"}"#,
                 Target::Post(OperatorCommand::Insert {
                     track: Track::V2,
                     canton: CantonId(9),
@@ -324,73 +331,73 @@ mod tests {
                 }),
             ),
             (
-                r#"{"orden":"bloqueo","via":1,"canton":3}"#,
+                r#"{"order":"block","track":1,"canton":3}"#,
                 Target::Post(OperatorCommand::ToggleBlock {
                     track: Track::V1,
                     canton: CantonId(3),
                 }),
             ),
             (
-                r#"{"orden":"zs1","via":2,"canton":4}"#,
+                r#"{"order":"zs1","track":2,"canton":4}"#,
                 Target::Post(OperatorCommand::ToggleZs1 {
                     track: Track::V2,
                     protects: CantonId(4),
                 }),
             ),
             (
-                r#"{"orden":"radio","tren":101,"mensaje":"parar"}"#,
+                r#"{"order":"radio","train":101,"message":"stop"}"#,
                 Target::Post(OperatorCommand::Radio {
                     number: TrainNumber(101),
                     order: Order::Stop,
                 }),
             ),
             (
-                r#"{"orden":"radio","tren":101,"mensaje":"continuar"}"#,
+                r#"{"order":"radio","train":101,"message":"proceed"}"#,
                 Target::Post(OperatorCommand::Radio {
                     number: TrainNumber(101),
                     order: Order::Proceed,
                 }),
             ),
             (
-                r#"{"orden":"radio","tren":101,"mensaje":"orden_escrita"}"#,
+                r#"{"order":"radio","train":101,"message":"written_order"}"#,
                 Target::Post(OperatorCommand::Radio {
                     number: TrainNumber(101),
                     order: Order::WrittenOrder,
                 }),
             ),
             (
-                r#"{"orden":"radio","tren":101,"mensaje":"retirar"}"#,
+                r#"{"order":"radio","train":101,"message":"withdraw"}"#,
                 Target::Post(OperatorCommand::Radio {
                     number: TrainNumber(101),
                     order: Order::Withdraw,
                 }),
             ),
             (
-                r#"{"orden":"pendiente","valor":2.5}"#,
+                r#"{"order":"grade","value":2.5}"#,
                 Target::Post(OperatorCommand::SetGrade {
                     grade: Grade::TwoAndHalf,
                 }),
             ),
             (
-                r#"{"orden":"trafico","activo":true,"minutos":10}"#,
+                r#"{"order":"traffic","enabled":true,"minutes":10}"#,
                 Target::Post(OperatorCommand::SetTraffic {
                     enabled: true,
                     interval: TrafficInterval::Ten,
                 }),
             ),
             (
-                r#"{"orden":"factor","valor":10}"#,
+                r#"{"order":"factor","value":10}"#,
                 Target::Factor(TimeFactor::Ten),
             ),
-            (r#"{"orden":"pausa","activa":true}"#, Target::Pause(true)),
+            (r#"{"order":"pause","paused":true}"#, Target::Pause(true)),
             (
-                r#"{"orden":"apartar","tren":101}"#,
+                r#"{"order":"take_siding","train":101}"#,
                 Target::Post(OperatorCommand::TakeSiding {
                     number: TrainNumber(101),
                 }),
             ),
             (
-                r#"{"orden":"reanudar","tren":101}"#,
+                r#"{"order":"leave_siding","train":101}"#,
                 Target::Post(OperatorCommand::LeaveSiding {
                     number: TrainNumber(101),
                 }),
@@ -406,29 +413,26 @@ mod tests {
     fn serde_rejects_what_does_not_exist() {
         [
             (
-                r#"{"orden":"expedir","via":3,"tipo":"alvia"}"#,
+                r#"{"order":"dispatch","track":3,"kind":"alvia"}"#,
                 "la vía 3 no existe",
             ),
-            (r#"{"orden":"expedir","via":1,"tipo":"ave"}"#, "`ave`"),
+            (r#"{"order":"dispatch","track":1,"kind":"ave"}"#, "`ave`"),
             // Las órdenes del apartadero no se pueden dar a mano por radio.
             (
-                r#"{"orden":"radio","tren":1,"mensaje":"LeaveSiding"}"#,
-                "`LeaveSiding`",
+                r#"{"order":"radio","train":1,"message":"leave_siding"}"#,
+                "`leave_siding`",
             ),
+            (r#"{"order":"radio","train":1,"message":"jump"}"#, "`jump`"),
             (
-                r#"{"orden":"radio","tren":1,"mensaje":"saltar"}"#,
-                "`saltar`",
-            ),
-            (
-                r#"{"orden":"pendiente","valor":7}"#,
+                r#"{"order":"grade","value":7}"#,
                 "la pendiente de 7 ‰ no está entre las que se pueden elegir",
             ),
             (
-                r#"{"orden":"trafico","activo":true,"minutos":15}"#,
+                r#"{"order":"traffic","enabled":true,"minutes":15}"#,
                 "el intervalo de 15 min no está entre los que se pueden elegir",
             ),
             (
-                r#"{"orden":"factor","valor":3}"#,
+                r#"{"order":"factor","value":3}"#,
                 "el factor de tiempo «3» no es 1, 2, 5, 10 ni 50",
             ),
         ]
@@ -459,7 +463,7 @@ mod tests {
         assert!(String::from_utf8_lossy(&bytes).contains("<title>Puesto de mando</title>"));
         let response = router(Arc::clone(&handles))
             .oneshot(
-                Request::get("/estado")
+                Request::get("/state")
                     .body(Body::empty())
                     .expect("petición válida"),
             )
@@ -481,32 +485,32 @@ mod tests {
         let handles = handles();
         let cases = [
             (
-                r#"{"orden":"expedir","via":1,"tipo":"regional"}"#,
+                r#"{"order":"dispatch","track":1,"kind":"regional"}"#,
                 StatusCode::NO_CONTENT,
                 "",
             ),
             (
-                r#"{"orden":"factor","valor":10}"#,
+                r#"{"order":"factor","value":10}"#,
                 StatusCode::NO_CONTENT,
                 "",
             ),
             (
-                r#"{"orden":"factor","valor":3}"#,
+                r#"{"order":"factor","value":3}"#,
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "el factor de tiempo «3» no es 1, 2, 5, 10 ni 50",
             ),
             (
-                r#"{"orden":"pausa","activa":true}"#,
+                r#"{"order":"pause","paused":true}"#,
                 StatusCode::NO_CONTENT,
                 "",
             ),
             (
-                r#"{"orden":"pausa","activa":false}"#,
+                r#"{"order":"pause","paused":false}"#,
                 StatusCode::NO_CONTENT,
                 "",
             ),
             (
-                r#"{"orden":"expedir","via":7,"tipo":"regional"}"#,
+                r#"{"order":"dispatch","track":7,"kind":"regional"}"#,
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "la vía 7 no existe",
             ),
@@ -516,7 +520,7 @@ mod tests {
             assert_eq!(got, status, "{body}: {answer}");
             assert!(answer.contains(text), "{body}: {answer}");
         }
-        let (status, _) = send(&handles, r#"{"orden":"volar"}"#).await;
+        let (status, _) = send(&handles, r#"{"order":"fly"}"#).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         // Espera a que el puesto anote la última orden y el CTC vea el tren, sin dormir.
         let settled = async {
@@ -564,7 +568,7 @@ mod tests {
             fetch(&handles, "/trains").await,
             (StatusCode::OK, String::from("[]"))
         );
-        send(&handles, r#"{"orden":"expedir","via":1,"tipo":"alvia"}"#).await;
+        send(&handles, r#"{"order":"dispatch","track":1,"kind":"alvia"}"#).await;
         tokio::time::sleep(Duration::from_secs(120)).await;
         let (status, body) = fetch(&handles, "/trains/101").await;
         assert_eq!(status, StatusCode::OK, "{body}");
@@ -630,7 +634,7 @@ mod tests {
         use futures_util::StreamExt;
         let response = router(handles())
             .oneshot(
-                Request::get("/eventos")
+                Request::get("/events")
                     .body(Body::empty())
                     .expect("petición válida"),
             )

@@ -21,18 +21,15 @@ use super::units::Meters;
 /// Lo que tarda un mensaje de radio en llegar, en cada sentido (COM-08).
 pub const LATENCY: SignedDuration = SignedDuration::from_secs(3);
 
-/// Una orden del puesto de mando a un maquinista; en el JSON de órdenes, `parar`, `continuar`,
-/// `orden_escrita` o `retirar`. Las del apartadero solo las envía el puesto cuando el
+/// Una orden del puesto de mando a un maquinista; en el JSON de órdenes, `stop`, `proceed`,
+/// `written_order` o `withdraw`. Las del apartadero solo las envía el puesto cuando el
 /// enclavamiento las ha preparado (TRN-10, TRN-11), así que no se leen del JSON.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Order {
-    #[serde(rename = "parar")]
     Stop,
-    #[serde(rename = "continuar")]
     Proceed,
-    #[serde(rename = "orden_escrita")]
     WrittenOrder,
-    #[serde(rename = "retirar")]
     Withdraw,
     #[serde(skip_deserializing)]
     TakeSiding(CantonId),

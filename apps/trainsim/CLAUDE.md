@@ -6,14 +6,14 @@ Simulador del puesto de mando de la línea Madrid – Sevilla, con una web servi
 - `README.md` es la guía de uso: opciones, el panel y la API de órdenes.
 - La fuente de verdad es `docs/especificacion-ctc.html`. Cada regla tiene un identificador (GEO-, BLQ-, SEN-, PZB-, TRN-, TMP-, COM-, IMP-…) y cada parámetro su fuente. Cada cambio de comportamiento o de valor se anota allí primero; lo que no tiene fuente pública se dice explícitamente como decisión del simulador. La sección «f) Versión 4» tiene los canales de comunicación (COM-) y la implementación (IMP-).
 
-**Idiomas**: en español la documentación, el rustdoc, los comentarios, los textos del registro y del panel y los campos del JSON de órdenes; en inglés los identificadores, los campos del JSON del panel y los nombres de los tests, que empiezan por el identificador de la regla que comprueban (`pzb_05_…`, `com_08_…`).
+**Idiomas**: en español la documentación, el rustdoc, los comentarios y los textos del registro y del panel; en inglés los conceptos de la interfaz (rutas, órdenes y campos de JSON, opciones del comando), los identificadores y los nombres de los tests, que empiezan por el identificador de la regla que comprueban (`pzb_05_…`, `com_08_…`).
 
 ## Comandos
 
 Desde la raíz del workspace:
 
 ```bash
-cargo ctc --trafico --factor 10               # arranca la web en http://127.0.0.1:8080
+cargo ctc --traffic --factor 10               # arranca la web en http://127.0.0.1:8080
 cargo test -p trainsim                        # unitarios, actores con el reloj de tokio en pausa y tests/simulation.rs
 cargo test -p trainsim --test simulation      # los escenarios y las propiedades de seguridad, unos 10 s
 cargo llvm-cov -p trainsim                    # cobertura; --open para el HTML
@@ -36,7 +36,7 @@ Actores con estado propio que solo se comunican por mensajes, y cuyo comportamie
 - **`simulation`**: el ejecutor determinista, que avanza todos los actores en pasos de 200 ms sin tokio. Es lo que usan los tests de propiedades (`tests/simulation.rs`).
 - **`runtime`**: el ejecutor de tokio, con una tarea por actor y por tren, y `clock` (la hora simulada sobre el reloj de tokio, con factor y pausa). Las clases de mensaje (IMP-04): el control va por `mpsc` sin límite, que nunca espera ni pierde; el estado, por `watch`; la instrumentación, por un `mpsc` acotado con `try_send` y TTL de 1 s. Ningún actor espera a otro (IMP-05).
 - **`view`**: el `Panel`, todo lo que pinta la página, calculado con lo que publican los actores; `view/tables` tiene las tablas de tramos, tipos y cargas, y `view/trips`, los viajes de `GET /trains`.
-- **`web`**: axum. `GET /`, `GET /estado`, `GET /eventos` (SSE cada 250 ms de media), `GET /trains`, `GET /trains/{number}` y `POST /ordenes`. `web/index.html` va incluido en el binario y solo pinta.
+- **`web`**: axum. `GET /`, `GET /state`, `GET /events` (SSE cada 250 ms de media), `GET /trains`, `GET /trains/{number}` y `POST /orders`. `web/index.html` va incluido en el binario y solo pinta.
 - **`main.rs`**: la raíz de composición (clap, los actores y el servidor).
 - **`fixtures`**, solo en los tests unitarios: la hora de arranque y la línea de la especificación, que no se repiten en cada módulo.
 
