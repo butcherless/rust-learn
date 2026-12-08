@@ -133,8 +133,11 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::itinerary::Itinerary;
+    use crate::domain::line::CantonId;
     use crate::domain::rolling_stock::TrainKind;
     use crate::domain::train::DrivingStatus;
+    use crate::fixtures::line;
     use jiff::SignedDuration;
 
     fn body(number: u32, track: Track, head: Meters, v: f64) -> Body {
@@ -147,6 +150,7 @@ mod tests {
             v,
             status: DrivingStatus::Ks1,
             pzb: String::from("O"),
+            itinerary: Itinerary::plan(&line(), track, CantonId(0)),
         }
     }
 

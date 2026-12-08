@@ -15,6 +15,7 @@
 //! 6. Al llegar, cierra la cuenta de sus ejes y termina (TRN-05).
 
 use super::interlocking::{AxlePulse, Passage, TrainSpec};
+use super::itinerary::Itinerary;
 use super::line::{CantonId, Line, Signal, Track};
 use super::pzb::{CURVE_500, ForcedCause, MAGNET_500, Pzb, PzbEvent};
 use super::radio::{Call, Order, OrderMessage};
@@ -111,6 +112,7 @@ pub struct Body {
     pub v: Mps,
     pub status: DrivingStatus,
     pub pzb: String,
+    pub itinerary: Itinerary,
 }
 
 /// Lo que produce una iteración.
@@ -134,6 +136,8 @@ pub struct Train {
     pub v: Mps,
     pub pzb: Pzb,
     pub status: DrivingStatus,
+    /// Su viaje, con lo que ya ha visitado (TRN-08).
+    pub itinerary: Itinerary,
     announced: Announcement,
     /// Pasó un Ks 2 y aún no ha visto la siguiente fuera de Hp 0: no acelera.
     after_ks2: bool,
@@ -165,6 +169,7 @@ impl Train {
             v: spec.speed,
             pzb: Pzb::new(spec.kind.spec().zugart),
             status: DrivingStatus::Hp0,
+            itinerary: spec.itinerary.clone(),
             announced: Announcement::Hp0,
             after_ks2: false,
             sight: None,
@@ -194,6 +199,7 @@ impl Train {
             v: self.v,
             status: self.status,
             pzb: self.pzb.summary(),
+            itinerary: self.itinerary.clone(),
         }
     }
 
@@ -364,6 +370,10 @@ impl Train {
                 .supervise(v, dt, (head - before).abs(), next_clear, params.reaction);
         train.pzb = pzb;
         let canton = line.canton_at(train.track, train.head);
+        // El viaje avanza al entrar en un cantón (TRN-08).
+        if let Some(c) = canton {
+            train.itinerary = train.itinerary.reach(c);
+        }
         match event {
             Some(PzbEvent::Forced {
                 cause,
@@ -617,6 +627,10 @@ mod tests {
     const DT: f64 = 0.2;
 
     fn spec(kind: TrainKind, track: Track, head: Meters, speed_kmh: f64) -> TrainSpec {
+        let line = line();
+        let from = line
+            .canton_at(track, head)
+            .expect("el tren está en la línea");
         TrainSpec {
             number: TrainNumber(if track == Track::V1 { 101 } else { 102 }),
             kind,
@@ -624,6 +638,7 @@ mod tests {
             consist: consist(kind, Grade::default()),
             head,
             speed: mps(speed_kmh),
+            itinerary: Itinerary::plan(&line, track, from),
         }
     }
 
@@ -965,6 +980,21 @@ mod tests {
             .collect();
         assert_eq!(last.len(), 2, "primer eje y resto en la junta del extremo");
         assert_eq!(last[1].axles, 9);
+    }
+
+    #[test]
+    fn trn_08_the_train_marks_each_canton_it_enters() {
+        let line = line();
+        // Un regional por vía 2 desde el cantón 2 hasta Madrid.
+        let train = Train::new(&spec(TrainKind::Regional, Track::V2, 6_000.0, 100.0));
+        assert_eq!(train.body().itinerary.visited(), [CantonId(2)]);
+        let (train, _) = run(train, &line, &clear(&line), 60.0);
+        assert_eq!(train.body().itinerary.visited(), [CantonId(2), CantonId(1)]);
+        assert_eq!(train.itinerary.pending(), [CantonId(0)]);
+        let (train, _) = run(train, &line, &clear(&line), 300.0);
+        assert!(train.finished);
+        assert_eq!(train.itinerary.visited().len(), 3);
+        assert!(train.itinerary.pending().is_empty());
     }
 
     #[test]

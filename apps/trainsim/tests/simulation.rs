@@ -40,6 +40,28 @@ fn logged(sim: &Simulation, text: &str) -> bool {
     sim.history().iter().any(|e| e.text.contains(text))
 }
 
+#[test]
+fn trn_08_the_trip_follows_a_train_from_its_dispatch_to_its_arrival() {
+    let line = short_line();
+    let total = line.cantons().len();
+    let number = TrainNumber(101);
+    let sim = sim(line, Options::default()).operator(OperatorCommand::Dispatch {
+        track: Track::V1,
+        kind: TrainKind::Regional,
+    });
+    let visited = |sim: &Simulation| sim.train(number).map(|t| t.itinerary.visited().len());
+    assert_eq!(visited(&sim), Some(1));
+    let sim = sim.run(600.0);
+    let train = sim.train(number).expect("sigue en la línea");
+    let done = train.itinerary.visited();
+    assert!(done.len() > 1 && done.len() < total, "{}", done.len());
+    assert_eq!(done.len() + train.itinerary.pending().len(), total);
+    // El último visitado es el cantón de su cabeza según el describidor.
+    assert_eq!(done.last().copied(), sim.ctc().trains[0].head_canton);
+    let sim = sim.run_until_empty(2.0 * 3_600.0);
+    assert!(visited(&sim).is_none() && logged(&sim, "ha llegado"));
+}
+
 fn all_free(sim: &Simulation) -> bool {
     let ctc = sim.ctc();
     ctc.tracks

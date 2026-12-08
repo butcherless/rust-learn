@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 
+use super::itinerary::Itinerary;
 use super::line::{CantonId, JunctionId, Line, Track};
 use super::log::LogEntry;
 use super::rolling_stock::{Consist, Grade, TrainKind, consist};
@@ -94,6 +95,8 @@ pub struct TrainSpec {
     pub consist: Consist,
     pub head: Meters,
     pub speed: Mps,
+    /// El viaje planificado (TRN-08).
+    pub itinerary: Itinerary,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -489,6 +492,7 @@ impl Interlocking {
             consist,
             head,
             speed,
+            itinerary: Itinerary::plan(&self.line, track, target),
         });
         (self, vec![spawn, Output::Log(LogEntry::info(now, text))])
     }

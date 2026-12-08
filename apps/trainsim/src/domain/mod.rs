@@ -2,6 +2,7 @@
 //! transición; los ejecutores (actores tokio y ejecutor determinista) solo la llaman (IMP-06).
 
 pub mod interlocking;
+pub mod itinerary;
 pub mod jitter;
 pub mod line;
 pub mod log;

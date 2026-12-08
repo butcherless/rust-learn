@@ -29,6 +29,7 @@ Actores con estado propio que solo se comunican por mensajes, y cuyo comportamie
   - `line` (geometría, cantones, grupos de pantalla, señales), `rolling_stock` (tipos, composición, tracción y carga), `units`, `train_id`, `log`, `rng` (SplitMix64 propio, para no depender de `rand`), `jitter` (la dispersión de los temporizadores, TMP-10).
   - `interlocking`: contadores de ejes, describidor, aspectos de las señales, bloqueos, Zs 1, expedición e inserción. Publica `Trackside` (lo que ve el tren en la vía) y `CtcState` (lo que ve el puesto).
   - `train`: el tren con su maquinista y su `pzb`. Solo sabe lo que ve (señales a 1000 m, la cola de delante a 500 m), lo que le dicen los imanes y lo que recibe por radio.
+  - `itinerary`: el viaje de cada tren, con los cantones visitados y por visitar (TRN-08).
   - `radio`: GSM-R con latencia, acuse con repetición, reintentos y números de secuencia.
   - `post`: el puesto de mando: órdenes del operador, llamadas de los trenes, reintentos de radio, tráfico automático y el registro.
   - `world`: la física compartida (dónde está cada tren de verdad), para la vista del maquinista y la alarma de colisión. El puesto no la usa.

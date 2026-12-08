@@ -491,6 +491,9 @@ pub async fn train_actor(
   <h3>Dispersión de los temporizadores</h3>
   <div class="rule"><b class="id">TMP-10</b><p>Los temporizadores que pueden coincidir en muchos emisores a la vez llevan una dispersión aleatoria (<i>jitter</i>) uniforme, para que no lleguen en avalancha. Son estos: el periodo del bucle de cada tren (de 180 a 220 ms, 200 de media; <code>dt</code> se sigue midiendo, TMP-02); el plazo para repetir una orden sin acuse (de 10 a 13 s, nunca menos de los 10 s de COM-08); el periodo del panel de cada navegador (de 225 a 275 ms reales) y su espera para reconectar (de 2 a 5 s, el campo <code>retry</code> de Server-Sent Events). Cada emisor tiene su propia secuencia, derivada de la semilla (IMP-09), sin tocar la del tráfico automático. No se dispersan los tiempos de la PZB, que son de seguridad, la latencia de la radio ni el intervalo del tráfico automático. El ejecutor determinista (IMP-06) mantiene su paso fijo de 200 ms.</p></div>
 
+  <h3>El viaje de cada tren</h3>
+  <div class="rule"><b class="id">TRN-08</b><p>Itinerario. Al expedir o insertar un tren, el enclavamiento planifica su viaje: la lista ordenada de los cantones de su vía desde aquel en que aparece hasta el último en su sentido. Cada cantón está <b>por visitar</b> hasta que la cabeza del tren entra en él, y desde entonces está <b>visitado</b>, sin vuelta atrás; el cantón de partida nace visitado. El tren lo actualiza en cada iteración y lo publica con su instrumentación (COM-11). El enclavamiento y el puesto no lo usan para decidir. Un tren que llega tiene todo su itinerario visitado; uno retirado (COM-10) lo deja a medias. Decisión del simulador.</p></div>
+
   <h3>Parámetros nuevos</h3>
   <div class="scroll"><table>
     <thead><tr><th>Parámetro</th><th class="n">Valor</th></tr></thead>
