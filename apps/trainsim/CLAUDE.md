@@ -26,7 +26,7 @@ Tras tocar `view/`, `web.rs` o `web/index.html`, arranca la web y mírala: los t
 Actores con estado propio que solo se comunican por mensajes, y cuyo comportamiento es una función pura (IMP-06). Cada módulo explica en su `//!` qué hace y qué reglas cumple.
 
 - **`domain`**, puro y síncrono, sin tokio. Cada actor es un valor con una transición `handle`/`tick` que recibe el estado y un mensaje y devuelve el estado nuevo y lo que envía:
-  - `line` (geometría, cantones, grupos de pantalla, señales), `rolling_stock` (tipos, composición, tracción y carga), `units`, `train_id`, `log`, `rng` (SplitMix64 propio, para no depender de `rand`).
+  - `line` (geometría, cantones, grupos de pantalla, señales), `rolling_stock` (tipos, composición, tracción y carga), `units`, `train_id`, `log`, `rng` (SplitMix64 propio, para no depender de `rand`), `jitter` (la dispersión de los temporizadores, TMP-10).
   - `interlocking`: contadores de ejes, describidor, aspectos de las señales, bloqueos, Zs 1, expedición e inserción. Publica `Trackside` (lo que ve el tren en la vía) y `CtcState` (lo que ve el puesto).
   - `train`: el tren con su maquinista y su `pzb`. Solo sabe lo que ve (señales a 1000 m, la cola de delante a 500 m), lo que le dicen los imanes y lo que recibe por radio.
   - `radio`: GSM-R con latencia, acuse con repetición, reintentos y números de secuencia.
@@ -35,7 +35,7 @@ Actores con estado propio que solo se comunican por mensajes, y cuyo comportamie
 - **`simulation`**: el ejecutor determinista, que avanza todos los actores en pasos de 200 ms sin tokio. Es lo que usan los tests de propiedades (`tests/simulation.rs`).
 - **`runtime`**: el ejecutor de tokio, con una tarea por actor y por tren, y `clock` (la hora simulada sobre el reloj de tokio, con factor y pausa). Las clases de mensaje (IMP-04): el control va por `mpsc` sin límite, que nunca espera ni pierde; el estado, por `watch`; la instrumentación, por un `mpsc` acotado con `try_send` y TTL de 1 s. Ningún actor espera a otro (IMP-05).
 - **`view`**: el `Panel`, todo lo que pinta la página, calculado con lo que publican los actores; `view/tables` tiene las tablas de tramos, tipos y cargas.
-- **`web`**: axum. `GET /`, `GET /estado`, `GET /eventos` (SSE cada 250 ms) y `POST /ordenes`. `web/index.html` va incluido en el binario y solo pinta.
+- **`web`**: axum. `GET /`, `GET /estado`, `GET /eventos` (SSE cada 250 ms de media) y `POST /ordenes`. `web/index.html` va incluido en el binario y solo pinta.
 - **`main.rs`**: la raíz de composición (clap, los actores y el servidor).
 - **`fixtures`**, solo en los tests unitarios: la hora de arranque y la línea de la especificación, que no se repiten en cada módulo.
 

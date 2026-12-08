@@ -13,9 +13,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::interlocking::Command;
+use super::jitter::{self, RADIO_RETRY};
 use super::line::{CantonId, Line, Track};
 use super::log::LogEntry;
-use super::radio::{Call, Order, OrderMessage, RETRY};
+use super::radio::{Call, Order, OrderMessage};
 use super::rng::SplitMix64;
 use super::rolling_stock::{Grade, TrainKind};
 use super::train_id::TrainNumber;
@@ -23,6 +24,8 @@ use super::units::format_km;
 
 /// Entradas del registro que se guardan (IMP-07).
 pub const LOG_SIZE: usize = 150;
+/// El identificador de la secuencia de dispersión del puesto (TMP-10); ningún tren lo usa.
+const RETRY_STREAM: u64 = 0;
 /// El intervalo del tráfico automático (TMP-07): en el JSON, sus minutos.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -162,7 +165,7 @@ pub enum PostOutput {
 struct Pending {
     number: TrainNumber,
     order: Order,
-    sent_at: Timestamp,
+    retry_at: Timestamp,
 }
 
 /// El tráfico automático (TMP-07).
@@ -178,6 +181,8 @@ pub struct Post {
     pub grade: Grade,
     pub traffic: Traffic,
     rng: SplitMix64,
+    /// La dispersión de los reintentos, aparte para no cambiar el tráfico (TMP-10).
+    retries: SplitMix64,
     next_seq: u64,
     pending: BTreeMap<u64, Pending>,
     labels: BTreeMap<TrainNumber, String>,
@@ -197,6 +202,7 @@ impl Post {
                 next_at: start,
             },
             rng: SplitMix64::new(seed),
+            retries: jitter::stream(seed, RETRY_STREAM),
             next_seq: 1,
             pending: BTreeMap::new(),
             labels: BTreeMap::new(),
@@ -227,6 +233,13 @@ impl Post {
         self.log.push_back(entry);
         let excess = self.log.len().saturating_sub(LOG_SIZE);
         self.log.drain(..excess);
+    }
+
+    /// Cuándo repetir una orden enviada en `now` si no llega su acuse (COM-08, TMP-10).
+    fn retry_at(&mut self, now: Timestamp) -> Timestamp {
+        let (retries, wait) = jitter::between(self.retries, RADIO_RETRY);
+        self.retries = retries;
+        now.checked_add(wait).unwrap_or(now)
     }
 
     /// La función de transición del puesto de mando.
@@ -302,12 +315,13 @@ impl Post {
             OperatorCommand::Radio { number, order } => {
                 let seq = self.next_seq;
                 self.next_seq += 1;
+                let retry_at = self.retry_at(now);
                 self.pending.insert(
                     seq,
                     Pending {
                         number,
                         order,
-                        sent_at: now,
+                        retry_at,
                     },
                 );
                 let text = format!("Radio a {}: {}", self.label(number), order);
@@ -417,13 +431,13 @@ impl Post {
         let late: Vec<(u64, Pending)> = self
             .pending
             .iter()
-            .filter(|(_, p)| p.sent_at.checked_add(RETRY).is_ok_and(|at| at <= now))
+            .filter(|(_, p)| p.retry_at <= now)
             .map(|(&seq, &p)| (seq, p))
             .collect();
-        self.pending.extend(
-            late.iter()
-                .map(|&(seq, p)| (seq, Pending { sent_at: now, ..p })),
-        );
+        late.iter().for_each(|&(seq, p)| {
+            let retry_at = self.retry_at(now);
+            self.pending.insert(seq, Pending { retry_at, ..p });
+        });
         late.iter().for_each(|&(_, p)| {
             let text = format!(
                 "{} sin acuse: se repite la {}",
@@ -585,7 +599,8 @@ mod tests {
         let (post, out) = post.handle(PostInput::Tick, &line, t(9));
         let out = actions(out);
         assert!(out.is_empty());
-        let (post, out) = post.handle(PostInput::Tick, &line, t(10));
+        // Como tarde, al final del margen de TMP-10.
+        let (post, out) = post.handle(PostInput::Tick, &line, t(13));
         let out = actions(out);
         assert_eq!(
             out,
@@ -603,7 +618,7 @@ mod tests {
                 },
             },
             &line,
-            t(13),
+            t(16),
         );
         assert_eq!(post.pending(), 0);
         assert_eq!(
@@ -626,19 +641,40 @@ mod tests {
         });
         let (post, _) = post().handle(order, &line, t(0));
         let (post, repeats) = (1..=8).fold((post, 0), |(post, n), i| {
-            let (post, out) = post.handle(PostInput::Tick, &line, t(10 * i));
+            let (post, out) = post.handle(PostInput::Tick, &line, t(13 * i));
             (post, n + actions(out).len())
         });
-        assert_eq!(repeats, 8, "una repetición cada 10 s");
+        assert_eq!(repeats, 8, "una repetición en cada plazo");
         assert_eq!(post.pending(), 1);
         let (post, _) = post.handle(
             PostInput::Deregistered {
                 number: TrainNumber(103),
             },
             &line,
-            t(81),
+            t(105),
         );
         assert_eq!(post.pending(), 0);
+    }
+
+    #[test]
+    fn tmp_10_orders_sent_together_are_not_repeated_together() {
+        let line = line();
+        let post = (0..20).fold(post(), |post, _| {
+            let order = PostInput::Operator(OperatorCommand::Radio {
+                number: TrainNumber(103),
+                order: Order::Stop,
+            });
+            post.handle(order, &line, t(0)).0
+        });
+        // Las repeticiones en cada uno de los temporizadores del puesto, uno por segundo.
+        let (_, repeats) = (9..=13).fold((post, Vec::new()), |(post, mut repeats), second| {
+            let (post, out) = post.handle(PostInput::Tick, &line, t(second));
+            repeats.push(actions(out).len());
+            (post, repeats)
+        });
+        assert_eq!(repeats[..2], [0, 0], "nunca antes de los 10 s");
+        assert_eq!(repeats.iter().sum::<usize>(), 20);
+        assert!(repeats[2..].iter().all(|&n| n > 0), "{repeats:?}");
     }
 
     #[test]

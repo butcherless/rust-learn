@@ -1,5 +1,5 @@
 //! El adaptador web (IMP-11): `GET /` sirve la página, `GET /eventos` empuja el panel cada 250 ms
-//! de tiempo real como Server-Sent Events, `GET /estado` lo da una vez y `POST /ordenes` recibe las órdenes del operador. La
+//! de media de tiempo real, con dispersión (TMP-10), como Server-Sent Events, `GET /estado` lo da una vez y `POST /ordenes` recibe las órdenes del operador. La
 //! página solo pinta lo que calcula [`crate::view`] y envía órdenes; no decide nada.
 
 use std::future::Future;
@@ -13,10 +13,11 @@ use axum::response::sse::{Event, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use futures_util::Stream;
+use jiff::SignedDuration;
 use serde::Deserialize;
 use tokio::net::TcpListener;
-use tokio::time::MissedTickBehavior;
 
+use crate::domain::jitter::{self, PANEL, RECONNECT};
 use crate::domain::line::{CantonId, Track};
 use crate::domain::log::LogEntry;
 use crate::domain::post::{OperatorCommand, TrafficInterval};
@@ -27,7 +28,7 @@ use crate::runtime::clock::TimeFactor;
 use crate::runtime::{Handles, Stopped};
 use crate::view::{Panel, panel};
 
-/// El periodo de refresco del panel, en tiempo real (especificación, Parámetros).
+/// El periodo medio de refresco del panel, en tiempo real (especificación, Parámetros).
 pub const PANEL_PERIOD: Duration = Duration::from_millis(250);
 
 const INDEX: &str = include_str!("../web/index.html");
@@ -175,21 +176,29 @@ async fn orders(
     apply(&handles, order).map(|()| StatusCode::NO_CONTENT)
 }
 
-/// Empuja el panel mientras la página escuche. Un cliente lento solo retrasa su propio flujo: si
-/// se pierden ticks, el siguiente envía el panel más reciente.
+/// Empuja el panel mientras la página escuche. Un cliente lento solo retrasa su propio flujo: el
+/// siguiente envío lleva el panel más reciente. El periodo y la espera para reconectar llevan
+/// dispersión (TMP-10), para que los navegadores no pidan todos a la vez tras un reinicio.
 async fn events(
     State(handles): State<Arc<Handles>>,
 ) -> Sse<impl Stream<Item = Result<Event, axum::Error>>> {
-    let mut tick = tokio::time::interval(PANEL_PERIOD);
-    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let (rng, reconnect) = jitter::between(handles.connection_jitter(), RECONNECT);
+    let first = Event::default().retry(real(reconnect));
+    // El primer panel sale al momento; el estado del flujo lleva la espera hasta el siguiente.
     Sse::new(futures_util::stream::unfold(
-        (tick, handles),
-        |(mut tick, handles)| async move {
-            tick.tick().await;
-            let event = Event::default().json_data(snapshot(&handles));
-            Some((event, (tick, handles)))
+        (rng, Duration::ZERO, Some(first), handles),
+        |(rng, wait, first, handles)| async move {
+            tokio::time::sleep(wait).await;
+            let event = first.unwrap_or_default().json_data(snapshot(&handles));
+            let (rng, next) = jitter::between(rng, PANEL);
+            Some((event, (rng, real(next), None, handles)))
         },
     ))
+}
+
+/// Una espera sorteada como duración de tiempo real.
+fn real(wait: SignedDuration) -> Duration {
+    Duration::try_from(wait).unwrap_or(PANEL_PERIOD)
 }
 
 pub fn router(handles: Arc<Handles>) -> Router {
@@ -511,6 +520,13 @@ mod tests {
             String::from_utf8_lossy(&chunk).to_string()
         };
         let first = next().await;
+        // El primer evento lleva además la espera para reconectar (TMP-10).
+        let (retry, first) = first.split_once('\n').expect("dos campos");
+        let retry: u64 = retry
+            .strip_prefix("retry: ")
+            .and_then(|ms| ms.parse().ok())
+            .expect("una espera en ms");
+        assert!((2_000..5_000).contains(&retry), "{retry}");
         let json = first
             .strip_prefix("data: ")
             .and_then(|s| s.strip_suffix("\n\n"))

@@ -16,6 +16,7 @@ pub mod clock;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
@@ -25,17 +26,19 @@ use tokio::sync::{mpsc, watch};
 use crate::domain::interlocking::{
     AxlePulse, Command, CtcState, Input, Interlocking, Output, TrainSpec,
 };
+use crate::domain::jitter::{self, TRAIN_LOOP};
 use crate::domain::line::Line;
 use crate::domain::log::LogEntry;
 use crate::domain::post::{OperatorCommand, Post, PostInput, PostOutput};
 use crate::domain::radio::{Call, Delivery, OrderMessage, Radio};
+use crate::domain::rng::SplitMix64;
 use crate::domain::signals::Trackside;
 use crate::domain::train::{Body, DriverParams, Train};
 use crate::domain::train_id::TrainNumber;
 use crate::domain::world::World;
 use clock::{Clock, ClockControl, TimeFactor};
 
-/// El periodo del bucle de control del tren, en tiempo simulado (TMP-02, IMP-03).
+/// El periodo medio del bucle de control del tren, en tiempo simulado (TMP-02, IMP-03).
 pub const TRAIN_PERIOD: Duration = Duration::from_millis(200);
 /// El mayor dt de una iteración, en tiempo simulado (TMP-02).
 pub const MAX_DT: f64 = 1.0;
@@ -102,6 +105,8 @@ pub struct Handles {
     pub clock: ClockControl,
     pub watches: Watches,
     pub line: Arc<Line>,
+    seed: u64,
+    connections: AtomicU64,
 }
 
 /// El puesto ya no existe: la simulación ha terminado.
@@ -124,6 +129,13 @@ impl Handles {
 
     pub fn now(&self) -> Timestamp {
         self.clock.clock().now()
+    }
+
+    /// La secuencia de dispersión de una conexión nueva al panel, distinta en cada una (TMP-10).
+    pub fn connection_jitter(&self) -> SplitMix64 {
+        let connection = self.connections.fetch_add(1, Ordering::Relaxed);
+        // Desde el final, para no coincidir con los números de tren.
+        jitter::stream(self.seed, u64::MAX - connection)
     }
 }
 
@@ -151,6 +163,7 @@ struct TrainContext {
     line: Arc<Line>,
     params: DriverParams,
     clock: Clock,
+    seed: u64,
     pulses: mpsc::UnboundedSender<AxlePulse>,
     radio: mpsc::UnboundedSender<RadioInput>,
     telemetry: mpsc::Sender<Telemetry>,
@@ -174,7 +187,8 @@ impl TrainContext {
     }
 }
 
-/// El tren: itera cada 200 ms de tiempo simulado hasta que llega o se retira (especificación, c).
+/// El tren: itera cada 200 ms de media de tiempo simulado, con dispersión (TMP-10), hasta que
+/// llega o se retira (especificación, c).
 async fn train_actor(
     mut train: Train,
     ctx: TrainContext,
@@ -182,8 +196,13 @@ async fn train_actor(
 ) {
     let mut clock = ctx.clock.clone();
     let mut last = clock.now();
+    let mut rng = jitter::stream(ctx.seed, u64::from(train.number.0));
     loop {
-        clock.sleep(TRAIN_PERIOD).await;
+        let (next_rng, wait) = jitter::between(rng, TRAIN_LOOP);
+        rng = next_rng;
+        clock
+            .sleep(Duration::try_from(wait).unwrap_or(TRAIN_PERIOD))
+            .await;
         let now = clock.now();
         let dt = now.duration_since(last).as_secs_f64().clamp(0.0, MAX_DT);
         if dt <= 0.0 {
@@ -453,6 +472,7 @@ pub fn start(config: Config) -> Handles {
         line: Arc::clone(&config.line),
         params: config.params,
         clock: clock.clone(),
+        seed: config.seed,
         pulses: pulses_tx,
         radio: radio_tx.clone(),
         telemetry: telemetry_tx,
@@ -504,6 +524,8 @@ pub fn start(config: Config) -> Handles {
             post: post_view,
         },
         line: config.line,
+        seed: config.seed,
+        connections: AtomicU64::new(0),
     }
 }
 

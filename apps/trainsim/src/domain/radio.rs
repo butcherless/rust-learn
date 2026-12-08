@@ -21,9 +21,6 @@ use super::units::Meters;
 /// Lo que tarda un mensaje de radio en llegar, en cada sentido (COM-08).
 pub const LATENCY: SignedDuration = SignedDuration::from_secs(3);
 
-/// Lo que espera el puesto un acuse antes de repetir la orden (COM-08).
-pub const RETRY: SignedDuration = SignedDuration::from_secs(10);
-
 /// Una orden del puesto de mando a un maquinista; en el JSON de órdenes, `parar`, `continuar`,
 /// `orden_escrita` o `retirar`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

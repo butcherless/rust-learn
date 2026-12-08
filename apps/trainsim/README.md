@@ -85,7 +85,7 @@ desde hace más de 3 s se ve atenuado.
 
 La página usa tres rutas, que también sirven para guiones:
 
-- `GET /eventos`: el panel en JSON cada 250 ms (Server-Sent Events).
+- `GET /eventos`: el panel en JSON cada 250 ms de media (Server-Sent Events).
 - `GET /estado`: el panel en JSON una vez.
 - `POST /ordenes`: una orden en JSON. Responde 204 si la acepta, 422 con el motivo si no es una
   orden o si una vía, un tipo, un mensaje, una pendiente, un intervalo o un factor no existen, 400
