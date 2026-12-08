@@ -492,7 +492,7 @@ impl Interlocking {
             consist,
             head,
             speed,
-            itinerary: Itinerary::plan(&self.line, track, target),
+            itinerary: Itinerary::plan(&self.line, track, target, head),
         });
         (self, vec![spawn, Output::Log(LogEntry::info(now, text))])
     }

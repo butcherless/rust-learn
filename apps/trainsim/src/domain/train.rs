@@ -638,7 +638,7 @@ mod tests {
             consist: consist(kind, Grade::default()),
             head,
             speed: mps(speed_kmh),
-            itinerary: Itinerary::plan(&line, track, from),
+            itinerary: Itinerary::plan(&line, track, from, head),
         }
     }
 

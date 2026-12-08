@@ -150,7 +150,7 @@ mod tests {
             v,
             status: DrivingStatus::Ks1,
             pzb: String::from("O"),
-            itinerary: Itinerary::plan(&line(), track, CantonId(0)),
+            itinerary: Itinerary::plan(&line(), track, CantonId(0), head),
         }
     }
 

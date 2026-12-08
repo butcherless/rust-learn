@@ -2,9 +2,10 @@
 //! Rust para que el JavaScript solo pinte. [`panel`] lo construye con lo que publica cada actor:
 //! lo que el CTC sabe (cantones, señales, describidor) y, aparte, la capa de simulador (posición
 //! a escala, velocidad, PZB y estado), que la web puede ocultar. Las tablas de la línea y del
-//! material están en [`tables`].
+//! material están en [`tables`] y el detalle de cada viaje, en [`trips()`].
 
 mod tables;
+mod trips;
 
 use std::collections::BTreeMap;
 
@@ -23,6 +24,7 @@ use crate::domain::world::World;
 use crate::runtime::clock::TimeFactor;
 pub use tables::{LoadRow, SectionRow, TypeRow};
 use tables::{loads, sections, types};
+pub use trips::{CantonRef, Trip, trips};
 
 /// La edad a partir de la cual un tren se dibuja atenuado, en s (especificación, d).
 pub const STALE_S: f64 = 3.0;

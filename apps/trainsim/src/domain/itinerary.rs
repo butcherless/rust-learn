@@ -1,10 +1,18 @@
 //! El viaje de un tren (TRN-08): los cantones por los que va a pasar, en orden de marcha, y
 //! cuáles ha visitado ya. Lo planifica el enclavamiento ([`Itinerary::plan`]) y lo avanza el
-//! tren al entrar en cada cantón ([`Itinerary::reach`]).
+//! tren al entrar en cada cantón ([`Itinerary::reach`]). También da la distancia recorrida y la
+//! que falta, y lo que tardaría en cubrirla con la vía libre ([`free_running_seconds`], TRN-09).
 
 use std::sync::Arc;
 
 use super::line::{CantonId, Line, Track};
+use super::rolling_stock::{Consist, TrainType, acceleration, effective_vmax};
+use super::units::{Meters, Mps};
+
+/// El paso con el que se calcula la aceleración de la ETA, en s.
+const ETA_STEP: f64 = 1.0;
+/// La ganancia de velocidad en un paso por debajo de la cual el tren ya no acelera, en m/s.
+const NO_GAIN: Mps = 1e-6;
 
 /// El estado de un cantón en el viaje de un tren.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,18 +28,37 @@ pub struct Itinerary {
     cantons: Arc<[CantonId]>,
     /// Cuántos de los primeros están visitados.
     visited: usize,
+    /// El PK de la cabeza al aparecer y el de la estación final.
+    origin: Meters,
+    destination: Meters,
+    /// El signo del avance en su vía.
+    direction: f64,
 }
 
 impl Itinerary {
-    /// El viaje desde `from`, ya visitado, hasta el final de la vía en su sentido.
-    pub fn plan(line: &Line, track: Track, from: CantonId) -> Itinerary {
+    /// El viaje desde `from`, ya visitado, hasta el final de la vía en su sentido, con la cabeza
+    /// en `origin`.
+    pub fn plan(line: &Line, track: Track, from: CantonId, origin: Meters) -> Itinerary {
         let cantons: Arc<[CantonId]> =
             std::iter::successors(line.canton(from).map(|c| c.id), |&c| line.next(track, c))
                 .collect();
         Itinerary {
             visited: cantons.len().min(1),
             cantons,
+            origin,
+            destination: line.terminus(track).map_or(origin, |s| s.pk),
+            direction: track.direction(),
         }
+    }
+
+    /// Lo recorrido por la cabeza desde que apareció hasta `head`.
+    pub fn travelled(&self, head: Meters) -> Meters {
+        ((head - self.origin) * self.direction).max(0.0)
+    }
+
+    /// Lo que le falta a la cabeza desde `head` hasta la estación final.
+    pub fn remaining(&self, head: Meters) -> Meters {
+        ((self.destination - head) * self.direction).max(0.0)
     }
 
     /// La cabeza está en `canton`: quedan visitados él y los anteriores. Un cantón ya visitado o
@@ -66,9 +93,40 @@ impl Itinerary {
     }
 }
 
+/// Los segundos que tarda un tren a `v` en cubrir `distance` con la vía libre: acelera con su
+/// tracción hasta su velocidad máxima efectiva y la mantiene (TRN-09). `None` si no puede
+/// moverse.
+pub fn free_running_seconds(
+    spec: &TrainType,
+    consist: &Consist,
+    v: Mps,
+    distance: Meters,
+) -> Option<f64> {
+    if distance <= 0.0 {
+        return Some(0.0);
+    }
+    let vmax = effective_vmax(spec);
+    let start = (0.0, v.clamp(0.0, vmax), 0.0);
+    // (segundos, velocidad, recorrido) mientras acelera y no ha llegado.
+    let (seconds, speed, covered) = std::iter::successors(Some(start), |&(t, v, d)| {
+        let faster = (v + acceleration(spec, consist, v) * ETA_STEP).min(vmax);
+        (d < distance && faster - v > NO_GAIN).then_some((
+            t + ETA_STEP,
+            faster,
+            d + faster * ETA_STEP,
+        ))
+    })
+    .last()
+    .unwrap_or(start);
+    // Lo que falta a velocidad constante; negativo si el último paso se ha pasado.
+    (speed > 0.0).then(|| seconds + (distance - covered) / speed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::rolling_stock::{Grade, TrainKind, consist};
+    use crate::domain::units::mps;
     use crate::fixtures::line;
 
     fn ids(range: impl Iterator<Item = usize>) -> Vec<CantonId> {
@@ -86,7 +144,7 @@ mod tests {
         ]
         .into_iter()
         .for_each(|(track, from, expected)| {
-            let trip = Itinerary::plan(&line, track, CantonId(from));
+            let trip = Itinerary::plan(&line, track, CantonId(from), 0.0);
             let planned: Vec<CantonId> = trip.cantons().map(|(c, _)| c).collect();
             assert_eq!(planned, expected, "{track:?} desde {from}");
             assert_eq!(trip.visited().len(), expected.len().min(1), "{from}");
@@ -95,7 +153,7 @@ mod tests {
 
     #[test]
     fn trn_08_cantons_are_visited_in_order_and_never_forgotten() {
-        let trip = Itinerary::plan(&line(), Track::V2, CantonId(3));
+        let trip = Itinerary::plan(&line(), Track::V2, CantonId(3), 8_000.0);
         let trip = trip.reach(CantonId(1));
         assert_eq!(trip.visited(), ids((1..=3).rev()));
         assert_eq!(trip.pending(), ids(0..1));
@@ -111,5 +169,41 @@ mod tests {
                 CantonState::Pending
             ]
         );
+    }
+
+    #[test]
+    fn trn_09_distances_follow_the_head_in_the_direction_of_the_track() {
+        let line = line();
+        let end = line.end();
+        [
+            (Track::V1, 100.0, 5_100.0, 5_000.0, end - 5_100.0),
+            (Track::V2, 8_000.0, 5_000.0, 3_000.0, 5_000.0),
+        ]
+        .into_iter()
+        .for_each(|(track, origin, head, travelled, remaining)| {
+            let trip = Itinerary::plan(&line, track, CantonId(3), origin);
+            assert_eq!(trip.travelled(head), travelled, "{track:?}");
+            assert_eq!(trip.remaining(head), remaining, "{track:?}");
+        });
+    }
+
+    #[test]
+    fn trn_09_the_free_running_time_includes_the_acceleration() {
+        let spec = TrainKind::Intercity.spec();
+        let consist = consist(TrainKind::Intercity, Grade::default());
+        let vmax = effective_vmax(&spec);
+        let time = |v, distance| free_running_seconds(&spec, &consist, v, distance);
+        // A la velocidad máxima, distancia entre velocidad.
+        assert_eq!(time(vmax, 10.0 * vmax), Some(10.0));
+        assert_eq!(time(0.0, 0.0), Some(0.0));
+        // Parado, tarda más que a velocidad máxima y lo que pide su tracción hasta 160 km/h
+        // (2 min 06 s) cuenta como acelerando.
+        let standing = time(0.0, 100_000.0).expect("puede moverse");
+        let cruising = 100_000.0 / vmax;
+        assert!(standing > cruising + 30.0, "{standing} {cruising}");
+        assert!(standing < cruising + 126.0, "{standing} {cruising}");
+        // Una distancia que se cubre sin llegar a la máxima.
+        let short = time(mps(60.0), 200.0).expect("puede moverse");
+        assert!(short > 200.0 / vmax && short < 200.0 / mps(60.0), "{short}");
     }
 }

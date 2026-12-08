@@ -12,6 +12,7 @@ use trainsim::domain::train_id::TrainNumber;
 use trainsim::domain::units::kmh;
 use trainsim::domain::world::COLLISION;
 use trainsim::simulation::{Options, Simulation};
+use trainsim::view::trips;
 
 fn start() -> Timestamp {
     "2026-12-07T05:00:00Z".parse().expect("hora válida")
@@ -60,6 +61,26 @@ fn trn_08_the_trip_follows_a_train_from_its_dispatch_to_its_arrival() {
     assert_eq!(done.last().copied(), sim.ctc().trains[0].head_canton);
     let sim = sim.run_until_empty(2.0 * 3_600.0);
     assert!(visited(&sim).is_none() && logged(&sim, "ha llegado"));
+}
+
+#[test]
+fn trn_09_on_a_clear_line_the_eta_matches_the_arrival() {
+    TrainKind::ALL.into_iter().for_each(|kind| {
+        let line = short_line();
+        let sim = sim(Arc::clone(&line), Options::default()).operator(OperatorCommand::Dispatch {
+            track: Track::V1,
+            kind,
+        });
+        let trip = trips(&line, &sim.ctc(), sim.world(), sim.now()).remove(0);
+        let eta = trip.eta_s.expect("puede moverse");
+        let departure = sim.now();
+        let sim = sim.run_until_empty(4.0 * 3_600.0);
+        let taken = sim.now().duration_since(departure).as_secs_f64();
+        assert!(
+            (taken - eta).abs() < 0.02 * taken,
+            "{kind:?}: ETA {eta} s, tarda {taken} s"
+        );
+    });
 }
 
 fn all_free(sim: &Simulation) -> bool {

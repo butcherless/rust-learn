@@ -494,6 +494,9 @@ pub async fn train_actor(
   <h3>El viaje de cada tren</h3>
   <div class="rule"><b class="id">TRN-08</b><p>Itinerario. Al expedir o insertar un tren, el enclavamiento planifica su viaje: la lista ordenada de los cantones de su vía desde aquel en que aparece hasta el último en su sentido. Cada cantón está <b>por visitar</b> hasta que la cabeza del tren entra en él, y desde entonces está <b>visitado</b>, sin vuelta atrás; el cantón de partida nace visitado. El tren lo actualiza en cada iteración y lo publica con su instrumentación (COM-11). El enclavamiento y el puesto no lo usan para decidir. Un tren que llega tiene todo su itinerario visitado; uno retirado (COM-10) lo deja a medias. Decisión del simulador.</p></div>
 
+  <div class="rule"><b class="id">TRN-09</b><p>Hora estimada de llegada (ETA). Es la hora del dato más lo que tardaría el tren en recorrer lo que le falta hasta la estación final <b>con la vía libre desde ese instante</b>: acelera desde su velocidad actual con su tracción hasta su velocidad máxima efectiva (PZB-09) y la mantiene. Como el tren no frena para detenerse en la estación final (TRN-05), no se descuenta frenado. No tiene en cuenta señales, otros trenes, la PZB ni órdenes de parada: un tren detenido recibe la ETA que tendría si reanudara la marcha ahora. Sin tracción para moverse, no hay ETA. Decisión del simulador.</p></div>
+  <div class="rule"><b class="id">IMP-14</b><p>Consulta de los viajes. <code>GET /trenes</code> da en JSON todos los trenes en la línea, por número, y <code>GET /trenes/{numero}</code> uno solo, o 404 si no está. De cada uno: destino, estado de conducción, velocidad, PK, distancia recorrida desde que apareció y distancia que le falta, cantón de cabeza, cantones visitados y por visitar (TRN-08) y ETA (TRN-09). Todo sale de la última instrumentación del tren, cuya hora y edad se indican: es capa de simulador, más de lo que sabe un CTC.</p></div>
+
   <h3>Parámetros nuevos</h3>
   <div class="scroll"><table>
     <thead><tr><th>Parámetro</th><th class="n">Valor</th></tr></thead>
@@ -508,6 +511,7 @@ pub async fn train_actor(
       <tr><td>Alarma de cola de control (IMP-04)</td><td class="n">1000 mensajes</td></tr>
       <tr><td>Buzón de instrumentación (COM-11)</td><td class="n">256 mensajes</td></tr>
       <tr><td>Temporizadores del puesto: reintentos y tráfico (COM-08, TMP-07)</td><td class="n">cada 1 s</td></tr>
+      <tr><td>Paso del cálculo de la aceleración en la ETA (TRN-09)</td><td class="n">1 s</td></tr>
       <tr><td>Dispersión del bucle del tren (TMP-10)</td><td class="n">180 – 220 ms</td></tr>
       <tr><td>Dispersión del plazo de repetición de una orden (TMP-10)</td><td class="n">10 – 13 s</td></tr>
       <tr><td>Dispersión del panel: periodo y reconexión, tiempo real (TMP-10)</td><td class="n">225 – 275 ms · 2 – 5 s</td></tr>

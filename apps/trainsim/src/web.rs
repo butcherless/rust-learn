@@ -1,5 +1,6 @@
 //! El adaptador web (IMP-11): `GET /` sirve la página, `GET /eventos` empuja el panel cada 250 ms
-//! de media de tiempo real, con dispersión (TMP-10), como Server-Sent Events, `GET /estado` lo da una vez y `POST /ordenes` recibe las órdenes del operador. La
+//! de media de tiempo real, con dispersión (TMP-10), como Server-Sent Events, `GET /estado` lo da una vez, `GET /trenes` y `GET /trenes/{numero}` dan los viajes (IMP-14) y
+//! `POST /ordenes` recibe las órdenes del operador. La
 //! página solo pinta lo que calcula [`crate::view`] y envía órdenes; no decide nada.
 
 use std::future::Future;
@@ -7,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::{Json, State};
+use axum::extract::{Json, Path, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, Sse};
 use axum::response::{Html, IntoResponse, Response};
@@ -15,6 +16,7 @@ use axum::routing::{get, post};
 use futures_util::Stream;
 use jiff::SignedDuration;
 use serde::Deserialize;
+use thiserror::Error;
 use tokio::net::TcpListener;
 
 use crate::domain::jitter::{self, PANEL, RECONNECT};
@@ -26,7 +28,7 @@ use crate::domain::rolling_stock::{Grade, TrainKind};
 use crate::domain::train_id::TrainNumber;
 use crate::runtime::clock::TimeFactor;
 use crate::runtime::{Handles, Stopped};
-use crate::view::{Panel, panel};
+use crate::view::{Panel, Trip, panel, trips};
 
 /// El periodo medio de refresco del panel, en tiempo real (especificación, Parámetros).
 pub const PANEL_PERIOD: Duration = Duration::from_millis(250);
@@ -88,6 +90,17 @@ impl IntoResponse for Stopped {
     }
 }
 
+/// Se pide el viaje de un tren que no está en la línea.
+#[derive(Clone, Copy, Debug, Error, PartialEq, Eq)]
+#[error("el tren {0} no está en la línea")]
+pub struct UnknownTrain(pub TrainNumber);
+
+impl IntoResponse for UnknownTrain {
+    fn into_response(self) -> Response {
+        (StatusCode::NOT_FOUND, self.to_string()).into_response()
+    }
+}
+
 /// A quién va una orden de la página, y con qué.
 pub fn target(order: WebOrder) -> Target {
     match order {
@@ -138,6 +151,13 @@ pub fn snapshot(handles: &Handles) -> Panel {
     )
 }
 
+/// Los viajes de los trenes en este instante.
+pub fn journeys(handles: &Handles) -> Vec<Trip> {
+    let ctc = Arc::clone(&handles.watches.ctc.borrow());
+    let world = Arc::clone(&handles.watches.world.borrow());
+    trips(&handles.line, &ctc, &world, handles.now())
+}
+
 /// Aplica una orden: las del reloj aquí, las demás en el puesto.
 pub fn apply(handles: &Handles, order: WebOrder) -> Result<(), Stopped> {
     match target(order) {
@@ -167,6 +187,22 @@ async fn index() -> Html<&'static str> {
 
 async fn state(State(handles): State<Arc<Handles>>) -> axum::Json<Panel> {
     axum::Json(snapshot(&handles))
+}
+
+async fn trains(State(handles): State<Arc<Handles>>) -> axum::Json<Vec<Trip>> {
+    axum::Json(journeys(&handles))
+}
+
+async fn train(
+    State(handles): State<Arc<Handles>>,
+    Path(number): Path<u32>,
+) -> Result<axum::Json<Trip>, UnknownTrain> {
+    let number = TrainNumber(number);
+    journeys(&handles)
+        .into_iter()
+        .find(|trip| trip.number == number)
+        .map(axum::Json)
+        .ok_or(UnknownTrain(number))
 }
 
 async fn orders(
@@ -205,6 +241,8 @@ pub fn router(handles: Arc<Handles>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/estado", get(state))
+        .route("/trenes", get(trains))
+        .route("/trenes/{numero}", get(train))
         .route("/ordenes", post(orders))
         .route("/eventos", get(events))
         .with_state(handles)
@@ -476,6 +514,73 @@ mod tests {
         assert!(log.contains(&"Factor de tiempo ×10"), "{log:?}");
         assert!(log.contains(&"Simulación en pausa"));
         assert!(log.contains(&"Simulación reanudada"));
+    }
+
+    async fn fetch(handles: &Arc<Handles>, path: &str) -> (StatusCode, String) {
+        let response = router(Arc::clone(handles))
+            .oneshot(
+                Request::get(path)
+                    .body(Body::empty())
+                    .expect("petición válida"),
+            )
+            .await
+            .expect("el router responde");
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("cuerpo legible");
+        (status, String::from_utf8_lossy(&bytes).to_string())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn imp_14_the_trips_are_served_one_by_one_or_all_together() {
+        let handles = handles();
+        assert_eq!(
+            fetch(&handles, "/trenes").await,
+            (StatusCode::OK, String::from("[]"))
+        );
+        send(&handles, r#"{"orden":"expedir","via":1,"tipo":"alvia"}"#).await;
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        let (status, body) = fetch(&handles, "/trenes/101").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let one: serde_json::Value = serde_json::from_str(&body).expect("JSON válido");
+        // El contrato del JSON.
+        assert_eq!(one["number"], 101);
+        assert_eq!(one["kind"], "alvia");
+        assert_eq!(one["track"], 1);
+        assert_eq!(one["destination"]["code"], "SSJ");
+        assert_eq!(one["visited"][0]["id"], 0);
+        assert_eq!(one["visited"][0]["name"], "MPA–ARJ C01");
+        [
+            "label",
+            "time",
+            "age",
+            "status",
+            "kmh",
+            "pk",
+            "travelled_m",
+            "remaining_m",
+            "current",
+            "pending",
+            "eta",
+            "eta_s",
+        ]
+        .into_iter()
+        .for_each(|field| assert!(!one[field].is_null(), "{field}: {body}"));
+        let (_, all) = fetch(&handles, "/trenes").await;
+        let all: serde_json::Value = serde_json::from_str(&all).expect("JSON válido");
+        assert_eq!(all.as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            fetch(&handles, "/trenes/999").await,
+            (
+                StatusCode::NOT_FOUND,
+                String::from("el tren 999 no está en la línea")
+            )
+        );
+        assert_eq!(
+            fetch(&handles, "/trenes/ave").await.0,
+            StatusCode::BAD_REQUEST
+        );
     }
 
     #[test]

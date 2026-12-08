@@ -83,13 +83,15 @@ desde hace más de 3 s se ve atenuado.
 
 ## API
 
-La página usa tres rutas, que también sirven para guiones:
+La página usa las tres primeras rutas; todas sirven para guiones:
 
 - `GET /eventos`: el panel en JSON cada 250 ms de media (Server-Sent Events).
 - `GET /estado`: el panel en JSON una vez.
 - `POST /ordenes`: una orden en JSON. Responde 204 si la acepta, 422 con el motivo si no es una
   orden o si una vía, un tipo, un mensaje, una pendiente, un intervalo o un factor no existen, 400
   si no es JSON y 503 si la simulación ha terminado.
+- `GET /trenes`: el viaje de cada tren en la línea, en JSON. `GET /trenes/{numero}`: el de uno, o
+  404 si no está.
 
 ```bash
 curl -X POST localhost:8080/ordenes -H 'content-type: application/json' \
@@ -110,3 +112,23 @@ curl -X POST localhost:8080/ordenes -H 'content-type: application/json' \
 
 Los tipos son `intercity`, `alvia`, `regional`, `tanks`, `containers`, `coal` y `coils`. El puesto
 anota en el registro las órdenes que no puede cumplir, como insertar en un cantón ocupado.
+
+### Seguir un tren
+
+```bash
+curl localhost:8080/trenes/101
+```
+
+| Campo | Qué es |
+|---|---|
+| `number`, `label`, `kind`, `track` | El tren. |
+| `destination` | Su estación final: `code`, `name` y `pk`. |
+| `time`, `age` | La hora simulada (UTC) del dato y su antigüedad en segundos. |
+| `status`, `kmh`, `pk` | Qué hace el maquinista, la velocidad y el PK de la cabeza. |
+| `travelled_m`, `remaining_m` | Metros recorridos desde que apareció y metros que le faltan. |
+| `current` | El cantón de su cabeza: `id` (el de las órdenes) y `name`. |
+| `visited`, `pending` | Los cantones visitados y por visitar, en orden de marcha. |
+| `eta`, `eta_s` | Hora estimada de llegada (UTC) y segundos simulados que faltan desde `time`. |
+
+La ETA supone la vía libre desde ese instante: no cuenta señales, otros trenes ni órdenes de parada,
+así que un tren detenido muestra la que tendría si arrancara ya.
