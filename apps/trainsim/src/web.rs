@@ -13,11 +13,12 @@ use axum::http::StatusCode;
 use axum::response::sse::{Event, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
-use futures_util::Stream;
+use futures_util::{Stream, StreamExt};
 use jiff::SignedDuration;
 use serde::Deserialize;
 use thiserror::Error;
 use tokio::net::TcpListener;
+use tokio_util::sync::CancellationToken;
 
 use crate::domain::jitter::{self, PANEL, RECONNECT};
 use crate::domain::line::{CantonId, Track};
@@ -32,6 +33,9 @@ use crate::view::{Panel, Trip, panel, trips};
 
 /// El periodo medio de refresco del panel, en tiempo real (especificación, Parámetros).
 pub const PANEL_PERIOD: Duration = Duration::from_millis(250);
+
+/// Lo más que se espera, al cerrar, a las peticiones en curso (IMP-15).
+pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 const INDEX: &str = include_str!("../web/index.html");
 
@@ -227,16 +231,17 @@ async fn orders(
     apply(&handles, order).map(|()| StatusCode::NO_CONTENT)
 }
 
-/// Empuja el panel mientras la página escuche. Un cliente lento solo retrasa su propio flujo: el
+/// Empuja el panel mientras la página escuche y hasta que se cierre el servidor. Un cliente lento solo retrasa su propio flujo: el
 /// siguiente envío lleva el panel más reciente. El periodo y la espera para reconectar llevan
 /// dispersión (TMP-10), para que los navegadores no pidan todos a la vez tras un reinicio.
 async fn events(
     State(handles): State<Arc<Handles>>,
+    closing: CancellationToken,
 ) -> Sse<impl Stream<Item = Result<Event, axum::Error>>> {
     let (rng, reconnect) = jitter::between(handles.connection_jitter(), RECONNECT);
     let first = Event::default().retry(real(reconnect));
     // El primer panel sale al momento; el estado del flujo lleva la espera hasta el siguiente.
-    Sse::new(futures_util::stream::unfold(
+    let panels = futures_util::stream::unfold(
         (rng, Duration::ZERO, Some(first), handles),
         |(rng, wait, first, handles)| async move {
             tokio::time::sleep(wait).await;
@@ -244,7 +249,8 @@ async fn events(
             let (rng, next) = jitter::between(rng, PANEL);
             Some((event, (rng, real(next), None, handles)))
         },
-    ))
+    );
+    Sse::new(panels.take_until(closing.cancelled_owned()))
 }
 
 /// Una espera sorteada como duración de tiempo real.
@@ -252,26 +258,50 @@ fn real(wait: SignedDuration) -> Duration {
     Duration::try_from(wait).unwrap_or(PANEL_PERIOD)
 }
 
-pub fn router(handles: Arc<Handles>) -> Router {
+/// Las rutas del puesto; cuando se cancela `closing`, los flujos de eventos terminan.
+pub fn router(handles: Arc<Handles>, closing: CancellationToken) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/state", get(state))
         .route("/trains", get(trains))
         .route("/trains/{number}", get(train))
         .route("/orders", post(orders))
-        .route("/events", get(events))
+        .route(
+            "/events",
+            get(move |state: State<Arc<Handles>>| events(state, closing.clone())),
+        )
         .with_state(handles)
 }
 
-/// Sirve el puesto hasta que termine `shutdown`.
+/// Sirve el puesto hasta que termine `shutdown` y lo cierra por orden (IMP-15): deja de aceptar
+/// conexiones, cierra los flujos de eventos, espera a las peticiones en curso hasta
+/// [`SHUTDOWN_GRACE`] y detiene la simulación. Si la espera se agota, las conexiones que sigan
+/// abiertas se cortan al acabar el runtime.
 pub async fn serve(
     listener: TcpListener,
     handles: Arc<Handles>,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router(handles))
-        .with_graceful_shutdown(shutdown)
-        .await
+    let closing = CancellationToken::new();
+    let server = axum::serve(listener, router(Arc::clone(&handles), closing.clone()))
+        .with_graceful_shutdown({
+            let closing = closing.clone();
+            async move {
+                shutdown.await;
+                closing.cancel();
+            }
+        })
+        .into_future();
+    let grace_expired = async {
+        closing.cancelled().await;
+        tokio::time::sleep(SHUTDOWN_GRACE).await;
+    };
+    let served = tokio::select! {
+        served = server => served,
+        () = grace_expired => Ok(()),
+    };
+    handles.shutdown().await;
+    served
 }
 
 #[cfg(test)]
@@ -282,6 +312,11 @@ mod tests {
     use crate::runtime::{Config, start};
     use axum::body::{Body, to_bytes};
     use axum::http::Request;
+    use std::net::SocketAddr;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
+    use tokio::sync::oneshot;
+    use tokio::task::JoinHandle;
     use tower::ServiceExt;
 
     fn handles() -> Arc<Handles> {
@@ -296,7 +331,7 @@ mod tests {
     }
 
     async fn send(handles: &Arc<Handles>, body: &str) -> (StatusCode, String) {
-        let response = router(Arc::clone(handles))
+        let response = router(Arc::clone(handles), CancellationToken::new())
             .oneshot(
                 Request::post("/orders")
                     .header("content-type", "application/json")
@@ -448,7 +483,7 @@ mod tests {
     #[tokio::test]
     async fn imp_11_the_page_and_the_state_are_served() {
         let handles = handles();
-        let response = router(Arc::clone(&handles))
+        let response = router(Arc::clone(&handles), CancellationToken::new())
             .oneshot(
                 Request::get("/")
                     .body(Body::empty())
@@ -461,7 +496,7 @@ mod tests {
             .await
             .expect("cuerpo legible");
         assert!(String::from_utf8_lossy(&bytes).contains("<title>Puesto de mando</title>"));
-        let response = router(Arc::clone(&handles))
+        let response = router(Arc::clone(&handles), CancellationToken::new())
             .oneshot(
                 Request::get("/state")
                     .body(Body::empty())
@@ -546,7 +581,7 @@ mod tests {
     }
 
     async fn fetch(handles: &Arc<Handles>, path: &str) -> (StatusCode, String) {
-        let response = router(Arc::clone(handles))
+        let response = router(Arc::clone(handles), CancellationToken::new())
             .oneshot(
                 Request::get(path)
                     .body(Body::empty())
@@ -629,10 +664,159 @@ mod tests {
         assert!(serve(listener, handles(), async {}).await.is_ok());
     }
 
+    /// Un servidor en un puerto libre, y cómo pararlo.
+    async fn running(
+        handles: Arc<Handles>,
+    ) -> (
+        SocketAddr,
+        oneshot::Sender<()>,
+        JoinHandle<std::io::Result<()>>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("puerto libre");
+        let address = listener.local_addr().expect("dirección local");
+        let (stop, stopped) = oneshot::channel::<()>();
+        let server = tokio::spawn(serve(listener, handles, async {
+            stopped.await.ok();
+        }));
+        (address, stop, server)
+    }
+
+    /// Una conexión que envía `request` y no la cierra.
+    async fn client(address: SocketAddr, request: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(address).await.expect("conexión");
+        stream
+            .write_all(request.as_bytes())
+            .await
+            .expect("petición enviada");
+        stream
+    }
+
+    /// Una página escuchando los eventos, ya con el primer panel en camino.
+    async fn page(address: SocketAddr) -> TcpStream {
+        let mut stream = client(address, "GET /events HTTP/1.1\r\nhost: localhost\r\n\r\n").await;
+        let mut answer = [0; 64];
+        assert!(stream.read(&mut answer).await.is_ok_and(|n| n > 0));
+        stream
+    }
+
+    /// Con el servidor en marcha: los cuatro actores, el servidor y la tarea con la que axum
+    /// espera la señal de cierre.
+    const SERVING: usize = 6;
+
+    fn alive() -> usize {
+        tokio::runtime::Handle::current()
+            .metrics()
+            .num_alive_tasks()
+    }
+
+    /// Espera, hasta 5 s, a que queden `expected` tareas.
+    async fn settles_to(expected: usize) {
+        let reached = tokio::time::timeout(Duration::from_secs(5), async {
+            while alive() != expected {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        assert!(reached.is_ok(), "quedan {} tareas, no {expected}", alive());
+    }
+
+    #[tokio::test]
+    async fn imp_16_a_page_that_leaves_frees_its_connection() {
+        let handles = handles();
+        let (address, stop, server) = running(Arc::clone(&handles)).await;
+        settles_to(SERVING).await;
+        let references = Arc::strong_count(&handles);
+        let mut pages = Vec::new();
+        for _ in 0..20 {
+            pages.push(page(address).await);
+        }
+        assert!(
+            alive() >= SERVING + 20,
+            "una tarea por conexión: {}",
+            alive()
+        );
+        drop(pages);
+        settles_to(SERVING).await;
+        assert_eq!(Arc::strong_count(&handles), references);
+        stop.send(()).expect("el servidor sigue en marcha");
+        assert!(matches!(server.await, Ok(Ok(()))));
+    }
+
+    #[tokio::test]
+    async fn imp_15_closing_ends_the_pages_and_every_task() {
+        let handles = handles();
+        let (address, stop, server) = running(Arc::clone(&handles)).await;
+        assert_eq!(
+            handles.command(OperatorCommand::Dispatch {
+                track: Track::V1,
+                kind: TrainKind::Alvia,
+            }),
+            Ok(())
+        );
+        // Y el tren.
+        settles_to(SERVING + 1).await;
+        let mut pages = [page(address).await, page(address).await];
+
+        stop.send(()).expect("el servidor sigue en marcha");
+        let ended = tokio::time::timeout(SHUTDOWN_GRACE / 2, server).await;
+        assert!(
+            matches!(ended, Ok(Ok(Ok(())))),
+            "no cierra sin agotar la espera: {ended:?}"
+        );
+        // Cada página recibe el final de su flujo, no un corte.
+        for stream in &mut pages {
+            let mut rest = Vec::new();
+            stream.read_to_end(&mut rest).await.expect("cierre limpio");
+            assert!(rest.ends_with(b"0\r\n\r\n"), "falta el último trozo");
+        }
+        settles_to(0).await;
+        assert_eq!(Arc::strong_count(&handles), 1);
+        assert_eq!(
+            handles.command(OperatorCommand::Dispatch {
+                track: Track::V1,
+                kind: TrainKind::Alvia,
+            }),
+            Err(Stopped)
+        );
+        assert!(
+            TcpListener::bind(address).await.is_ok(),
+            "el puerto queda libre"
+        );
+    }
+
+    #[tokio::test]
+    async fn imp_15_a_client_that_never_finishes_does_not_block_the_exit() {
+        let handles = handles();
+        let (address, stop, server) = running(Arc::clone(&handles)).await;
+        // Una orden a medias: anuncia 100 bytes de cuerpo y envía uno.
+        let _stuck = client(
+            address,
+            "POST /orders HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n\
+             content-length: 100\r\n\r\n{",
+        )
+        .await;
+        // La conexión ya tiene su tarea.
+        settles_to(SERVING + 1).await;
+        // Con el reloj en pausa, la espera máxima pasa sin esperarla de verdad.
+        tokio::time::pause();
+        let before = tokio::time::Instant::now();
+        stop.send(()).expect("el servidor sigue en marcha");
+        assert!(matches!(server.await, Ok(Ok(()))));
+        assert!(before.elapsed() >= SHUTDOWN_GRACE);
+        // La conexión atascada sigue: axum no deja cancelarla, y cae al acabar el runtime.
+        assert_eq!(alive(), 1);
+        assert_eq!(
+            handles.note(LogEntry::info(handles.now(), "tarde")),
+            Err(Stopped)
+        );
+    }
+
     #[tokio::test]
     async fn imp_11_the_events_push_the_panel() {
         use futures_util::StreamExt;
-        let response = router(handles())
+        let response = router(handles(), CancellationToken::new())
             .oneshot(
                 Request::get("/events")
                     .body(Body::empty())

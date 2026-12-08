@@ -2,14 +2,14 @@
 //! Es lo que ve el maquinista en marcha a la vista ([`World::tail_ahead`]) y quien detecta las
 //! colisiones ([`World::update`]). El enclavamiento y el puesto nunca lo consultan.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use jiff::Timestamp;
 
 use super::line::Track;
 use super::log::LogEntry;
 use super::train::Body;
-use super::train_id::{TrainNumber, label};
+use super::train_id::{TrainNumber, label, remember_departed};
 use super::units::{Meters, format_km};
 
 /// El texto con el que empieza la alarma de colisión, para buscarla en el registro.
@@ -19,8 +19,8 @@ pub const COLLISION: &str = "Colisión";
 pub struct World {
     bodies: BTreeMap<TrainNumber, (Body, Timestamp)>,
     collided: BTreeSet<(TrainNumber, TrainNumber)>,
-    /// Los trenes que han terminado: su instrumentación tardía ya no cuenta.
-    departed: BTreeSet<TrainNumber>,
+    /// Los últimos trenes terminados: su instrumentación tardía ya no cuenta (IMP-16).
+    departed: VecDeque<TrainNumber>,
 }
 
 /// La cabeza y la cola de un cuerpo llevadas a `now` con su velocidad.
@@ -106,7 +106,8 @@ impl World {
     /// El tren ha terminado su ciclo de vida.
     pub fn remove(mut self, number: TrainNumber) -> World {
         self.bodies.remove(&number);
-        self.departed.insert(number);
+        self.collided.retain(|&(a, b)| a != number && b != number);
+        remember_departed(&mut self.departed, number);
         self
     }
 
@@ -143,6 +144,7 @@ mod tests {
     use crate::domain::line::CantonId;
     use crate::domain::rolling_stock::TrainKind;
     use crate::domain::train::DrivingStatus;
+    use crate::domain::train_id::DEPARTED_KEPT;
     use crate::fixtures::line;
     use jiff::SignedDuration;
 
@@ -238,6 +240,21 @@ mod tests {
         assert_eq!(
             alone.tail_ahead(Track::V1, 100.0, TrainNumber(105), t(0)),
             None
+        );
+    }
+
+    #[test]
+    fn imp_16_the_world_forgets_old_departures() {
+        let kept = u32::try_from(DEPARTED_KEPT).expect("cabe");
+        let mut world = World::new();
+        world.collided.insert((TrainNumber(1), TrainNumber(500)));
+        world.collided.insert((TrainNumber(500), TrainNumber(501)));
+        let world = (1..=kept + 10).fold(world, |world, n| world.remove(TrainNumber(n)));
+        assert_eq!(world.departed.len(), DEPARTED_KEPT);
+        assert_eq!(world.departed.front(), Some(&TrainNumber(11)));
+        assert_eq!(
+            world.collided.iter().collect::<Vec<_>>(),
+            [&(TrainNumber(500), TrainNumber(501))]
         );
     }
 }

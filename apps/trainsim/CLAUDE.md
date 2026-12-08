@@ -34,7 +34,7 @@ Actores con estado propio que solo se comunican por mensajes, y cuyo comportamie
   - `post`: el puesto de mando: órdenes del operador, llamadas de los trenes, reintentos de radio, tráfico automático y el registro.
   - `world`: la física compartida (dónde está cada tren de verdad), para la vista del maquinista y la alarma de colisión. El puesto no la usa.
 - **`simulation`**: el ejecutor determinista, que avanza todos los actores en pasos de 200 ms sin tokio. Es lo que usan los tests de propiedades (`tests/simulation.rs`).
-- **`runtime`**: el ejecutor de tokio, con una tarea por actor y por tren, y `clock` (la hora simulada sobre el reloj de tokio, con factor y pausa). Las clases de mensaje (IMP-04): el control va por `mpsc` sin límite, que nunca espera ni pierde; el estado, por `watch`; la instrumentación, por un `mpsc` acotado con `try_send` y TTL de 1 s. Ningún actor espera a otro (IMP-05).
+- **`runtime`**: el ejecutor de tokio, con una tarea por actor y por tren, y `clock` (la hora simulada sobre el reloj de tokio, con factor y pausa). Las clases de mensaje (IMP-04): el control va por `mpsc` sin límite, que nunca espera ni pierde; el estado, por `watch`; la instrumentación, por un `mpsc` acotado con `try_send` y TTL de 1 s. Ningún actor espera a otro (IMP-05). Toda tarea se lanza con `Actors::spawn`, nunca con `tokio::spawn`: así el cierre la detiene y la espera (IMP-15). Lo que se guarde por tren se suelta cuando el tren termina (IMP-16).
 - **`view`**: el `Panel`, todo lo que pinta la página, calculado con lo que publican los actores; `view/tables` tiene las tablas de tramos, tipos y cargas, y `view/trips`, los viajes de `GET /trains`.
 - **`web`**: axum. `GET /`, `GET /state`, `GET /events` (SSE cada 250 ms de media), `GET /trains`, `GET /trains/{number}` y `POST /orders`. `web/index.html` va incluido en el binario y solo pinta.
 - **`main.rs`**: la raíz de composición (clap, los actores y el servidor).
@@ -48,7 +48,8 @@ Reglas propias:
 
 ## Librerías
 
-- **tokio**: `mpsc`, `watch` y `time`; en los tests, `start_paused` y `advance` (feature `test-util`, solo en dev) controlan el reloj.
+- **tokio**: `mpsc`, `watch`, `time` y `signal`; en los tests, `start_paused` y `advance` (feature `test-util`, solo en dev) controlan el reloj, y `metrics().num_alive_tasks()` comprueba que no quedan tareas.
+- **tokio-util** (`rt`): `CancellationToken` y `TaskTracker`, para el cierre ordenado.
 - **axum 0.8**, la del workspace, sin la feature `ws`: el panel va por Server-Sent Events (`response::sse`) con un `futures_util::stream::unfold`, porque el WebSocket de axum traería tungstenite y ocho crates duplicados. **tower** (`util`) solo para `oneshot` en los tests.
 - **jiff 1**: `Timestamp` y `SignedDuration` para la hora simulada; `in_tz("Europe/Madrid")` para la hora del panel.
 - **serde** y **serde_json**: el JSON del panel y de las órdenes. Los valores que se eligen de una lista (vía, tipo, aspecto, nivel, orden de radio, pendiente, intervalo y factor) son enumeraciones del dominio que se serializan con su código o su número (`rename_all`, o `into`/`try_from` con un `TryFrom` cuyo error explica el valor), así que serde rechaza lo que no existe y nadie compara cadenas. **clap**, **thiserror** y **anyhow** (solo en `main.rs`), como en el resto del workspace.

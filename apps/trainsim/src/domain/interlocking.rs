@@ -1525,6 +1525,18 @@ mod tests {
     }
 
     #[test]
+    fn imp_16_a_train_that_arrives_leaves_nothing_behind() {
+        let fresh = interlocking();
+        let end = fresh.line.cantons().len();
+        let (il, _) = insert(interlocking(), Track::V1, end - 1, TrainKind::Regional);
+        let axles = u32::try_from(il.track(Track::V1).axles[end - 1]).expect("positivos");
+        let il = pulse(il, Track::V1, end, 1, Passage::First);
+        let il = pulse(il, Track::V1, end, axles - 1, Passage::Rest);
+        assert!(il.trains.is_empty() && il.sidings.is_empty());
+        assert_eq!(il.tracks, fresh.tracks);
+    }
+
+    #[test]
     fn trn_10_trains_without_a_siding_ahead_are_refused() {
         let (il, _) = insert(interlocking(), Track::V1, 227, TrainKind::Regional);
         [

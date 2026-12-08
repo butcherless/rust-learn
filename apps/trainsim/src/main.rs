@@ -31,8 +31,8 @@ struct Args {
     traffic: bool,
 }
 
-/// Sale con 1 si no puede escuchar en la dirección, y con 0 al pulsar Ctrl+C; clap sale con 2 si
-/// los argumentos no son válidos.
+/// Sale con 1 si no puede escuchar en la dirección, y con 0 tras cerrar por orden con Ctrl+C o
+/// SIGTERM (IMP-15); clap sale con 2 si los argumentos no son válidos.
 #[tokio::main]
 async fn main() -> ExitCode {
     match run(Args::parse()).await {
@@ -48,6 +48,9 @@ async fn run(args: Args) -> anyhow::Result<()> {
     let line = Line::madrid_sevilla().context("la geometría de la línea no es válida")?;
     let now = Timestamp::now();
     let seed = args.seed.unwrap_or_else(|| now.as_second().unsigned_abs());
+    let listener = tokio::net::TcpListener::bind(args.address)
+        .await
+        .with_context(|| format!("no se puede escuchar en {}", args.address))?;
     let handles = Arc::new(start(Config {
         line: Arc::new(line),
         start: now,
@@ -56,19 +59,42 @@ async fn run(args: Args) -> anyhow::Result<()> {
         traffic: args.traffic,
         params: DriverParams::default(),
     }));
-    let listener = tokio::net::TcpListener::bind(args.address)
-        .await
-        .with_context(|| format!("no se puede escuchar en {}", args.address))?;
     println!(
         "Puesto de mando en http://{} (semilla {seed}); Ctrl+C para salir",
         args.address
     );
     web::serve(listener, handles, async {
-        // Si no se puede esperar a Ctrl+C, el servidor sigue hasta que lo maten.
+        stop_signal().await;
+        println!("Cerrando…");
+    })
+    .await
+    .context("el servidor web ha fallado")?;
+    println!("Cerrado");
+    Ok(())
+}
+
+/// Espera a Ctrl+C o, en Unix, a SIGTERM (`kill`). Si no se puede esperar a una señal, esa no
+/// para el servidor.
+async fn stop_signal() {
+    let interrupt = async {
         if tokio::signal::ctrl_c().await.is_err() {
             std::future::pending::<()>().await;
         }
-    })
-    .await
-    .context("el servidor web ha fallado")
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut signals) => {
+                signals.recv().await;
+            }
+            Err(_) => std::future::pending::<()>().await,
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        () = interrupt => {}
+        () = terminate => {}
+    }
 }

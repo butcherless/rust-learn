@@ -51,7 +51,11 @@ Para ver algo enseguida:
 | `--seed` | la hora de arranque | Semilla del tráfico automático: con la misma, el mismo tráfico. |
 | `--traffic` | apagado | Arranca con el tráfico automático (cada 20 min por sentido). |
 
-Sale con 0 al pulsar Ctrl+C y con 1 si no puede escuchar en la dirección; con argumentos no válidos,
+Ctrl+C o `kill` (SIGTERM) lo cierran: deja de aceptar conexiones, cierra las de las páginas,
+detiene los trenes y escribe `Cerrado`. Si una petición se queda a medias, la espera 5 s. Para saber
+qué proceso es, `pgrep -fl trainsim`.
+
+Sale con 0 al cerrarse así y con 1 si no puede escuchar en la dirección; con argumentos no válidos,
 clap sale con 2.
 
 ## El puesto de mando

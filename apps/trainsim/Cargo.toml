@@ -15,8 +15,11 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+# La señal de parada y el registro de las tareas del cierre ordenado (IMP-15).
+tokio-util = { version = "0.7.20", features = ["rt"] }
 
 [dev-dependencies]
-# pause y advance controlan el reloj en los tests (IMP-02).
-tokio = { workspace = true, features = ["test-util"] }
+# pause y advance controlan el reloj en los tests (IMP-02); io-util, el cliente que se queda
+# escuchando los eventos (IMP-11).
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 tower = { workspace = true, features = ["util"] }

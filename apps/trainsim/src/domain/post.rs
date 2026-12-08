@@ -19,7 +19,7 @@ use super::log::LogEntry;
 use super::radio::{Call, Order, OrderMessage};
 use super::rng::SplitMix64;
 use super::rolling_stock::{Grade, TrainKind};
-use super::train_id::TrainNumber;
+use super::train_id::{TrainNumber, remember_departed};
 use super::units::format_km;
 
 /// Entradas del registro que se guardan (IMP-07).
@@ -199,6 +199,8 @@ pub struct Post {
     next_seq: u64,
     pending: BTreeMap<u64, Pending>,
     labels: BTreeMap<TrainNumber, String>,
+    /// Los últimos trenes terminados, cuya etiqueta aún se conserva (IMP-16).
+    departed: VecDeque<TrainNumber>,
     log: VecDeque<LogEntry>,
     fresh: Vec<LogEntry>,
 }
@@ -219,6 +221,7 @@ impl Post {
             next_seq: 1,
             pending: BTreeMap::new(),
             labels: BTreeMap::new(),
+            departed: VecDeque::new(),
             log: VecDeque::new(),
             fresh: Vec::new(),
         }
@@ -270,6 +273,9 @@ impl Post {
             }
             PostInput::Deregistered { number } => {
                 self.pending.retain(|_, p| p.number != number);
+                if let Some(old) = remember_departed(&mut self.departed, number) {
+                    self.labels.remove(&old);
+                }
                 Vec::new()
             }
             PostInput::Call { number, call } => self.call(number, call, line, now),
@@ -881,5 +887,22 @@ mod tests {
             "el intervalo de 15 min no está entre los que se pueden elegir"
         );
         assert_eq!(TrafficInterval::default().to_string(), "20 min");
+    }
+
+    #[test]
+    fn imp_16_the_post_forgets_the_labels_of_old_departures() {
+        let kept = u32::try_from(crate::domain::train_id::DEPARTED_KEPT).expect("cabe");
+        let line = line();
+        let now = crate::fixtures::start();
+        let post = (1..=kept + 1).fold(Post::new(now, 1, false), |post, n| {
+            let number = TrainNumber(n);
+            let label = format!("IC {n}");
+            let (post, _) = post.handle(PostInput::Registered { number, label }, &line, now);
+            post.handle(PostInput::Deregistered { number }, &line, now)
+                .0
+        });
+        assert_eq!(post.labels.len(), crate::domain::train_id::DEPARTED_KEPT);
+        assert_eq!(post.label(TrainNumber(1)), "1", "ya olvidado");
+        assert_eq!(post.label(TrainNumber(2)), "IC 2");
     }
 }

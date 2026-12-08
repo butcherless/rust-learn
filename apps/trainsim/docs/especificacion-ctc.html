@@ -496,6 +496,8 @@ pub async fn train_actor(
 
   <div class="rule"><b class="id">TRN-09</b><p>Hora estimada de llegada (ETA). Es la hora del dato más lo que tardaría el tren en recorrer lo que le falta hasta la estación final <b>con la vía libre desde ese instante</b>: acelera desde su velocidad actual con su tracción hasta su velocidad máxima efectiva (PZB-09) y la mantiene. Como el tren no frena para detenerse en la estación final (TRN-05), no se descuenta frenado. No tiene en cuenta señales, otros trenes, la PZB ni órdenes de parada: un tren detenido recibe la ETA que tendría si reanudara la marcha ahora. Sin tracción para moverse, no hay ETA. Decisión del simulador.</p></div>
   <div class="rule"><b class="id">IMP-14</b><p>Consulta de los viajes. <code>GET /trains</code> da en JSON todos los trenes en la línea, por número, y <code>GET /trains/{number}</code> uno solo, o 404 si no está. De cada uno: destino, estado de conducción, velocidad, PK, distancia recorrida desde que apareció y distancia que le falta, cantón de cabeza, cantones visitados y por visitar (TRN-08) y ETA (TRN-09). Todo sale de la última instrumentación del tren, cuya hora y edad se indican: es capa de simulador, más de lo que sabe un CTC.</p></div>
+  <div class="rule"><b class="id">IMP-15</b><p>Cierre ordenado. Con Ctrl+C o con SIGTERM (<code>kill</code>), por este orden: el servidor deja de aceptar conexiones; cierra el flujo de eventos de cada página y espera a que acaben las peticiones en curso, 5 s como máximo, para que un cliente que no responde no impida salir (su conexión se corta al salir el proceso); y detiene todos los actores y trenes y espera a que terminen sus tareas. Solo entonces sale el proceso, con 0.</p></div>
+  <div class="rule"><b class="id">IMP-16</b><p>Nada crece con los trenes que ya han pasado. La tarea de un tren termina con él, y la radio, el enclavamiento, el puesto y el mundo sueltan lo que guardaban de él. El puesto conserva su etiqueta, para nombrarlo en lo que aún llegue por radio, y el mundo su número, para descartar su instrumentación tardía, solo de los últimos 64 trenes terminados.</p></div>
 
   <h3>Apartaderos y adelantamientos</h3>
   <div class="rule"><b class="id">GEO-07</b><p>Apartaderos. En cada vía hay un apartadero en el primer cantón después de cada estación, en el sentido de la marcha: en vía 1, el primer cantón de cada tramo; en vía 2, el de PK más alto. Son 17 por vía. Es una vía desviada junto a ese cantón, con sitio para un solo tren, donde un tren se aparta para que otro lo adelante por la vía general. Decisión del simulador: no reproduce los apartaderos reales de la línea.</p></div>
@@ -511,6 +513,8 @@ pub async fn train_actor(
     <thead><tr><th>Parámetro</th><th class="n">Valor</th></tr></thead>
     <tbody>
       <tr><td>Visibilidad de las señales (COM-05)</td><td class="n">1000 m</td></tr>
+      <tr><td>Espera máxima a las peticiones en curso al cerrar (IMP-15), decisión del simulador</td><td class="n">5 s</td></tr>
+      <tr><td>Trenes terminados que se recuerdan (IMP-16), decisión del simulador</td><td class="n">64</td></tr>
       <tr><td>Visibilidad de la cola del tren de delante (COM-07)</td><td class="n">500 m</td></tr>
       <tr><td>Latencia de la radio, en cada sentido (COM-08)</td><td class="n">3 s</td></tr>
       <tr><td>Reintento de una orden sin acuse (COM-08)</td><td class="n">10 s</td></tr>

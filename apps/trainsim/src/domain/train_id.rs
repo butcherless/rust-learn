@@ -1,6 +1,7 @@
 //! La numeración de los trenes (TRN-01): ida impares desde 101, vuelta pares desde 102, de 2 en 2.
 //! El identificador que ve el operador es el prefijo del tipo y el número: `IC 103`.
 
+use std::collections::VecDeque;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,22 @@ impl TrainNumber {
 impl fmt::Display for TrainNumber {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}", self.0)
+    }
+}
+
+/// Cuántos trenes terminados se recuerdan (IMP-16).
+pub const DEPARTED_KEPT: usize = 64;
+
+/// Anota que `number` ha terminado y devuelve el que deja de recordarse, si ya no cabe.
+pub fn remember_departed(
+    departed: &mut VecDeque<TrainNumber>,
+    number: TrainNumber,
+) -> Option<TrainNumber> {
+    departed.push_back(number);
+    if departed.len() > DEPARTED_KEPT {
+        departed.pop_front()
+    } else {
+        None
     }
 }
 

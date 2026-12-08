@@ -11,6 +11,10 @@
 //!
 //! Cada actor atiende primero el control (`select!` con `biased`), y avisa si una de sus colas de
 //! control pasa de [`QUEUE_ALARM`] mensajes.
+//!
+//! Todas las tareas comparten una señal de parada y quedan registradas, para poder esperarlas al
+//! cerrar ([`Handles::shutdown`], IMP-15). Los canales no se cierran solos, porque cada actor
+//! guarda emisores hacia los demás.
 
 pub mod clock;
 
@@ -22,6 +26,8 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use thiserror::Error;
 use tokio::sync::{mpsc, watch};
+use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use crate::domain::interlocking::{
     AxlePulse, Command, CtcState, Input, Interlocking, Output, TrainSpec,
@@ -98,6 +104,22 @@ pub struct Watches {
     pub post: watch::Receiver<Arc<Post>>,
 }
 
+/// Las tareas de la simulación: se paran con la misma señal y se pueden esperar.
+#[derive(Clone, Debug, Default)]
+struct Actors {
+    tracker: TaskTracker,
+    stop: CancellationToken,
+}
+
+impl Actors {
+    /// Lanza un actor. Con la orden de parar, se suelta, con su estado y sus canales, en su
+    /// siguiente espera: ninguno espera a medias de atender un mensaje.
+    fn spawn(&self, actor: impl Future<Output = ()> + Send + 'static) {
+        self.tracker
+            .spawn(self.stop.clone().run_until_cancelled_owned(actor));
+    }
+}
+
 /// Lo que queda fuera de los actores: las órdenes del operador, el reloj y lo publicado.
 #[derive(Debug)]
 pub struct Handles {
@@ -107,6 +129,7 @@ pub struct Handles {
     pub line: Arc<Line>,
     seed: u64,
     connections: AtomicU64,
+    actors: Actors,
 }
 
 /// El puesto ya no existe: la simulación ha terminado.
@@ -129,6 +152,13 @@ impl Handles {
 
     pub fn now(&self) -> Timestamp {
         self.clock.clock().now()
+    }
+
+    /// Detiene los actores y los trenes, y vuelve cuando no queda ninguna de sus tareas (IMP-15).
+    pub async fn shutdown(&self) {
+        self.actors.stop.cancel();
+        self.actors.tracker.close();
+        self.actors.tracker.wait().await;
     }
 
     /// La secuencia de dispersión de una conexión nueva al panel, distinta en cada una (TMP-10).
@@ -170,6 +200,7 @@ struct TrainContext {
     gone: mpsc::UnboundedSender<TrainNumber>,
     trackside: watch::Receiver<Arc<Trackside>>,
     world: watch::Receiver<Arc<World>>,
+    actors: Actors,
 }
 
 impl TrainContext {
@@ -183,7 +214,7 @@ impl TrainContext {
             label: train.label(),
             inbox: inbox_tx,
         });
-        tokio::spawn(train_actor(train, self.clone(), inbox));
+        self.actors.spawn(train_actor(train, self.clone(), inbox));
     }
 }
 
@@ -471,6 +502,7 @@ pub fn start(config: Config) -> Handles {
     let (world_tx, world) = watch::channel(Arc::new(World::new()));
     let post = Post::new(config.start, config.seed, config.traffic);
     let (post_view_tx, post_view) = watch::channel(Arc::new(post.clone()));
+    let actors = Actors::default();
     let trains = TrainContext {
         line: Arc::clone(&config.line),
         params: config.params,
@@ -482,8 +514,9 @@ pub fn start(config: Config) -> Handles {
         gone: gone_tx,
         trackside,
         world: world.clone(),
+        actors: actors.clone(),
     };
-    tokio::spawn(interlocking_actor(
+    actors.spawn(interlocking_actor(
         interlocking,
         pulses,
         commands,
@@ -492,13 +525,13 @@ pub fn start(config: Config) -> Handles {
         post_tx.clone(),
         trains,
     ));
-    tokio::spawn(radio_actor(
+    actors.spawn(radio_actor(
         Radio::new(),
         radio_rx,
         post_tx.clone(),
         clock.clone(),
     ));
-    tokio::spawn(post_actor(
+    actors.spawn(post_actor(
         post,
         Arc::clone(&config.line),
         post_rx,
@@ -510,7 +543,7 @@ pub fn start(config: Config) -> Handles {
         },
         clock.clone(),
     ));
-    tokio::spawn(world_actor(
+    actors.spawn(world_actor(
         World::new(),
         gone,
         telemetry,
@@ -529,6 +562,7 @@ pub fn start(config: Config) -> Handles {
         line: config.line,
         seed: config.seed,
         connections: AtomicU64::new(0),
+        actors,
     }
 }
 
@@ -649,6 +683,50 @@ mod tests {
                 .iter()
                 .all(|&o| !o)
         );
+    }
+
+    /// Las tareas vivas del runtime del test, tras dejar que las que acaban terminen.
+    async fn tasks() -> usize {
+        wait(1).await;
+        tokio::runtime::Handle::current()
+            .metrics()
+            .num_alive_tasks()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn imp_16_finished_and_withdrawn_trains_leave_no_task_behind() {
+        let handles = start(config(false));
+        assert_eq!(tasks().await, 4, "los cuatro actores");
+        let dispatch = |track| {
+            let kind = TrainKind::Regional;
+            handles.command(OperatorCommand::Dispatch { track, kind })
+        };
+        assert_eq!(dispatch(Track::V1), Ok(()));
+        assert_eq!(dispatch(Track::V2), Ok(()));
+        assert_eq!(tasks().await, 6);
+        let withdraw = OperatorCommand::Radio {
+            number: TrainNumber(102),
+            order: Order::Withdraw,
+        };
+        assert_eq!(handles.command(withdraw), Ok(()));
+        wait(60).await;
+        assert_eq!(tasks().await, 5, "el retirado ya no tiene tarea");
+        wait(3_600).await;
+        assert_eq!(tasks().await, 4, "el que llega, tampoco");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn imp_15_shutdown_ends_every_task() {
+        let handles = start(config(true));
+        wait(30).await;
+        assert!(tasks().await > 4, "hay trenes en marcha");
+        // En pausa, los trenes duermen sin temporizador: también tienen que terminar.
+        handles.clock.set_paused(true);
+        handles.shutdown().await;
+        assert_eq!(tasks().await, 0);
+        let note = LogEntry::info(handles.now(), "tarde");
+        assert_eq!(handles.note(note), Err(Stopped));
+        handles.shutdown().await;
     }
 
     #[tokio::test(start_paused = true)]
