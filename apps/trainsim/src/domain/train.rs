@@ -33,7 +33,7 @@ pub const STOP_BEFORE_SIGNAL: Meters = 40.0;
 pub const SIDING_TOLERANCE: Meters = 50.0;
 /// La velocidad máxima en el apartadero, al entrar y hasta pasar el desvío de salida (TRN-10,
 /// TRN-11).
-pub const SIDING_ENTRY_KMH: f64 = 40.0;
+pub const SIDING_KMH: f64 = 70.0;
 /// La marcha a la vista: 40 km/h y parada a 200 m del obstáculo.
 pub const SIGHT_KMH: f64 = 40.0;
 pub const SIGHT_GAP: Meters = 200.0;
@@ -379,7 +379,7 @@ impl Train {
         // Los topes que no dependen de las señales: parar en la estación final y no correr por el
         // desvío de salida de un apartadero.
         let ceiling = if train.leaving_siding(line) {
-            arrival.min(mps(SIDING_ENTRY_KMH - DRIVER_MARGIN_KMH))
+            arrival.min(mps(SIDING_KMH - DRIVER_MARGIN_KMH))
         } else {
             arrival
         };
@@ -733,8 +733,8 @@ impl Train {
             })
         });
         let heading = siding.is_some();
-        let siding = siding
-            .map(|(entry, stop)| curve(SIDING_ENTRY_KMH - margin, entry).min(curve(0.0, stop)));
+        let siding =
+            siding.map(|(entry, stop)| curve(SIDING_KMH - margin, entry).min(curve(0.0, stop)));
         let target = [
             Some(effective_vmax(spec)),
             signal,
@@ -1275,7 +1275,7 @@ mod tests {
         let (train, _) = train.tick(&line, &params, DT, &[take], &side, None);
         assert_eq!(train.status, DrivingStatus::Siding);
         assert!(!train.body().aside);
-        // Entra en el apartadero, de 48,7 a 49,6 km, sin superar los 40 km/h, ni dentro. La vía
+        // Entra en el apartadero, de 48,7 a 49,6 km, sin superar los 70 km/h, ni dentro. La vía
         // general está en Ks 1: la parada es la del apartadero.
         let mut train = train;
         let mut inside = Vec::new();
@@ -1290,11 +1290,11 @@ mod tests {
         }
         let step = all;
         assert!(
-            inside.first().is_some_and(|&v| v > 30.0 && v <= 40.0),
+            inside.first().is_some_and(|&v| v > 60.0 && v <= 70.0),
             "{:?}",
             inside.first()
         );
-        assert!(inside.iter().all(|&v| v <= 40.0), "{inside:?}");
+        assert!(inside.iter().all(|&v| v <= 70.0), "{inside:?}");
         assert_eq!(train.v, 0.0);
         assert!(train.body().aside);
         let left = 49_588.0 - train.head;
@@ -1319,7 +1319,7 @@ mod tests {
         // La señal de salida del cantón queda a 1,5 km, sin verla todavía: arranca igual y sin la
         // vigilancia de 500 Hz del apartadero.
         assert!(!train.pzb.monitoring(), "{:?}", train.pzb);
-        // No pasa de 40 km/h hasta que la cola deja atrás el desvío, al final del cantón; luego
+        // No pasa de 70 km/h hasta que la cola deja atrás el desvío, al final del cantón; luego
         // recupera la marcha (TRN-11).
         let mut train = train;
         let mut leaving = Vec::new();
@@ -1332,8 +1332,8 @@ mod tests {
         assert!(!train.body().aside);
         assert!(train.tail() > 51_200.0, "{}", train.head);
         let fastest = leaving.iter().copied().fold(0.0, f64::max);
-        assert!(fastest > 30.0 && fastest <= 40.0, "{fastest}");
-        assert!(kmh(train.v) > 40.0, "{}", kmh(train.v));
+        assert!(fastest > 60.0 && fastest <= 70.0, "{fastest}");
+        assert!(kmh(train.v) > 70.0, "{}", kmh(train.v));
     }
 
     #[test]

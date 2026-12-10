@@ -96,10 +96,10 @@ clap sale con 2.
   principio de su cantón, y va en paralelo a él: desemboca en el cantón siguiente. Mientras un tren
   entra o sale, el cantón paralelo no figura como ocupado, porque el tren no lo pisa, pero sus
   señales quedan en rojo. La señal anterior al apartadero se
-  pone en ámbar (Ks 2), el tren entra a 40 km/h como máximo, se detiene al final y deja libre la vía
+  pone en ámbar (Ks 2), el tren entra a 70 km/h como máximo, se detiene al final y deja libre la vía
   general, y el de detrás pasa. **Reanudar** se puede pulsar en cualquier momento desde que está
-  apartado: sale solo cuando su cantón y los dos anteriores quedan libres, y no pasa de 40 km/h hasta que
-  deja atrás el desvío de salida. Antes de entrar en el
+  apartado: sale solo cuando su cantón y los dos anteriores quedan libres, y no pasa de 70 km/h
+  hasta que deja atrás el desvío de salida. Antes de entrar en el
   apartadero, anula el apartamiento. Si se pulsa antes de que el otro tren esté a dos cantones, sale
   sin esperar a que lo adelante.
 - **Registro**: los últimos 150 avisos, el más reciente arriba, con la hora UTC de quien los emite.

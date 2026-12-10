@@ -124,6 +124,41 @@ fn pzb_01_every_type_stops_at_a_red_signal_without_a_zwangsbremsung() {
 }
 
 #[test]
+fn trn_10_every_type_goes_in_and_out_of_a_siding_without_a_zwangsbremsung() {
+    let number = TrainNumber(101);
+    TrainKind::ALL.into_iter().for_each(|kind| {
+        // El apartadero está junto al cantón 19, que termina en el PK 51,2.
+        let start = sim(short_line(), Options::default())
+            .operator(OperatorCommand::Insert {
+                track: Track::V1,
+                canton: CantonId(16),
+                kind,
+            })
+            .operator(OperatorCommand::TakeSiding { number });
+        // Un cuarto de hora: de sobra para que el mercancías más pesado entre y, luego, salga.
+        let parked = start.run(900.0);
+        assert!(
+            parked.train(number).is_some_and(|t| t.body().aside),
+            "{kind:?}: {:?}",
+            texts(&parked)
+        );
+        let out = parked
+            .operator(OperatorCommand::LeaveSiding { number })
+            .run(900.0);
+        assert!(
+            out.train(number).is_some_and(|t| t.tail() > 51_200.0),
+            "{kind:?}: {:?}",
+            texts(&out)
+        );
+        assert!(
+            !logged(&out, "Zwangsbremsung"),
+            "{kind:?}: {:?}",
+            texts(&out)
+        );
+    });
+}
+
+#[test]
 fn com_02_the_occupied_cantons_are_those_between_the_head_and_the_tail() {
     let line = short_line();
     // El mercancías más largo por una vía y el tren más corto por la otra.
