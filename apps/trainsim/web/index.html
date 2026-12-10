@@ -429,9 +429,16 @@ $("minutes").addEventListener("change", traffic);
 
 // EventSource se reconecta solo si el servidor se cae.
 const events = new EventSource("/events");
-events.onopen = () => { $("status").textContent = "en línea"; $("status").classList.remove("down"); };
+// Si vuelve tras caerse puede ser otra versión del programa: la página se recarga, para no pintar
+// el panel nuevo con el código viejo.
+let lost = false;
+events.onopen = () => {
+  if (lost) location.reload();
+  $("status").textContent = "en línea";
+  $("status").classList.remove("down");
+};
 events.onmessage = (m) => { panel = JSON.parse(m.data); paint(); };
-events.onerror = () => { $("status").textContent = "sin conexión"; $("status").classList.add("down"); };
+events.onerror = () => { lost = true; $("status").textContent = "sin conexión"; $("status").classList.add("down"); };
 </script>
 </body>
 </html>
