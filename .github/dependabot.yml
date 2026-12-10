@@ -9,9 +9,10 @@ updates:
       day: "friday"
       time: "16:00"
       timezone: "Europe/Madrid"
-    # A release must be a week old before it's proposed, so a compromised one is likely caught first.
+    # No waiting period: a release can be proposed as soon as it's out. Without this, Dependabot
+    # waits 3 days.
     cooldown:
-      default-days: 7
+      default-days: 0
     groups:
       github-actions:
         patterns: [ "*" ]
@@ -24,9 +25,10 @@ updates:
       day: "friday"
       time: "16:00"
       timezone: "Europe/Madrid"
-    # A release must be a week old before it's proposed, so a compromised one is likely caught first.
+    # No waiting period: a release can be proposed as soon as it's out. Without this, Dependabot
+    # waits 3 days.
     cooldown:
-      default-days: 7
+      default-days: 0
     groups:
       # A single PR: separate ones would conflict with each other in the shared Cargo.lock.
       # For 0.x crates a "minor" bump (0.30 → 0.31) can break the API; CI checks it.
