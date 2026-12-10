@@ -254,13 +254,27 @@ function layout(groups, width) {
   }, []);
 }
 
+// Los metros de la línea que tapa la flecha de un tren en la vía general. Suele ser más larga que
+// el tren, y los cantones que tapa siguen pintados como ocupados hasta que sale de ellos (IMP-17).
+function arrow(t, box) {
+  const length = trainSize(Math.abs(t.sim.head - t.sim.tail), box) / box.scale;
+  const back = t.sim.head - LANES[t.track].dir * length;
+  return { track: t.track, label: t.label, start: Math.min(t.sim.head, back), end: Math.max(t.sim.head, back) };
+}
+
 // Una vía de un grupo: sus cantones, sus carriles y sus señales. `mine` es el tren seleccionado.
-function track(cell, number, box, mine) {
+function track(group, number, box, arrows, mine) {
+  const cell = group.tracks[number - 1];
   const lane = LANES[number];
+  const pk = (percent) => group.start + (group.end - group.start) * percent / 100;
   const cantons = cell.cantons.map((c) => {
     const x = at(box, c.offset);
     const w = box.w * c.width / 100;
-    const state = mine && c.labels.includes(mine) ? "picked" : c.occupied ? "occupied" : null;
+    // Un metro de margen: los % llegan redondeados.
+    const under = arrows.filter((a) => a.track === number && a.start < pk(c.offset + c.width) - 1 && a.end > pk(c.offset) + 1)
+      .map((a) => a.label);
+    const state = mine && [...c.labels, ...under].includes(mine) ? "picked"
+      : c.occupied || under.length ? "occupied" : null;
     return (state ? rect(`canton ${state}`, x, lane.top + 1, w, BOARD.lane - 2) : "")
       + (c.blocked ? rect("blocked", x + 2, lane.top + 2, w - 4, BOARD.lane - 4) : "")
       + rail(x + w, lane.outer - 3, x + w, lane.outer + 3);
@@ -339,13 +353,16 @@ function paintRows(p) {
   const total = Math.max($("rows").clientWidth, BOARD.minWidth);
   const width = total - 2 * BOARD.left;
   const mine = p.trains.find((t) => t.number === picked)?.label;
+  const layouts = p.rows.map((row) => layout(row.groups, width));
+  // Las de todas las filas: la cola de un tren que cambia de fila aún tapa la anterior.
+  const arrows = p.trains.filter((t) => t.sim && !t.sim.aside).map((t) => arrow(t, layouts[t.sim.row][t.sim.group]));
   $("rows").innerHTML = p.rows.map((row, r) => {
-    const boxes = layout(row.groups, width);
+    const boxes = layouts[r];
     const groups = row.groups.map((g, k) => {
       const box = boxes[k];
       const sel = selected && selected[0] === r && selected[1] === k ? " selected" : "";
       // La vía 2 arriba y la vía 1 abajo.
-      const tracks = [2, 1].map((n) => track(g.tracks[n - 1], n, box, mine) + siding(g.tracks[n - 1].siding, n, box)).join("");
+      const tracks = [2, 1].map((n) => track(g, n, box, arrows, mine) + siding(g.tracks[n - 1].siding, n, box)).join("");
       return `<g class="group${sel}" data-row="${r}" data-group="${k}">${groupName(g, box)}${tracks}</g>`;
     }).join("");
     const trains = p.trains.filter((t) => t.sim && t.sim.row === r).map((t) => train(t, row, boxes, width)).join("");
