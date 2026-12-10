@@ -19,7 +19,6 @@ use super::units::Meters;
 /// La longitud estándar de un cantón (GEO-02).
 pub const STANDARD_CANTON: Meters = 2_500.0;
 
-/// Lo que mide un apartadero, desde la entrada de su cantón: un 20 % más que el tren más largo
 /// La parte útil de un apartadero: un 20 % más que el tren más largo (GEO-07).
 pub const SIDING_LENGTH: Meters = 1.2 * MAX_TRAIN_LENGTH;
 /// Lo que mide cada uno de sus dos desvíos, de los que admiten 80 km/h (GEO-07).
@@ -28,6 +27,10 @@ pub const SIDING_SWITCH: Meters = 54.0;
 pub const SIDING_OVERLAP: Meters = 200.0;
 /// Lo que ocupa dentro de su cantón, desde el principio del desvío de entrada hasta el final.
 pub const SIDING_SPAN: Meters = SIDING_SWITCH + SIDING_LENGTH + SIDING_OVERLAP;
+
+/// La parte del tramo que, como mínimo, queda entre una estación y el final del cantón de su
+/// apartadero, para que quepa en el cuadro (GEO-07, IMP-17).
+pub const SIDING_ROOM: f64 = 0.055;
 
 /// El máximo de grupos de pantalla por tramo (GEO-03).
 pub const MAX_GROUPS: usize = 5;
@@ -348,14 +351,29 @@ impl Line {
         .map(CantonId)
     }
 
-    /// Si el cantón tiene apartadero en esa vía: es el primero después de una estación en el
-    /// sentido de la marcha (GEO-07).
+    /// Si el cantón tiene apartadero en esa vía: es el primero, saliendo de una estación en el
+    /// sentido de la marcha, en cuyo final ya hay sitio para él (GEO-07).
     pub fn has_siding(&self, track: Track, c: CantonId) -> bool {
         self.canton(c).is_some_and(|canton| {
-            self.previous(track, c)
-                .and_then(|p| self.canton(p))
-                .is_none_or(|previous| previous.section != canton.section)
+            self.room_for_siding(track, canton)
+                && self
+                    .previous(track, c)
+                    .and_then(|p| self.canton(p))
+                    .filter(|previous| previous.section == canton.section)
+                    .is_none_or(|previous| !self.room_for_siding(track, previous))
         })
+    }
+
+    /// Si entre la estación de la que se sale y el final del cantón cabe un apartadero.
+    fn room_for_siding(&self, track: Track, canton: &Canton) -> bool {
+        self.section_stations(canton.section)
+            .is_some_and(|(from, to)| {
+                let travelled = match track {
+                    Track::V1 => canton.end - from.pk,
+                    Track::V2 => to.pk - canton.start,
+                };
+                travelled >= SIDING_SPAN.max(SIDING_ROOM * (to.pk - from.pk))
+            })
     }
 
     /// El PK en el que acaba el cantón `c`, donde el apartadero desemboca en el siguiente;
@@ -532,13 +550,21 @@ mod tests {
                 .collect();
             assert_eq!(sidings, (0..17).collect::<Vec<_>>(), "{track:?}");
         });
-        // Madrid – Aranjuez tiene 19 cantones: el primero en vía 1 y el último en vía 2.
+        // Madrid – Aranjuez, 48,7 km, necesita 2,7 km: en vía 1 el primer cantón se queda en 2,5 y
+        // es el segundo; en vía 2 basta el último, de 3,7. Aranjuez – Villacañas, 71,3 km,
+        // necesita 3,9: el segundo en vía 1 y, con el último de solo 1,3 km, el tercero en vía 2.
         [
-            (Track::V1, 0, true),
-            (Track::V1, 18, false),
-            (Track::V1, 19, true),
+            (Track::V1, 0, false),
+            (Track::V1, 1, true),
+            (Track::V1, 2, false),
+            (Track::V1, 19, false),
+            (Track::V1, 20, true),
+            (Track::V1, 48, true),
             (Track::V2, 0, false),
             (Track::V2, 18, true),
+            (Track::V2, 45, true),
+            (Track::V2, 46, false),
+            (Track::V2, 47, false),
             (Track::V2, 227, true),
             (Track::V1, 228, false),
         ]
@@ -806,9 +832,9 @@ mod tests {
         // Desvío de entrada, señal y desvío de salida. En vía 1 se avanza hacia el PK mayor; en
         // vía 2, hacia el menor; sin apartadero, nada.
         [
-            (Track::V1, 19, Some((50_058.0, 51_000.0, 51_200.0))),
+            (Track::V1, 20, Some((52_558.0, 53_500.0, 53_700.0))),
             (Track::V2, 18, Some((46_142.0, 45_200.0, 45_000.0))),
-            (Track::V1, 18, None),
+            (Track::V1, 19, None),
         ]
         .into_iter()
         .for_each(|(track, canton, expected)| {

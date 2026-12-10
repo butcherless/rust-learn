@@ -121,7 +121,7 @@ pub struct SidingSignal {
     /// Dónde entra su cantón en el grupo, en % desde el PK más bajo: 0 en vía 1 y 100 en vía 2.
     pub start: f64,
     /// Los metros desde esa entrada hasta el desvío de entrada, tal como se dibuja (IMP-17):
-    /// negativos si ampliado no cabe en el cantón.
+    /// negativos si ampliado empieza en el cantón anterior.
     pub switch: f64,
     /// Hasta su señal.
     pub signal: f64,
@@ -199,8 +199,6 @@ pub struct TrainSim {
     pub stale: bool,
     /// Se dibuja en el carril del apartadero: está entrando, dentro o saliendo.
     pub aside: bool,
-    /// Detenido y apartado: no ocupa la vía general.
-    pub parked: bool,
     /// El grupo de su fila donde está la cabeza.
     pub group: usize,
     /// El cantón de la cabeza.
@@ -776,7 +774,6 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                     age: (age * 10.0).round() / 10.0,
                     stale: age > STALE_S,
                     aside: placed.aside,
-                    parked: body.aside,
                     group: place.group,
                     canton: place.canton,
                     progress: placement(line, body.track, placed.head).progress,
@@ -1069,8 +1066,8 @@ mod tests {
             v1.tooltip.lines().take(4).collect::<Vec<_>>(),
             [
                 "MPA–ARJ G1 · vía 1 · PK 0,0 – 10,0",
-                "MPA–ARJ C01: libre · señal Ks 2 · apartadero",
-                "MPA–ARJ C02: libre · señal Hp 0",
+                "MPA–ARJ C01: libre · señal Ks 2",
+                "MPA–ARJ C02: libre · señal Hp 0 · apartadero",
                 "MPA–ARJ C03: ocupado (IC 101) · señal Ks 1",
             ]
         );
@@ -1223,7 +1220,7 @@ mod tests {
     #[test]
     fn geo_07_a_train_using_a_siding_does_not_occupy_the_canton_beside_it() {
         let line = shared_line();
-        // El apartadero está en el cantón 19; el 18 es el anterior y el 20 el siguiente.
+        // El apartadero está en el cantón 20; el 19 es el anterior y el 21 el siguiente.
         let sim = Simulation::new(Arc::clone(&line), start(), Options::default())
             .operator(OperatorCommand::Insert {
                 track: Track::V1,
@@ -1234,15 +1231,15 @@ mod tests {
                 number: TrainNumber(101),
             });
         let head_in = |s: &Simulation, c: usize| s.ctc().trains[0].head_canton == Some(CantonId(c));
-        let beside = |p: &Panel| tip(p, Track::V1, 19);
+        let beside = |p: &Panel| tip(p, Track::V1, 20);
         let drawn_aside = |p: &Panel| p.trains[0].sim.as_ref().is_some_and(|s| s.aside);
 
-        let entering = run_until(sim, |s| head_in(s, 19));
+        let entering = run_until(sim, |s| head_in(s, 20));
         let inside = run_until(entering, |s| !beside(&view(s, &line)).occupied);
         let p = view(&inside, &line);
         assert!(drawn_aside(&p), "entero en el apartadero");
         assert_eq!(
-            tip(&p, Track::V1, 18).aspect,
+            tip(&p, Track::V1, 19).aspect,
             Some(Aspect::Hp0),
             "protegida"
         );
@@ -1253,14 +1250,14 @@ mod tests {
         let p = view(&leaving.clone().run(10.0), &line);
         assert!(drawn_aside(&p), "aún no ha llegado al desvío de salida");
         assert!(!beside(&p).occupied);
-        assert!(!tip(&p, Track::V1, 20).occupied);
-        assert_eq!(tip(&p, Track::V1, 18).aspect, Some(Aspect::Hp0), "entrada");
+        assert!(!tip(&p, Track::V1, 21).occupied);
+        assert_eq!(tip(&p, Track::V1, 19).aspect, Some(Aspect::Hp0), "entrada");
         assert_eq!(beside(&p).aspect, Some(Aspect::Hp0), "salida");
 
-        let out = run_until(leaving, |s| head_in(s, 20));
+        let out = run_until(leaving, |s| head_in(s, 21));
         let p = view(&out.run(1.0), &line);
         assert!(!drawn_aside(&p), "ya en la vía general");
-        assert!(tip(&p, Track::V1, 20).occupied);
+        assert!(tip(&p, Track::V1, 21).occupied);
         assert!(!beside(&p).occupied, "la cola tampoco la pisa");
     }
 
@@ -1312,11 +1309,29 @@ mod tests {
         // En LRC–SSJ, a escala: desvío, 888 m útiles, la señal y 200 m hasta el final de un
         // cantón de 3,7 km.
         assert_eq!(drawn(16, 3, Track::V2), Some((2558.0, 3500.0, 3700.0)));
-        // En ARJ–VCA, ampliado como la flecha de los trenes, no cabe en su cantón de 2,5 km:
-        // acaba donde él y empieza antes.
+        // En ARJ–VCA, ampliado como la flecha de los trenes, es más largo que su cantón de
+        // 2,5 km: acaba donde él y empieza en el anterior.
         let (switch, signal, exit) = drawn(1, 0, Track::V1).expect("tiene apartadero");
         assert!(switch < 0.0 && signal > 0.0 && signal < exit, "{switch}");
         assert_eq!(exit, 2500.0);
+        // Ninguno de los 34 se sale de su tramo.
+        let mut count = 0;
+        p.rows.iter().for_each(|row| {
+            let from = row.groups.first().map_or(0.0, |g| g.start);
+            let to = row.groups.last().map_or(0.0, |g| g.end);
+            row.groups.iter().for_each(|g| {
+                Track::ALL.into_iter().for_each(|track| {
+                    let Some(s) = &g.tracks[track.index()].siding else {
+                        return;
+                    };
+                    let entry = g.start + s.start / 100.0 * (g.end - g.start);
+                    let switch = entry + track.direction() * s.switch;
+                    assert!(switch >= from && switch <= to, "{}: {switch}", s.text);
+                    count += 1;
+                });
+            });
+        });
+        assert_eq!(count, 34);
     }
 
     #[test]
@@ -1334,31 +1349,32 @@ mod tests {
         let heading = view(&sim, &line);
         assert_eq!(
             heading.trains[0].siding.as_deref(),
-            Some("va a apartarse en ARJ–VCA C01")
+            Some("va a apartarse en ARJ–VCA C02")
         );
-        // La señal triangular del apartadero (TRN-12). El grupo empieza con el cantón, a 48,7 km.
+        // La señal triangular del apartadero (TRN-12). Su cantón es el segundo de los seis del
+        // grupo.
         let signal = |p: &Panel| p.rows[1].groups[0].tracks[0].siding.clone();
         let aspect = |p: &Panel| signal(p).and_then(|s| s.aspect);
         assert_eq!(aspect(&heading), Some(Aspect::Hp0));
         assert_eq!(
             signal(&heading).map(|s| s.text),
-            Some(String::from("señal del apartadero de ARJ–VCA C01: Hp 0"))
+            Some(String::from("señal del apartadero de ARJ–VCA C02: Hp 0"))
         );
-        assert_eq!(signal(&heading).map(|s| s.start), Some(0.0));
-        // En vía 2 empieza por el otro extremo y, libre, está apagada; un grupo sin apartadero no
-        // la tiene.
+        assert_eq!(signal(&heading).map(|s| s.start.round()), Some(17.0));
+        // En vía 2 se entra por el otro extremo del cantón y, libre, está apagada; un grupo sin
+        // apartadero no la tiene.
         assert_eq!(
             heading.rows[1].groups[4].tracks[1]
                 .siding
                 .as_ref()
-                .map(|s| (s.aspect, s.start)),
-            Some((None, 100.0))
+                .map(|s| (s.aspect, s.start.round())),
+            Some((None, 66.0))
         );
         assert_eq!(heading.rows[1].groups[1].tracks[0].siding, None);
         let sim = sim.run(600.0);
         let p = view(&sim, &line);
         let train = &p.trains[0];
-        assert_eq!(train.siding.as_deref(), Some("apartado en ARJ–VCA C01"));
+        assert_eq!(train.siding.as_deref(), Some("apartado en ARJ–VCA C02"));
         assert_eq!(train.canton, "");
         assert!(train.sim.as_ref().is_some_and(|s| s.aside));
         let cell = &p.rows[1].groups[0].tracks[0];
@@ -1375,7 +1391,7 @@ mod tests {
         assert_eq!(aspect(&leaving), Some(Aspect::Ks2));
         assert_eq!(
             leaving.trains[0].siding.as_deref(),
-            Some("sale de ARJ–VCA C01")
+            Some("sale de ARJ–VCA C02")
         );
         let p = view(&sim.run(300.0), &line);
         assert_eq!(p.trains[0].siding, None);

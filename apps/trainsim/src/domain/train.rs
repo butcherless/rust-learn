@@ -1271,10 +1271,10 @@ mod tests {
         let line = line();
         let side = clear(&line);
         let params = DriverParams::default();
-        // El apartadero de ARJ–VCA C01 está en el cantón 19, de 48,7 a 51,2 km: su desvío de
-        // entrada a los 50.058 m y su señal a los 51.000 m.
+        // El apartadero de ARJ–VCA C02 está en el cantón 20, de 51,2 a 53,7 km: su desvío de
+        // entrada a los 52.558 m y su señal a los 53.500 m.
         let train = train_at(TrainKind::Regional, Track::V1, 44_000.0, 120.0);
-        let take = order(1, Order::TakeSiding(CantonId(19)));
+        let take = order(1, Order::TakeSiding(CantonId(20)));
         let (train, _) = train.tick(&line, &params, DT, &[take], &side, None);
         assert_eq!(train.status, DrivingStatus::Siding);
         assert!(!train.body().aside);
@@ -1286,7 +1286,7 @@ mod tests {
         for _ in 0..3_000 {
             let (next, step) = train.tick(&line, &params, DT, &[], &side, None);
             all.calls.extend(step.calls);
-            if next.head >= 50_058.0 {
+            if next.head >= 52_558.0 {
                 inside.push(kmh(next.v));
             }
             train = next;
@@ -1300,7 +1300,7 @@ mod tests {
         assert!(inside.iter().all(|&v| v <= 70.0), "{inside:?}");
         assert_eq!(train.v, 0.0);
         assert!(train.body().aside);
-        let left = 51_000.0 - train.head;
+        let left = 53_500.0 - train.head;
         assert!(
             left > 0.0 && left <= STOP_BEFORE_SIGNAL + SIDING_TOLERANCE,
             "{left}"
@@ -1308,7 +1308,7 @@ mod tests {
         assert_eq!(
             step.calls,
             vec![Call::InSiding {
-                canton: CantonId(19)
+                canton: CantonId(20)
             }]
         );
         assert_eq!(train.status.text(true), "Apartado");
@@ -1327,12 +1327,12 @@ mod tests {
         let mut leaving = Vec::new();
         for _ in 0..1_500 {
             train = train.tick(&line, &params, DT, &[], &side, None).0;
-            if train.tail() < 51_254.0 {
+            if train.tail() < 53_754.0 {
                 leaving.push(kmh(train.v));
             }
         }
         assert!(!train.body().aside);
-        assert!(train.tail() > 51_254.0, "{}", train.head);
+        assert!(train.tail() > 53_754.0, "{}", train.head);
         let fastest = leaving.iter().copied().fold(0.0, f64::max);
         assert!(fastest > 60.0 && fastest <= 70.0, "{fastest}");
         assert!(kmh(train.v) > 70.0, "{}", kmh(train.v));
@@ -1347,7 +1347,7 @@ mod tests {
             &line,
             &[(
                 Track::V1,
-                19,
+                20,
                 SignalState {
                     aspect: Aspect::Ks2,
                     zs1: false,
@@ -1355,16 +1355,16 @@ mod tests {
             )],
         );
         let train = train_at(TrainKind::Regional, Track::V1, 44_000.0, 120.0);
-        let take = order(1, Order::TakeSiding(CantonId(19)));
+        let take = order(1, Order::TakeSiding(CantonId(20)));
         let (train, _) = train.tick(&line, &params, DT, &[take], &side, None);
         let train = (0..3_000).fold(train, |train, _| {
-            if train.head > 50_500.0 {
+            if train.head > 53_000.0 {
                 train
             } else {
                 train.tick(&line, &params, DT, &[], &side, None).0
             }
         });
-        assert!(train.head < 50_700.0 && train.v > 0.0);
+        assert!(train.head < 53_200.0 && train.v > 0.0);
         let stop = order(2, Order::Stop);
         let (train, _) = train.tick(&line, &params, DT, &[stop], &side, None);
         let (train, _) = run(train, &line, &side, 60.0);
@@ -1375,7 +1375,7 @@ mod tests {
             .clone()
             .tick(&line, &params, DT, &[cancel], &side, None);
         let (cancelled, _) = run(cancelled, &line, &side, 600.0);
-        assert!(cancelled.head > 51_200.0, "{}", cancelled.head);
+        assert!(cancelled.head > 53_700.0, "{}", cancelled.head);
         // Y si continúa, llega al apartadero.
         let proceed = order(3, Order::Proceed);
         let (train, _) = train.tick(&line, &params, DT, &[proceed], &side, None);
@@ -1388,12 +1388,12 @@ mod tests {
         let line = line();
         let side = clear(&line);
         let train = train_at(TrainKind::Regional, Track::V1, 60_000.0, 100.0);
-        let take = order(1, Order::TakeSiding(CantonId(19)));
+        let take = order(1, Order::TakeSiding(CantonId(20)));
         let (train, step) = train.tick(&line, &DriverParams::default(), DT, &[take], &side, None);
         assert_eq!(
             step.notes,
             vec![String::from(
-                "RE 101: el apartadero de ARJ–VCA C01 ya ha quedado atrás"
+                "RE 101: el apartadero de ARJ–VCA C02 ya ha quedado atrás"
             )]
         );
         let (train, _) = run(train, &line, &side, 30.0);

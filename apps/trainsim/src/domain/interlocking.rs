@@ -1527,8 +1527,8 @@ mod tests {
 
     #[test]
     fn trn_10_the_siding_is_the_first_free_one_three_cantons_ahead() {
-        // Los apartaderos de vía 1 empiezan en los cantones 0, 19 y 48.
-        [(15, 19), (16, 19), (17, 48), (19, 48)]
+        // Los apartaderos de vía 1 están en los cantones 1, 20 y 48.
+        [(16, 20), (17, 20), (18, 48), (20, 48)]
             .into_iter()
             .for_each(|(from, siding)| {
                 let (il, _) = insert(interlocking(), Track::V1, from, TrainKind::Regional);
@@ -1565,20 +1565,20 @@ mod tests {
     #[test]
     fn trn_10_the_signal_before_the_siding_announces_the_stop_to_its_train() {
         let take = Command::TakeSiding { number: FIRST };
-        // La señal que protege el cantón 19, el del apartadero.
-        let entry = |il: &Interlocking| aspect(il, Track::V1, 19);
-        let (il, _) = insert(interlocking(), Track::V1, 15, TrainKind::Regional);
+        // La señal que protege el cantón 20, el del apartadero.
+        let entry = |il: &Interlocking| aspect(il, Track::V1, 20);
+        let (il, _) = insert(interlocking(), Track::V1, 16, TrainKind::Regional);
         let (il, _) = command(il, take.clone());
         assert_eq!(entry(&il), Aspect::Ks1, "a cuatro cantones, todavía no");
-        let il = pulse(il, Track::V1, 16, 1, Passage::First);
-        let il = pulse(il, Track::V1, 16, 9, Passage::Rest);
+        let il = pulse(il, Track::V1, 17, 1, Passage::First);
+        let il = pulse(il, Track::V1, 17, 9, Passage::Rest);
         assert_eq!(entry(&il), Aspect::Ks2);
-        assert_eq!(aspect(&il, Track::V2, 19), Aspect::Ks1, "solo en su vía");
+        assert_eq!(aspect(&il, Track::V2, 20), Aspect::Ks1, "solo en su vía");
         let (cancelled, _) = command(il, Command::LeaveSiding { number: FIRST });
         assert_eq!(entry(&cancelled), Aspect::Ks1);
         // Con otro tren entre medias, el anuncio no es para él.
-        let (il, _) = insert(interlocking(), Track::V1, 16, TrainKind::Regional);
-        let (il, _) = insert(il, Track::V1, 18, TrainKind::Regional);
+        let (il, _) = insert(interlocking(), Track::V1, 17, TrainKind::Regional);
+        let (il, _) = insert(il, Track::V1, 19, TrainKind::Regional);
         let (il, _) = command(il, take);
         assert_eq!(entry(&il), Aspect::Ks1);
         // Y al apartarse el tren, la señal vuelve a Ks 1.
@@ -1625,11 +1625,11 @@ mod tests {
         });
     }
 
-    /// Un regional asignado al apartadero del cantón 19 que ya ha llegado a él.
+    /// Un regional asignado al apartadero del cantón 20 que ya ha llegado a él.
     fn arrived_at_siding() -> Interlocking {
-        let (il, _) = insert(interlocking(), Track::V1, 16, TrainKind::Regional);
+        let (il, _) = insert(interlocking(), Track::V1, 17, TrainKind::Regional);
         let (il, _) = command(il, Command::TakeSiding { number: FIRST });
-        [17, 18, 19].into_iter().fold(il, |il, junction| {
+        [18, 19, 20].into_iter().fold(il, |il, junction| {
             let il = pulse(il, Track::V1, junction, 1, Passage::First);
             pulse(il, Track::V1, junction, 9, Passage::Rest)
         })
@@ -1638,21 +1638,21 @@ mod tests {
     #[test]
     fn trn_11_a_train_aside_frees_the_main_track_and_waits_to_come_back() {
         let il = arrived_at_siding();
-        assert!(occupied(&il, 19));
+        assert!(occupied(&il, 20));
         let (il, _) = command(il, Command::OccupySiding { number: FIRST });
-        assert!(!occupied(&il, 19));
-        assert_eq!(aspect(&il, Track::V1, 19), Aspect::Ks1);
+        assert!(!occupied(&il, 20));
+        assert_eq!(aspect(&il, Track::V1, 20), Aspect::Ks1);
         assert_eq!(il.ctc().trains[0].head_canton, None);
         // Con un tren dos cantones antes, no puede volver todavía.
-        let (il, _) = insert(il, Track::V1, 17, TrainKind::Intercity);
+        let (il, _) = insert(il, Track::V1, 18, TrainKind::Intercity);
         let (il, out) = command(il, Command::LeaveSiding { number: FIRST });
         assert!(radios(&out).is_empty());
         assert_eq!(
             siding_of(&il, 101).map(|s| s.stage),
             Some(SidingStage::Leaving)
         );
-        // El otro tren pasa de largo: al dejar libre el cantón 19, vuelve.
-        let il = [18, 19].into_iter().fold(il, |il, junction| {
+        // El otro tren pasa de largo: al dejar libre el cantón 20, vuelve.
+        let il = [19, 20].into_iter().fold(il, |il, junction| {
             let il = pulse(il, Track::V1, junction, 1, Passage::First);
             pulse(il, Track::V1, junction, 47, Passage::Rest)
         });
@@ -1660,12 +1660,12 @@ mod tests {
             siding_of(&il, 101).map(|s| s.stage),
             Some(SidingStage::Leaving)
         );
-        let il = pulse(il, Track::V1, 20, 1, Passage::First);
+        let il = pulse(il, Track::V1, 21, 1, Passage::First);
         let (il, out) = apply(
             il,
             Input::Axle(AxlePulse {
                 track: Track::V1,
-                junction: JunctionId(20),
+                junction: JunctionId(21),
                 axles: 47,
                 passage: Passage::Rest,
             }),
@@ -1673,17 +1673,17 @@ mod tests {
         assert_eq!(radios(&out), vec![(101, Order::LeaveSiding)]);
         let departing = Some(SidingStage::Departing);
         assert_eq!(siding_of(&il, 101).map(|s| s.stage), departing);
-        assert!(occupied(&il, 19));
-        assert_eq!(il.ctc().trains[0].head_canton, Some(CantonId(19)));
+        assert!(occupied(&il, 20));
+        assert_eq!(il.ctc().trains[0].head_canton, Some(CantonId(20)));
         let (il, out) = command(il, Command::LeaveSiding { number: FIRST });
         assert_eq!(
             texts(&out),
             vec![String::from(
-                "RE 101 ya está saliendo de ARJ–VCA C01, vía 1"
+                "RE 101 ya está saliendo de ARJ–VCA C02, vía 1"
             )]
         );
         // El apartadero queda libre cuando la cabeza deja el cantón.
-        let il = pulse(il, Track::V1, 20, 1, Passage::First);
+        let il = pulse(il, Track::V1, 21, 1, Passage::First);
         assert_eq!(siding_of(&il, 101), None);
     }
 
@@ -1702,7 +1702,7 @@ mod tests {
         assert_eq!(
             texts(&out),
             vec![String::from(
-                "Apartadero de ARJ–VCA C01, vía 1 libre tras retirar RE 101"
+                "Apartadero de ARJ–VCA C02, vía 1 libre tras retirar RE 101"
             )]
         );
         assert!(il.ctc().trains.is_empty());
@@ -1719,8 +1719,8 @@ mod tests {
         );
         // Sus ejes siguen contados junto al apartadero y la parada que avisó de llegada no vale.
         let (il, _) = command(il, Command::OccupySiding { number: FIRST });
-        assert!(occupied(&il, 19));
-        let il = pulse(il, Track::V1, 20, 1, Passage::First);
+        assert!(occupied(&il, 20));
+        let il = pulse(il, Track::V1, 21, 1, Passage::First);
         assert_eq!(siding_of(&il, 101), None);
     }
 
@@ -1732,7 +1732,7 @@ mod tests {
         assert_eq!(
             texts(&out),
             vec![String::from(
-                "RE 101 dice estar apartado, pero el describidor no lo tiene en ARJ–VCA C01, vía 1"
+                "RE 101 dice estar apartado, pero el describidor no lo tiene en ARJ–VCA C02, vía 1"
             )]
         );
         assert!(occupied(&il, 10));

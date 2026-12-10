@@ -325,8 +325,7 @@ function leftBehind(t, rows, width) {
   const [start, end] = lane.dir === 1 ? [BOARD.left, BOARD.left + width] : [BOARD.left + width, BOARD.left];
   // Lo que aún no ha salido, en las unidades de la vía: cada fila tiene su escala.
   const rest = t.sim.drawn - lane.dir * (headOf(t, row, boxes) - start) / boxes[0].scale;
-  // Apartado y detenido ya no ocupa lo que quede atrás.
-  if (rest <= 0 || t.sim.parked) return "";
+  if (rest <= 0) return "";
   const tail = end - lane.dir * rest * layout(rows[t.sim.row - lane.dir].groups, width)[0].scale;
   const y = lane.train;
   return `<g class="${trainClass(t)}" data-train="${t.number}">${trainTitle(t)}
