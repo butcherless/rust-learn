@@ -17,9 +17,10 @@ use crate::domain::interlocking::{CtcState, CtcTrack, SidingStage};
 use crate::domain::line::{CantonId, Line, SIDING_LENGTH, Station, Track};
 use crate::domain::log::Level;
 use crate::domain::post::{Post, TrafficInterval};
-use crate::domain::rolling_stock::{Grade, TrainKind};
+use crate::domain::rolling_stock::{Grade, MAX_TRAIN_LENGTH, TrainKind};
 use crate::domain::signals::Aspect;
-use crate::domain::train_id::label;
+use crate::domain::train::Body;
+use crate::domain::train_id::{TrainNumber, label};
 use crate::domain::units::{format_km, kmh};
 use crate::domain::world::World;
 use crate::runtime::clock::TimeFactor;
@@ -29,6 +30,9 @@ pub use trips::{CantonRef, Trip, trips};
 
 /// La edad a partir de la cual un tren se dibuja atenuado, en s (especificación, d).
 pub const STALE_S: f64 = 3.0;
+/// Lo mínimo que mide la flecha de un tren, en parte de la longitud de su fila: lo que necesita
+/// su velocidad para caber dentro (IMP-17).
+const ARROW_SHARE: f64 = 0.035;
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Panel {
@@ -194,6 +198,8 @@ pub struct TrainSim {
     pub canton: usize,
     /// Cuánto de ese cantón ha recorrido la cabeza, de 0 a 1 (IMP-17).
     pub progress: f64,
+    /// Los metros con que se dibuja: su longitud, o más si así no cupiera la velocidad.
+    pub drawn: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -287,7 +293,9 @@ fn siding_signal(
     let state = aspect.map_or_else(|| String::from("apagada"), |a| a.to_string());
     Some(SidingSignal {
         start: percent(entry, (start, end)),
-        length: SIDING_LENGTH,
+        // Con la misma holgura sobre la flecha del tren más largo que sobre el tren.
+        length: drawn_length(line, line.canton(c)?.section, MAX_TRAIN_LENGTH) * SIDING_LENGTH
+            / MAX_TRAIN_LENGTH,
         aspect,
         text: format!("señal del apartadero de {}: {state}", line.canton_name(c)),
     })
@@ -435,6 +443,66 @@ fn cell(
     }
 }
 
+/// Los metros con que se dibuja un tren de `length` en la fila del tramo `section` (IMP-17).
+fn drawn_length(line: &Line, section: usize, length: f64) -> f64 {
+    let row = line
+        .section_stations(section)
+        .map_or(0.0, |(from, to)| to.pk - from.pk);
+    length.max(ARROW_SHARE * row)
+}
+
+/// Los metros de la flecha de un tren, según la fila en la que va su cabeza.
+fn arrow_length(line: &Line, body: &Body) -> f64 {
+    let section = line
+        .canton_at(body.track, body.head)
+        .and_then(|c| line.canton(c))
+        .map_or(0, |c| c.section);
+    drawn_length(line, section, (body.head - body.tail).abs())
+}
+
+/// Los cantones que un tren ya ha recorrido y que su flecha aún tapa.
+fn under_arrow<'a>(line: &'a Line, body: &'a Body) -> impl Iterator<Item = CantonId> + 'a {
+    let back = body.head - body.track.direction() * arrow_length(line, body);
+    body.itinerary.visited().iter().copied().filter(move |&c| {
+        line.canton(c).is_some_and(|c| match body.track {
+            Track::V1 => c.end > back,
+            Track::V2 => c.start < back,
+        })
+    })
+}
+
+/// Da por ocupado un cantón: su señal en Hp 0 y la anterior, si estaba en Ks 1, en Ks 2.
+fn hold(
+    line: &Line,
+    mut shown: CtcState,
+    (track, c, number): (Track, CantonId, TrainNumber),
+) -> CtcState {
+    let t = &mut shown.tracks[track.index()];
+    t.occupied[c.0] = true;
+    t.aspects[c.0] = Aspect::Hp0;
+    if !t.owners[c.0].contains(&number) {
+        t.owners[c.0].push(number);
+    }
+    if let Some(before) = line
+        .previous(track, c)
+        .filter(|b| t.aspects[b.0] == Aspect::Ks1)
+    {
+        t.aspects[before.0] = Aspect::Ks2;
+    }
+    shown
+}
+
+/// El estado que muestra el cuadro (IMP-17): el del enclavamiento, y además ocupados los cantones
+/// que aún tapa la flecha de un tren en la vía general.
+fn as_drawn(line: &Line, ctc: &CtcState, world: &World) -> CtcState {
+    ctc.trains
+        .iter()
+        .filter_map(|t| world.body(t.record.number))
+        .filter(|(body, _)| !body.aside)
+        .flat_map(|(body, _)| under_arrow(line, body).map(|c| (body.track, c, body.number)))
+        .fold(ctc.clone(), |shown, held| hold(line, shown, held))
+}
+
 /// Los trenes que están dentro de un apartadero, por vía y cantón.
 type Aside = BTreeMap<(Track, CantonId), String>;
 
@@ -550,6 +618,7 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                     group: place.group,
                     canton: place.canton,
                     progress: place.progress,
+                    drawn: arrow_length(line, body),
                 }
             });
             TrainRow {
@@ -600,13 +669,14 @@ pub fn panel(
         .collect();
     let (utc, madrid) = clock_texts(now);
     let (loads, load_note) = loads(post.grade);
+    let shown = as_drawn(line, ctc, world);
     let hp0 = Track::ALL
         .into_iter()
         .map(|track| {
             line.cantons()
                 .iter()
                 .filter(|c| line.signal(track, c.id).is_some())
-                .filter(|c| ctc.tracks[track.index()].aspects[c.id.0] == Aspect::Hp0)
+                .filter(|c| shown.tracks[track.index()].aspects[c.id.0] == Aspect::Hp0)
                 .count()
         })
         .sum();
@@ -627,7 +697,7 @@ pub fn panel(
         },
         indicators: Indicators {
             trains: ctc.trains.len(),
-            occupied: ctc
+            occupied: shown
                 .tracks
                 .iter()
                 .map(|t| t.occupied.iter().filter(|&&o| o).count())
@@ -640,7 +710,7 @@ pub fn panel(
                 .sum(),
             radio_pending: post.pending(),
         },
-        rows: rows(line, ctc, &labels),
+        rows: rows(line, &shown, &labels),
         trains: trains(line, ctc, world, now),
         sections: sections(line),
         types: types(post.grade),
@@ -755,6 +825,51 @@ mod tests {
         );
         assert_eq!(p.settings.kinds.len(), 8);
         assert_eq!(p.settings.grades[1].text, "2,5 ‰");
+    }
+
+    #[test]
+    fn imp_17_a_canton_stays_occupied_while_the_drawn_train_is_on_it() {
+        let line = shared_line();
+        // El tercer cantón de cada vía, y los dos anteriores en el sentido de la marcha.
+        [(Track::V1, [0, 1, 2]), (Track::V2, [227, 226, 225])]
+            .into_iter()
+            .for_each(|(track, [first, second, third])| {
+                let tip = |p: &Panel, id: usize| {
+                    p.rows
+                        .iter()
+                        .flat_map(|r| &r.groups)
+                        .flat_map(|g| &g.tracks[track.index()].cantons)
+                        .find(|c| c.id == id)
+                        .cloned()
+                        .expect("el cantón está en el cuadro")
+                };
+                let run_until = |sim: Simulation, done: &dyn Fn(&Simulation) -> bool| {
+                    std::iter::successors(Some(sim), |s| Some(s.clone().run(1.0)))
+                        .take(600)
+                        .find(|s| done(s))
+                        .expect("llega en menos de 10 min")
+                };
+                let sim = Simulation::new(Arc::clone(&line), start(), Options::default()).operator(
+                    OperatorCommand::Dispatch {
+                        track,
+                        kind: TrainKind::Intercity,
+                    },
+                );
+                let real = |s: &Simulation| s.ctc().tracks[track.index()].occupied[third];
+                let sim = run_until(run_until(sim, &real), &|s| !real(s));
+
+                let held = view(&sim, &line);
+                assert!(tip(&held, third).occupied, "{track:?}: aún bajo la flecha");
+                assert_eq!(tip(&held, third).labels, [held.trains[0].label.clone()]);
+                assert_eq!(tip(&held, second).aspect, Some(Aspect::Hp0), "{track:?}");
+                assert_eq!(tip(&held, first).aspect, Some(Aspect::Ks2), "{track:?}");
+                assert_eq!(held.indicators.occupied, 2, "{track:?}: los dos cantones");
+
+                let sim = run_until(sim, &|s| !tip(&view(s, &line), third).occupied);
+                let gone = view(&sim, &line);
+                assert_eq!(tip(&gone, second).aspect, Some(Aspect::Ks2), "{track:?}");
+                assert_eq!(gone.indicators.occupied, 1, "{track:?}");
+            });
     }
 
     #[test]

@@ -221,11 +221,9 @@ function paintHeader(p) {
   if (document.activeElement !== $("traffic")) $("traffic").checked = s.traffic;
 }
 
-// Las medidas del cuadro, en píxeles. El tren y el apartadero tienen un tamaño fijo, mayor que a
-// escala (IMP-17).
-// `icon` es lo que ocupan tres cifras y la punta: ninguna flecha mide menos. `left` deja sitio
-// junto a la estación para la cola de un tren que sale.
-const BOARD = { left: 78, height: 96, lane: 26, minWidth: 900, icon: 34, tip: 8, slope: 8 };
+// Las medidas del cuadro, en píxeles. `left` deja sitio junto a la estación para la cola de un
+// tren que sale; con menos de `minWidth` la velocidad no cabría en la flecha (IMP-17).
+const BOARD = { left: 78, height: 96, lane: 26, minWidth: 1130, tip: 8, slope: 8 };
 // Cada carril: sentido de la marcha, borde superior, su borde exterior (el de la derecha de la
 // marcha) y la altura de sus señales, sus trenes, su apartadero y el borde de este.
 const LANES = {
@@ -235,10 +233,6 @@ const LANES = {
 
 // Dónde cae en la pantalla un % de un grupo.
 const at = (box, percent) => box.x + box.w * percent / 100;
-// Lo que miden en pantalla un tren y un apartadero: a la escala de la fila, salvo que así la
-// velocidad no cupiera. El apartadero es siempre un 20 % mayor que el tren más largo.
-const trainSize = (meters, box) => Math.max(BOARD.icon, meters * box.scale);
-const sidingSize = (s, box) => Math.max(1.2 * BOARD.icon, s.length * box.scale);
 const title = (text) => `<title>${esc(text)}</title>`;
 const rect = (cls, x, y, w, h) => `<rect class="${cls}" x="${x}" y="${y}" width="${Math.max(w, 0)}" height="${h}"/>`;
 const rail = (x1, y1, x2, y2) => `<line class="rail" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
@@ -254,27 +248,13 @@ function layout(groups, width) {
   }, []);
 }
 
-// Los metros de la línea que tapa la flecha de un tren en la vía general. Suele ser más larga que
-// el tren, y los cantones que tapa siguen pintados como ocupados hasta que sale de ellos (IMP-17).
-function arrow(t, box) {
-  const length = trainSize(Math.abs(t.sim.head - t.sim.tail), box) / box.scale;
-  const back = t.sim.head - LANES[t.track].dir * length;
-  return { track: t.track, label: t.label, start: Math.min(t.sim.head, back), end: Math.max(t.sim.head, back) };
-}
-
 // Una vía de un grupo: sus cantones, sus carriles y sus señales. `mine` es el tren seleccionado.
-function track(group, number, box, arrows, mine) {
-  const cell = group.tracks[number - 1];
+function track(cell, number, box, mine) {
   const lane = LANES[number];
-  const pk = (percent) => group.start + (group.end - group.start) * percent / 100;
   const cantons = cell.cantons.map((c) => {
     const x = at(box, c.offset);
     const w = box.w * c.width / 100;
-    // Un metro de margen: los % llegan redondeados.
-    const under = arrows.filter((a) => a.track === number && a.start < pk(c.offset + c.width) - 1 && a.end > pk(c.offset) + 1)
-      .map((a) => a.label);
-    const state = mine && [...c.labels, ...under].includes(mine) ? "picked"
-      : c.occupied || under.length ? "occupied" : null;
+    const state = mine && c.labels.includes(mine) ? "picked" : c.occupied ? "occupied" : null;
     return (state ? rect(`canton ${state}`, x, lane.top + 1, w, BOARD.lane - 2) : "")
       + (c.blocked ? rect("blocked", x + 2, lane.top + 2, w - 4, BOARD.lane - 4) : "")
       + rail(x + w, lane.outer - 3, x + w, lane.outer + 3);
@@ -295,7 +275,7 @@ function siding(s, number, box) {
   if (!s) return "";
   const lane = LANES[number];
   const entry = at(box, s.start);
-  const size = sidingSize(s, box);
+  const size = s.length * box.scale;
   const from = entry + lane.dir * BOARD.slope;
   const to = from + lane.dir * size;
   // La señal va en el sexto final, que le sobra al tren más largo.
@@ -315,15 +295,15 @@ function train(t, row, boxes, width) {
   // La punta marca por dónde va la cabeza de verdad, así que avanza al ritmo del tren. Apartado,
   // para donde acabaría el tren más largo, antes de la señal.
   const head = aside
-    ? at(box, aside.start) + lane.dir * (BOARD.slope + sidingSize(aside, box) / 1.2)
+    ? at(box, aside.start) + lane.dir * (BOARD.slope + aside.length * box.scale / 1.2)
     : entry + lane.dir * box.w * canton.width / 100 * t.sim.progress;
   const y = aside ? lane.siding : lane.train;
-  const tail = head - lane.dir * trainSize(Math.abs(t.sim.head - t.sim.tail), box);
+  const tail = head - lane.dir * t.sim.drawn * box.scale;
   const nose = head - lane.dir * BOARD.tip;
   const behind = !aside && (lane.dir === 1 ? tail - BOARD.left : BOARD.left + width - tail) > 20 + 7 * t.label.length;
   // Apartado, la etiqueta va pasado el apartadero, para no tapar su señal.
   const front = aside
-    ? at(box, aside.start) + lane.dir * (sidingSize(aside, box) + 2 * BOARD.slope)
+    ? at(box, aside.start) + lane.dir * (aside.length * box.scale + 2 * BOARD.slope)
     : head;
   const from = behind ? tail : front;
   const out = behind ? -lane.dir : lane.dir;
@@ -337,7 +317,7 @@ function train(t, row, boxes, width) {
 function groupName(g, box) {
   const s = g.tracks[1].siding;
   // Deja libre el apartadero y la etiqueta del tren que haya en él.
-  const free = s ? at(box, s.start) - sidingSize(s, box) - 90 : Infinity;
+  const free = s ? at(box, s.start) - s.length * box.scale - 90 : Infinity;
   const x = Math.min(box.x + 2, free - 6.5 * g.name.length);
   const y = LANES[2].top - 4;
   return `<g>${title(`${g.name} · ${g.cantons} cantones · ${g.length} km`)}${rect("hit", x, y - 9, 6.5 * g.name.length, 12)}<text class="name" x="${x}" y="${y}">${esc(g.name)}</text></g>`;
@@ -353,16 +333,13 @@ function paintRows(p) {
   const total = Math.max($("rows").clientWidth, BOARD.minWidth);
   const width = total - 2 * BOARD.left;
   const mine = p.trains.find((t) => t.number === picked)?.label;
-  const layouts = p.rows.map((row) => layout(row.groups, width));
-  // Las de todas las filas: la cola de un tren que cambia de fila aún tapa la anterior.
-  const arrows = p.trains.filter((t) => t.sim && !t.sim.aside).map((t) => arrow(t, layouts[t.sim.row][t.sim.group]));
   $("rows").innerHTML = p.rows.map((row, r) => {
-    const boxes = layouts[r];
+    const boxes = layout(row.groups, width);
     const groups = row.groups.map((g, k) => {
       const box = boxes[k];
       const sel = selected && selected[0] === r && selected[1] === k ? " selected" : "";
       // La vía 2 arriba y la vía 1 abajo.
-      const tracks = [2, 1].map((n) => track(g, n, box, arrows, mine) + siding(g.tracks[n - 1].siding, n, box)).join("");
+      const tracks = [2, 1].map((n) => track(g.tracks[n - 1], n, box, mine) + siding(g.tracks[n - 1].siding, n, box)).join("");
       return `<g class="group${sel}" data-row="${r}" data-group="${k}">${groupName(g, box)}${tracks}</g>`;
     }).join("");
     const trains = p.trains.filter((t) => t.sim && t.sim.row === r).map((t) => train(t, row, boxes, width)).join("");
