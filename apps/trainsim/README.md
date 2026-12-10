@@ -65,22 +65,29 @@ clap sale con 2.
   sin confirmar.
 - **Mando**: el tipo de tren, expedir por vía 1 (sentido Sevilla) o vía 2 (sentido Madrid) desde la
   estación de origen (el tren arranca parado y frena hasta detenerse en la estación final), la
-  pendiente determinante (cambia la composición de los mercancías), el tráfico automático y su
-  intervalo, y la capa de simulador.
-- **Cuadro de vías**: una fila por tramo, Madrid arriba, con el código y el PK de cada estación a los
-  lados. Cada bloque es un grupo de cantones, con la vía 2 arriba y la vía 1 abajo. Gris es libre, rojo
-  ocupado, cian ocupado por el tren seleccionado y el borde naranja discontinuo, bloqueado. Hay un
-  apartadero después de cada estación en cada vía, dibujado aparte, a escala, como una línea azul
-  (encima de la vía 2, debajo de la vía 1) que termina en un **triángulo**, su señal: gris si está libre, rojo con un tren asignado o dentro y ámbar cuando
-  se le autoriza a salir. El punto
-  grande es la señal de salida del grupo y los pequeños, las intermedias: rojo Hp 0, amarillo Ks 2,
-  verde Ks 1; los tres puntos blancos (∴) son un Zs 1 encendido. Al pasar por encima se ven los
-  cantones del grupo con su estado y su señal. Al pulsar un grupo se abre su detalle, cantón a
-  cantón, con los botones de bloquear, encender el Zs 1 de su señal de salida (autoriza rebasarla en
-  Hp 0) e insertar un tren parado.
-- **Trenes**: lo que sabe el CTC (cantón según el describidor, composición) y las órdenes de radio:
-  parar, continuar, orden escrita (tras un frenado de emergencia de 2000 Hz) y retirar de la línea.
-  Al pulsar una fila se selecciona el tren.
+  pendiente determinante (cambia la composición de los mercancías), y el tráfico automático y su
+  intervalo.
+- **Cuadro de vías**: un dibujo por tramo, Madrid arriba, con el código y el PK de cada estación a
+  los lados. Tiene cuatro carriles: la vía 2 (←, sentido Madrid) sobre la vía 1 (→, sentido
+  Sevilla), y por fuera sus apartaderos.
+  - Cada **tren** va dentro de su carril: una flecha del color de su tipo con la etiqueta «tren ·
+    km/h» detrás (delante si detrás no cabe). Al pulsarlo se selecciona. Se ve atenuado si no llega
+    su posición desde hace más de 3 s.
+  - Un cantón **ocupado** tiene el fondo rojo, cian si lo ocupa el tren seleccionado, y un borde
+    naranja discontinuo si está bloqueado.
+  - Las **señales** están a la derecha del sentido de la marcha, al final de cada cantón: rojo Hp 0,
+    amarillo Ks 2, verde Ks 1; los tres puntos blancos (∴) son un Zs 1 encendido. La grande es la de
+    salida del grupo.
+  - Hay un **apartadero** después de cada estación en cada vía, una línea azul discontinua que
+    termina en un triángulo, su señal: gris si está libre, rojo con un tren asignado o dentro y ámbar
+    cuando se le autoriza a salir.
+  - Al pasar por encima de una vía se ven los cantones del grupo con su estado y su señal. Al pulsar
+    un grupo se abre su detalle, cantón a cantón, con los botones de bloquear, encender el Zs 1 de su
+    señal de salida (autoriza rebasarla en Hp 0) e insertar un tren parado.
+- **Trenes**: de cada uno, su cantón según el describidor, la composición, el PK, la velocidad, el
+  estado de la PZB, lo que hace el maquinista y las órdenes de radio: parar, continuar, orden escrita
+  (tras un frenado de emergencia de 2000 Hz) y retirar de la línea. Al pulsar una fila se selecciona
+  el tren.
 - **Adelantamientos**: **Apartar**, en la fila del tren que va delante, lo manda al siguiente
   apartadero libre que esté al menos tres cantones por delante. Cada apartadero mide 1 km, desde el
   principio de su cantón. La señal anterior al apartadero se
@@ -88,15 +95,12 @@ clap sale con 2.
   general, y el de detrás pasa. **Reanudar** se puede pulsar en cualquier momento desde que está
   apartado: sale solo cuando su cantón y los dos anteriores quedan libres. Antes de entrar en el
   apartadero, anula el apartamiento. Si se pulsa antes de que el otro tren esté a dos cantones, sale
-  sin esperar a que lo adelante. En el cuadro, `⇥` marca un tren apartado,
-  junto a su apartadero.
+  sin esperar a que lo adelante.
 - **Registro**: los últimos 150 avisos, el más reciente arriba, con la hora UTC de quien los emite.
 - **Tablas**: los tramos, los tipos de tren y la carga de los mercancías con la pendiente actual.
 
-La **capa de simulador** (la casilla del mando) añade lo que un CTC no ve: cada tren a escala bajo
-su fila, del color de su tipo, con una flecha en la cabeza y «tren · km/h», y en la tabla su PK, la
-velocidad, el estado de la PZB y lo que hace el maquinista. Un tren del que no llega instrumentación
-desde hace más de 3 s se ve atenuado.
+El PK, la velocidad, la PZB y la posición de cada tren en el cuadro los da el simulador: un CTC
+real no los conoce, y el puesto no los usa para decidir.
 
 ## API
 

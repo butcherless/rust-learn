@@ -1,8 +1,9 @@
 //! El panel del puesto de mando (especificación, d; IMP-11): todo lo que se ve, calculado en
 //! Rust para que el JavaScript solo pinte. [`panel`] lo construye con lo que publica cada actor:
-//! lo que el CTC sabe (cantones, señales, describidor) y, aparte, la capa de simulador (posición
-//! a escala, velocidad, PZB y estado), que la web puede ocultar. Las tablas de la línea y del
-//! material están en [`tables`] y el detalle de cada viaje, en [`trips()`].
+//! lo que el CTC sabe (cantones, señales, describidor) y la capa de simulador (posición,
+//! velocidad, PZB y estado), que el cuadro de vías integra (IMP-17). Las posiciones van en % de
+//! su grupo. Las tablas de la línea y del material están en [`tables`] y el detalle de cada
+//! viaje, en [`trips()`].
 
 mod tables;
 mod trips;
@@ -96,8 +97,6 @@ pub struct Cell {
     pub blocked: bool,
     /// La señal de su apartadero, si alguno de sus cantones tiene uno (GEO-07, TRN-12).
     pub siding: Option<SidingSignal>,
-    /// Los trenes apartados en sus apartaderos (TRN-10).
-    pub aside: Vec<String>,
     /// Los números de los trenes que la ocupan según el describidor.
     pub owners: Vec<u32>,
     pub labels: Vec<String>,
@@ -113,10 +112,9 @@ pub struct Cell {
 /// La señal triangular de un apartadero (TRN-12).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SidingSignal {
-    /// Dónde empieza el apartadero en el grupo, en % desde el PK más bajo.
+    /// Dónde empieza el apartadero en el grupo, en % desde el PK más bajo: 0 en vía 1 y 100 en
+    /// vía 2.
     pub start: f64,
-    /// Dónde termina, que es donde está la señal.
-    pub offset: f64,
     /// Sin aspecto, está apagada: el apartadero está libre.
     pub aspect: Option<Aspect>,
     pub text: String,
@@ -139,6 +137,10 @@ pub struct SignalMark {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct CantonTip {
     pub id: usize,
+    /// Dónde empieza en su grupo, en % de su longitud desde el PK más bajo.
+    pub offset: f64,
+    /// Cuánto ocupa, en % de la longitud del grupo.
+    pub width: f64,
     pub name: String,
     pub start: String,
     pub end: String,
@@ -184,9 +186,10 @@ pub struct TrainSim {
     pub age: f64,
     pub stale: bool,
     pub aside: bool,
-    /// El rectángulo a escala en su fila: borde izquierdo y ancho en % del tramo.
-    pub left: f64,
-    pub width: f64,
+    /// El grupo de su fila donde está la cabeza.
+    pub group: usize,
+    /// Dónde está la cabeza en ese grupo, en % de su longitud desde el PK más bajo.
+    pub offset: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -267,7 +270,9 @@ fn siding_signal(
     c: CantonId,
     (start, end): (f64, f64),
 ) -> Option<SidingSignal> {
-    let end_pk = line.siding_end(track, c)?;
+    if !line.has_siding(track, c) {
+        return None;
+    }
     let entry = line.junction_position(line.entry_junction(track, c))?;
     let aspect = ctc
         .trains
@@ -278,7 +283,6 @@ fn siding_signal(
     let state = aspect.map_or_else(|| String::from("apagada"), |a| a.to_string());
     Some(SidingSignal {
         start: percent(entry, (start, end)),
-        offset: percent(end_pk, (start, end)),
         aspect,
         text: format!("señal del apartadero de {}: {state}", line.canton_name(c)),
     })
@@ -354,10 +358,6 @@ fn cell(
         siding: ids
             .iter()
             .find_map(|&c| siding_signal(line, state, track, c, span)),
-        aside: ids
-            .iter()
-            .filter_map(|&c| aside.get(&(track, c)).cloned())
-            .collect(),
         labels: owners.iter().map(|&n| label_of(n)).collect(),
         owners,
         signal: last.and_then(|c| mark(line, track, ctc, c, span)),
@@ -372,6 +372,8 @@ fn cell(
             .filter_map(|&c| line.canton(c))
             .map(|canton| CantonTip {
                 id: canton.id.0,
+                offset: percent(canton.start, span),
+                width: percent(canton.end, span) - percent(canton.start, span),
                 name: line.canton_name(canton.id),
                 start: format_km(canton.start),
                 end: format_km(canton.end),
@@ -489,6 +491,21 @@ fn rows(line: &Line, ctc: &CtcState, labels: &BTreeMap<u32, String>) -> Vec<Row>
         .collect()
 }
 
+/// El grupo de la fila `row` que contiene `position` y dónde cae en él, en %.
+fn group_position(line: &Line, row: usize, position: f64) -> (usize, f64) {
+    let spans = line.sections().get(row).into_iter().flat_map(|section| {
+        section.groups.iter().filter_map(|range| {
+            let first = line.cantons().get(range.start)?;
+            let last = line.cantons().get(range.end.checked_sub(1)?)?;
+            Some((first.start, last.end))
+        })
+    });
+    spans
+        .enumerate()
+        .find(|&(_, (_, end))| position <= end)
+        .map_or((0, 0.0), |(g, span)| (g, percent(position, span)))
+}
+
 fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<TrainRow> {
     ctc.trains
         .iter()
@@ -500,17 +517,7 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                     .canton_at(body.track, body.head)
                     .and_then(|c| line.canton(c))
                     .map_or(0, |c| c.section);
-                let (start, end) = line
-                    .section_stations(row)
-                    .map_or((0.0, 0.0), |(a, b)| (a.pk, b.pk));
-                let percent = |m: f64| {
-                    if end > start {
-                        ((m - start) / (end - start) * 100.0).clamp(0.0, 100.0)
-                    } else {
-                        0.0
-                    }
-                };
-                let (low, high) = (body.head.min(body.tail), body.head.max(body.tail));
+                let (group, offset) = group_position(line, row, body.head);
                 TrainSim {
                     head: body.head,
                     tail: body.tail,
@@ -522,8 +529,8 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                     age: (age * 10.0).round() / 10.0,
                     stale: age > STALE_S,
                     aside: body.aside,
-                    left: percent(low),
-                    width: percent(high) - percent(low),
+                    group,
+                    offset,
                 }
             });
             TrainRow {
@@ -763,6 +770,11 @@ mod tests {
         assert_eq!(protecting.aspect, Aspect::Hp0);
         assert_eq!(v1.cantons[2].labels, vec![String::from("IC 101")]);
         assert_eq!(
+            (v1.cantons[2].offset, v1.cantons[2].width),
+            (50.0, 25.0),
+            "el tercero de cuatro cantones iguales"
+        );
+        assert_eq!(
             (v1.cantons[1].protects, v1.cantons[1].zs1),
             (Some(2), false)
         );
@@ -796,12 +808,13 @@ mod tests {
         assert_eq!(train.mass, "604 t");
         let sim_layer = train.sim.as_ref().expect("hay instrumentación");
         assert_eq!(sim_layer.row, 0);
-        assert!((sim_layer.width - 309.5 / 48_700.0 * 100.0).abs() < 1e-9);
-        // La cola, 20 m dentro de C03, se ha movido menos de 1 m en el primer segundo.
+        // La cabeza, a la longitud del tren y 20 m dentro de C03, que empieza a 5 km, se ha
+        // movido menos de 1 m en el primer segundo.
+        assert_eq!(sim_layer.group, 0);
         assert!(
-            (sim_layer.left - 5_020.0 / 48_700.0 * 100.0).abs() < 0.002,
+            (sim_layer.offset - 5_329.5 / 10_000.0 * 100.0).abs() < 0.01,
             "{}",
-            sim_layer.left
+            sim_layer.offset
         );
         assert!(!sim_layer.stale);
         assert_eq!(
@@ -842,6 +855,24 @@ mod tests {
             order: Order::Stop,
         });
         assert_eq!(view(&sim, &line).indicators.radio_pending, 1);
+    }
+
+    #[test]
+    fn imp_17_a_train_is_placed_in_the_group_of_its_head() {
+        let line = shared_line();
+        // El primer tramo: cuatro grupos de 10 km y uno de 8,7 km.
+        [
+            (0.0, (0, 0.0)),
+            (2_500.0, (0, 25.0)),
+            (10_000.0, (0, 100.0)),
+            (15_000.0, (1, 50.0)),
+            (48_700.0, (4, 100.0)),
+        ]
+        .into_iter()
+        .for_each(|(position, expected)| {
+            assert_eq!(group_position(&line, 0, position), expected, "{position}");
+        });
+        assert_eq!(group_position(&line, 99, 0.0), (0, 0.0), "sin tramo");
     }
 
     #[test]
@@ -904,22 +935,15 @@ mod tests {
             signal(&heading).map(|s| s.text),
             Some(String::from("señal del apartadero de ARJ–VCA C01: Hp 0"))
         );
-        let group = &heading.rows[1].groups[0];
-        let length = group.end - group.start;
-        assert!(
-            signal(&heading)
-                .is_some_and(|s| s.start == 0.0 && (s.offset - 100_000.0 / length).abs() < 1e-6),
-            "{:?}",
-            signal(&heading)
-        );
-        // En vía 2 va en sentido contrario y, libre, está apagada; un grupo sin apartadero no la
-        // tiene.
+        assert_eq!(signal(&heading).map(|s| s.start), Some(0.0));
+        // En vía 2 empieza por el otro extremo y, libre, está apagada; un grupo sin apartadero no
+        // la tiene.
         assert_eq!(
             heading.rows[1].groups[4].tracks[1]
                 .siding
                 .as_ref()
-                .map(|s| (s.aspect, s.offset > 0.0, s.start > s.offset)),
-            Some((None, true, true))
+                .map(|s| (s.aspect, s.start)),
+            Some((None, 100.0))
         );
         assert_eq!(heading.rows[1].groups[1].tracks[0].siding, None);
         let sim = sim.run(600.0);
@@ -930,7 +954,6 @@ mod tests {
         assert!(train.sim.as_ref().is_some_and(|s| s.aside));
         let cell = &p.rows[1].groups[0].tracks[0];
         assert!(!cell.occupied);
-        assert_eq!(cell.aside, vec![String::from("RE 101")]);
         assert!(
             cell.tooltip.contains("apartadero (RE 101)"),
             "{}",
