@@ -1,0 +1,6 @@
+# zizmor: run with `zizmor .github/`. Options: https://docs.zizmor.sh/configuration/
+rules:
+  # Dependencies are updated whenever they're needed, so Dependabot has no cooldown
+  # (dependabot.yml).
+  dependabot-cooldown:
+    disable: true
