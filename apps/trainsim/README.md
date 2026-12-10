@@ -82,9 +82,10 @@ clap sale con 2.
   - Las **señales** están a la derecha del sentido de la marcha, al final de cada cantón: rojo Hp 0,
     amarillo Ks 2, verde Ks 1; los tres puntos blancos (∴) son un Zs 1 encendido. La grande es la de
     salida del grupo.
-  - Hay un **apartadero** después de cada estación en cada vía, una línea azul discontinua un 20 %
-    más larga que el tren más largo, con un triángulo al final, su señal: gris si está libre, rojo
-    con un tren asignado o dentro y ámbar cuando se le autoriza a salir.
+  - Hay un **apartadero** después de cada estación en cada vía, una línea azul discontinua al final
+    de su cantón, que desemboca en el siguiente. Su triángulo, antes del margen de seguridad, es su
+    señal: gris si está libre, rojo con un tren asignado o dentro y ámbar cuando se le autoriza a
+    salir.
   - Al pasar por encima de una vía se ven los cantones del grupo con su estado y su señal. Al pulsar
     un grupo se abre su detalle, cantón a cantón, con los botones de bloquear, encender el Zs 1 de su
     señal de salida (autoriza rebasarla en Hp 0) e insertar un tren parado.
@@ -93,12 +94,13 @@ clap sale con 2.
   (tras un frenado de emergencia de 2000 Hz) y retirar de la línea. Al pulsar una fila se selecciona
   el tren.
 - **Adelantamientos**: **Apartar**, en la fila del tren que va delante, lo manda al siguiente
-  apartadero libre que esté al menos tres cantones por delante. Cada apartadero mide 888 m, desde el
-  principio de su cantón, y va en paralelo a él: desemboca en el cantón siguiente. Mientras un tren
-  entra o sale, el cantón paralelo no figura como ocupado, porque el tren no lo pisa, pero sus
-  señales quedan en rojo. La señal anterior al apartadero se
-  pone en ámbar (Ks 2), el tren entra a 70 km/h como máximo, se detiene al final y deja libre la vía
-  general, y el de detrás pasa. **Reanudar** se puede pulsar en cualquier momento desde que está
+  apartadero libre que esté al menos tres cantones por delante. Cada apartadero está al final de su
+  cantón: un desvío de 54 m, 888 m útiles, la señal, 200 m de margen por si se rebasa y el desvío de
+  salida, ya en el cantón siguiente. La señal anterior al cantón se pone en ámbar (Ks 2), el tren
+  sigue por la vía general hasta el desvío, lo toma a 70 km/h como máximo, se detiene ante la señal
+  y deja libre la vía general, y el de detrás pasa. Con el tren entero en el apartadero, el cantón
+  no figura como ocupado, porque el tren no lo pisa, pero sus señales quedan en rojo mientras entra
+  o sale. **Reanudar** se puede pulsar en cualquier momento desde que está
   apartado: sale solo cuando su cantón y los dos anteriores quedan libres, y no pasa de 70 km/h
   hasta que deja atrás el desvío de salida. Antes de entrar en el
   apartadero, anula el apartamiento. Si se pulsa antes de que el otro tren esté a dos cantones, sale

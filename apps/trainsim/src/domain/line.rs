@@ -20,8 +20,14 @@ use super::units::Meters;
 pub const STANDARD_CANTON: Meters = 2_500.0;
 
 /// Lo que mide un apartadero, desde la entrada de su cantón: un 20 % más que el tren más largo
-/// posible (GEO-07).
+/// La parte útil de un apartadero: un 20 % más que el tren más largo (GEO-07).
 pub const SIDING_LENGTH: Meters = 1.2 * MAX_TRAIN_LENGTH;
+/// Lo que mide cada uno de sus dos desvíos, de los que admiten 80 km/h (GEO-07).
+pub const SIDING_SWITCH: Meters = 54.0;
+/// El margen de deslizamiento tras su señal, para una entrada a más de 60 km/h (GEO-07).
+pub const SIDING_OVERLAP: Meters = 200.0;
+/// Lo que ocupa dentro de su cantón, desde el principio del desvío de entrada hasta el final.
+pub const SIDING_SPAN: Meters = SIDING_SWITCH + SIDING_LENGTH + SIDING_OVERLAP;
 
 /// El máximo de grupos de pantalla por tramo (GEO-03).
 pub const MAX_GROUPS: usize = 5;
@@ -352,15 +358,27 @@ impl Line {
         })
     }
 
-    /// El PK en el que termina el apartadero del cantón `c`, donde está su señal; `None` si ese
-    /// cantón no tiene apartadero en la vía (GEO-07).
-    pub fn siding_end(&self, track: Track, c: CantonId) -> Option<Meters> {
+    /// El PK en el que acaba el cantón `c`, donde el apartadero desemboca en el siguiente;
+    /// `None` si ese cantón no tiene apartadero en la vía (GEO-07).
+    pub fn siding_exit(&self, track: Track, c: CantonId) -> Option<Meters> {
         let canton = self.canton(c).filter(|_| self.has_siding(track, c))?;
-        let end = match track {
-            Track::V1 => canton.start + SIDING_LENGTH,
-            Track::V2 => canton.end - SIDING_LENGTH,
-        };
-        Some(end.clamp(canton.start, canton.end))
+        Some(match track {
+            Track::V1 => canton.end,
+            Track::V2 => canton.start,
+        })
+    }
+
+    /// El PK de la señal del apartadero, antes del margen de deslizamiento (GEO-07).
+    pub fn siding_signal(&self, track: Track, c: CantonId) -> Option<Meters> {
+        self.siding_exit(track, c)
+            .map(|exit| exit - track.direction() * SIDING_OVERLAP)
+    }
+
+    /// El PK en el que empieza el desvío de entrada: hasta él se circula por la vía general
+    /// (GEO-07).
+    pub fn siding_entry(&self, track: Track, c: CantonId) -> Option<Meters> {
+        self.siding_exit(track, c)
+            .map(|exit| exit - track.direction() * SIDING_SPAN)
     }
 
     /// El PK de una junta.
@@ -779,39 +797,37 @@ mod tests {
     }
 
     #[test]
-    fn geo_07_a_siding_is_a_fifth_longer_than_the_longest_train() {
+    fn geo_07_a_siding_ends_with_its_canton_after_a_switch_its_length_and_an_overlap() {
         let line = Line::madrid_sevilla().expect("geometría válida");
-        assert_eq!(SIDING_LENGTH, 888.0);
-        // En vía 1, desde el PK menor; en vía 2, desde el mayor; sin apartadero, nada.
+        assert_eq!(
+            (SIDING_SWITCH, SIDING_LENGTH, SIDING_OVERLAP, SIDING_SPAN),
+            (54.0, 888.0, 200.0, 1_142.0)
+        );
+        // Desvío de entrada, señal y desvío de salida. En vía 1 se avanza hacia el PK mayor; en
+        // vía 2, hacia el menor; sin apartadero, nada.
         [
-            (Track::V1, 19, Some(49_588.0)),
-            (Track::V2, 18, Some(47_812.0)),
+            (Track::V1, 19, Some((50_058.0, 51_000.0, 51_200.0))),
+            (Track::V2, 18, Some((46_142.0, 45_200.0, 45_000.0))),
             (Track::V1, 18, None),
         ]
         .into_iter()
-        .for_each(|(track, canton, end)| {
-            assert_eq!(
-                line.siding_end(track, CantonId(canton)),
-                end,
-                "{track:?} cantón {canton}"
-            );
+        .for_each(|(track, canton, expected)| {
+            let c = CantonId(canton);
+            let places = line
+                .siding_entry(track, c)
+                .zip(line.siding_signal(track, c))
+                .zip(line.siding_exit(track, c))
+                .map(|((entry, signal), exit)| (entry, signal, exit));
+            assert_eq!(places, expected, "{track:?} cantón {canton}");
         });
-        // Cabe el tren más largo, con su parada antes de la señal, en los 34.
-        let all: Vec<f64> = Track::ALL
+        // Los 34 caben enteros en su cantón.
+        let lengths: Vec<f64> = Track::ALL
             .into_iter()
             .flat_map(|track| line.cantons().iter().map(move |c| (track, c)))
-            .filter_map(|(track, c)| {
-                line.siding_end(track, c.id).map(|end| match track {
-                    Track::V1 => end - c.start,
-                    Track::V2 => c.end - end,
-                })
-            })
+            .filter(|&(track, c)| line.has_siding(track, c.id))
+            .map(|(_, c)| c.length())
             .collect();
-        assert_eq!(all.len(), 34);
-        assert!(
-            all.iter()
-                .all(|&length| (length - SIDING_LENGTH).abs() < 1e-6),
-            "{all:?}"
-        );
+        assert_eq!(lengths.len(), 34);
+        assert!(lengths.iter().all(|&l| l >= SIDING_SPAN), "{lengths:?}");
     }
 }

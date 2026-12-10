@@ -258,9 +258,10 @@ fn trn_11_a_fast_train_overtakes_a_slow_one_set_aside() {
     let sim = run_until(sim, "adelantamiento", |s| head(s, FAST) > berth + 8_000.0);
     assert_eq!(head(&sim, SLOW), berth);
     let sim = sim.operator(OperatorCommand::LeaveSiding { number: SLOW });
-    // El apartadero queda libre al dejar su cantón, 1,5 km más allá de donde estaba parado.
+    // El apartadero queda libre al dejar su cantón: desde donde estaba parado, el margen de
+    // deslizamiento y lo que dejó hasta la señal.
     let sim = run_until(sim, "apartadero libre", |s| siding(s, SLOW).is_none());
-    assert!(head(&sim, SLOW) > berth + 1_500.0);
+    assert!(head(&sim, SLOW) > berth + 200.0);
     assert_overtaken(sim);
 }
 
