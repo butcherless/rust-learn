@@ -1,5 +1,5 @@
 //! El material rodante (especificación, «Tipos de tren», «PZB 90 por Zugart» y «Carga remolcada
-//! máxima»): los siete tipos, su Zugart, la composición de los mercancías (TRN-04), la carga
+//! máxima»): los ocho tipos, su Zugart, la composición de los mercancías (TRN-04), la carga
 //! remolcada de la Vectron AC, la velocidad efectiva (PZB-09) y la tracción.
 //!
 //! - [`TrainKind::spec`] da los datos de cada tipo.
@@ -196,6 +196,7 @@ pub enum TrainKind {
     Containers,
     Coal,
     Coils,
+    Cars,
 }
 
 /// Cómo tracciona un tipo.
@@ -254,7 +255,7 @@ pub struct TrainType {
 }
 
 impl TrainKind {
-    pub const ALL: [TrainKind; 7] = [
+    pub const ALL: [TrainKind; 8] = [
         TrainKind::Intercity,
         TrainKind::Alvia,
         TrainKind::Regional,
@@ -262,6 +263,7 @@ impl TrainKind {
         TrainKind::Containers,
         TrainKind::Coal,
         TrainKind::Coils,
+        TrainKind::Cars,
     ];
 
     pub fn is_freight(self) -> bool {
@@ -398,6 +400,20 @@ impl TrainKind {
                     plural: "vagones Shimmns",
                     length: 12.04,
                     mass_t: 88.0,
+                    axles: 4,
+                },
+            ),
+            TrainKind::Cars => freight(
+                self,
+                "Mercancías automóviles",
+                "AUT",
+                Zugart::M,
+                0.3,
+                0.5,
+                Wagon {
+                    plural: "portacoches Laaers",
+                    length: 31.0,
+                    mass_t: 45.0,
                     axles: 4,
                 },
             ),
@@ -610,6 +626,7 @@ mod tests {
             ),
             (TrainKind::Coal, 25, WagonLimit::Load, 332.5, 2_337.0),
             (TrainKind::Coils, 26, WagonLimit::Load, 332.0, 2_375.0),
+            (TrainKind::Cars, 23, WagonLimit::Length, 732.0, 1_122.0),
         ]
         .into_iter()
         .for_each(|(kind, wagons, limit, length, mass)| {
@@ -669,6 +686,7 @@ mod tests {
             (TrainKind::Containers, 100.0),
             (TrainKind::Coal, 100.0),
             (TrainKind::Coils, 100.0),
+            (TrainKind::Cars, 100.0),
         ]
         .into_iter()
         .for_each(|(kind, v)| {
@@ -696,9 +714,9 @@ mod tests {
         );
         assert_eq!(
             TrainKind::ALL.map(|k| k.spec().prefix),
-            ["IC", "AV", "RE", "CIS", "CON", "CAR", "BOB"]
+            ["IC", "AV", "RE", "CIS", "CON", "CAR", "BOB", "AUT"]
         );
-        assert_eq!(TrainKind::ALL.iter().filter(|k| k.is_freight()).count(), 4);
+        assert_eq!(TrainKind::ALL.iter().filter(|k| k.is_freight()).count(), 5);
     }
 
     #[test]

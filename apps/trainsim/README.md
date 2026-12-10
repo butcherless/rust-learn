@@ -134,7 +134,8 @@ curl -X POST localhost:8080/orders -H 'content-type: application/json' \
 | `take_siding` | `train`: lo aparta en el siguiente apartadero libre |
 | `leave_siding` | `train`: anula el apartamiento o lo devuelve a la vía cuando esté libre |
 
-Los tipos son `intercity`, `alvia`, `regional`, `tanks`, `containers`, `coal` y `coils`. El puesto
+Los tipos son `intercity`, `alvia`, `regional`, `tanks`, `containers`, `coal`, `coils` y `cars`
+(portacoches). El puesto
 anota en el registro las órdenes que no puede cumplir, como insertar en un cantón ocupado.
 
 ### Seguir un tren

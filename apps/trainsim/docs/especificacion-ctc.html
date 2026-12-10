@@ -131,7 +131,7 @@ pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;paddin
   <p class="cap">Azul: del tren al sistema. Verde: del sistema al tren. Rojo discontinuo: radio del operador al tren. Nadie lee el estado de otro actor.</p>
 
   <div class="cols" style="margin-top:22px">
-    <div class="card"><h3>Lo que se conserva</h3><p>Línea Madrid – Sevilla de 571,1 km y 18 estaciones; señales Ks alemanas; PZB 90; siete tipos de tren con datos reales; carga remolcada calculada por locomotora.</p></div>
+    <div class="card"><h3>Lo que se conserva</h3><p>Línea Madrid – Sevilla de 571,1 km y 18 estaciones; señales Ks alemanas; PZB 90; ocho tipos de tren con datos reales; carga remolcada calculada por locomotora.</p></div>
     <div class="card"><h3>Lo que cambia</h3><p>228 cantones reales de unos 2,5 km por vía, agrupados en pantalla en un máximo de 5 por tramo. Trenes como actores en tiempo real UTC, sin bucle común. Seguridad ante fallo cuando falta información.</p></div>
     <div class="card"><h3>Cómo leerlo</h3><p>Las reglas llevan identificador (<code>BLQ-02</code>, <code>PZB-05</code>…) para nombrar los tests. Los valores numéricos están en <a href="#parametros">Parámetros</a>; las reglas nuevas de esta versión van marcadas como <span class="tag">nueva</span>.</p></div>
   </div>
@@ -154,7 +154,7 @@ pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;paddin
       <tr><td><b>Aspecto</b></td><td>Código alemán Ks: <span class="dot" style="background:var(--r)"></span>Hp 0 (parada), <span class="dot" style="background:var(--y)"></span>Ks 2 (anuncio de parada), <span class="dot" style="background:var(--g)"></span>Ks 1 (vía libre); Zs 1 (autorización de rebase) superpuesta a Hp 0.</td><td>Siguiente ocupado → Hp 0; libre pero el de después ocupado → Ks 2.</td></tr>
       <tr><td><b>Contador de ejes</b> <span class="tag">nuevo</span></td><td>Detector en cada junta entre cantones. Cuenta ejes que entran y salen: el cantón está ocupado desde que entra el primero hasta que sale el último.</td><td>Un mercancías de 726 m libera el cantón anterior unos 726 m después de que su cabeza haya pasado la junta.</td></tr>
       <tr><td><b>PZB 90</b></td><td>Protección del tren alemana. Balizas de vía de 1000, 500 y 2000 Hz influyen en el equipo de a bordo, que vigila curvas de velocidad y frena de forma forzosa (Zwangsbremsung) si se superan.</td><td>Al pasar un Ks 2 (1000 Hz), un tren de categoría O debe bajar de 165 a 85 km/h en 23 s.</td></tr>
-      <tr><td><b>Zugart</b></td><td>Categoría PZB del tren según su porcentaje de frenado: O desde el 111 %, M del 66 al 110 % y U hasta el 65 %.</td><td>Contenedores: M. Cisternas, carbón y bobinas: U. Viajeros: O.</td></tr>
+      <tr><td><b>Zugart</b></td><td>Categoría PZB del tren según su porcentaje de frenado: O desde el 111 %, M del 66 al 110 % y U hasta el 65 %.</td><td>Contenedores y automóviles: M. Cisternas, carbón y bobinas: U. Viajeros: O.</td></tr>
       <tr><td><b>Tren</b></td><td>Actor autónomo con tipo, composición, longitud, masa, sentido, posición, velocidad, estado de conducción, buzón y reloj propio.</td><td><code>CAR 105</code>: Vectron AC + 25 tolvas Falns, 332,5 m, 2.337 t.</td></tr>
       <tr><td><b>Mensaje</b> <span class="tag">nuevo</span></td><td>Unidad de comunicación asíncrona con remitente, hora UTC de emisión y número de secuencia por remitente. Inmutable.</td><td><code>EjeEntra(CAR 105, MTR–COR C03, 2026-12-07T19:42:10.200Z, seq 4812)</code></td></tr>
       <tr><td><b>Bloqueo manual</b></td><td>Cierre de un cantón por el operador. Cuenta como ocupado para las señales.</td><td><code>VDR–MTR C03</code>, vía 2.</td></tr>
@@ -546,7 +546,7 @@ pub async fn train_actor(
     <tbody>
       <tr><td>Geometría: 228 cantones por vía, último entre 1,25 y 3,75 km, grupos (GEO-02, GEO-03)</td><td>Cálculo de la especificación, comprobado en los tests con la tabla de tramos.</td></tr>
       <tr><td>Valores de la PZB (PZB-01 a PZB-09)</td><td>Ril 483 de DB InfraGO y las demás fuentes de abajo.</td></tr>
-      <tr><td>Carga remolcada y vagones (TRN-04), tracción</td><td>Fórmulas de la especificación; los tests reproducen 2836 t y 2303 t en 5 ‰, 25 / 36 / 25 / 26 vagones y 2 min 25 s de un IC hasta 160 km/h. Los valores de tracción y frenado de cada tipo, en las fuentes de material rodante.</td></tr>
+      <tr><td>Carga remolcada y vagones (TRN-04), tracción</td><td>Fórmulas de la especificación; los tests reproducen 2836 t y 2303 t en 5 ‰, 25 / 36 / 25 / 26 / 23 vagones y 2 min 25 s de un IC hasta 160 km/h. Los valores de tracción y frenado de cada tipo, en las fuentes de material rodante.</td></tr>
       <tr><td>Aspectos Ks (SEN-02) y el anuncio de COM-05</td><td>En el sistema Ks, Ks 2 anuncia parada y Ks 1 que la siguiente no está en Hp 0. Conducir tras un Ks 1 como ante un Ks 2 hasta ver la señal es una precaución del simulador que no es práctica real; con 1000 m de visibilidad no tiene efecto, porque ningún tipo necesita más de 843 m para llegar a <i>v<sub>m</sub></i>. El anuncio de la señal de salida en origen (COM-05) es una decisión del simulador, que no modela esa señal: sin él, el tren frenaría al salir ante una señal que aún no ve.</td></tr>
       <tr><td>Acuse por repetición de las órdenes (COM-08)</td><td>Práctica de DB: el Fdl dicta el Befehl y el maquinista lo repite (Ril 408; presentación «Digitaler Befehl» de DB InfraGO).</td></tr>
       <tr><td>Visibilidad de las señales, 1000 m (COM-05)</td><td>Decisión del simulador. La Ril 819.02 fija la visibilidad de las señales, pero no se ha encontrado la cifra en una fuente pública.</td></tr>
@@ -584,6 +584,7 @@ pub async fn train_actor(
       <tr><td>Contenedores</td><td>CON</td><td>Vectron AC + N × Sgns 60′ (19,64 m, 60 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>M</td><td>Vectron</td><td class="n">0,3</td><td class="n">0,5</td></tr>
       <tr><td>Carbón</td><td>CAR</td><td>Vectron AC + N × tolva Falns (12,54 m, 90 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td>Vectron</td><td class="n">0,3</td><td class="n">0,5</td></tr>
       <tr><td>Bobinas</td><td>BOB</td><td>Vectron AC + N × Shimmns (12,04 m, 88 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td>Vectron</td><td class="n">0,3</td><td class="n">0,5</td></tr>
+      <tr><td>Automóviles</td><td>AUT</td><td>Vectron AC + N × portacoches Laaers (31,00 m, 45 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>M</td><td>Vectron</td><td class="n">0,3</td><td class="n">0,5</td></tr>
     </tbody>
   </table></div>
   <p class="meta">Deceleración de servicio <i>b</i> y de urgencia <i>e</i> en m/s²; velocidades en km/h. Vectron AC: 18,98 m, 87 t, 320 kN, 5.600 kW. Masas de vagón cargado estimadas.</p>
@@ -685,6 +686,7 @@ pub async fn train_actor(
     <li><a href="https://www.stadlerrail.com/api/docs/x/dda445987e/flirt-160_neutral_en.pdf">Stadler, ficha del FLIRT 160</a>: 200 kN, 2.600–3.000 kW y arranque de 1,2 m/s².</li>
     <li><a href="https://de.wikipedia.org/wiki/DB-Baureihe_101">Wikipedia (de), BR 101</a>: 300 kN y 6.400 kW.</li>
     <li><a href="https://en.wikipedia.org/wiki/Renfe_Class_130">Wikipedia (en), Renfe serie 130</a>: 220 kN, 4.800 kW a 25 kV y 312 t.</li>
+    <li><a href="https://www.railcargo.com/de/dam/jcr:979fe360-15aa-41b8-b788-dc144466f663/factsheet-laaers-4371.pdf">Rail Cargo, ficha del portacoches Laaers</a>: 31,00 m entre topes y 31,4 t de tara. Las 45 t cargado son una estimación (unos diez coches).</li>
   </ul>
   <h3>Reglas PZB</h3>
   <p class="sub">Los valores de PZB-01 a PZB-10 se han contrastado con estos documentos.</p>

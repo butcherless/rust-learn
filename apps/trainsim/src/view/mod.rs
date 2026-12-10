@@ -741,6 +741,7 @@ mod tests {
                 ("contenedores", 36, "longitud 740 m"),
                 ("carbón", 25, "mantener 100 km/h"),
                 ("bobinas", 26, "mantener 100 km/h"),
+                ("automóviles", 23, "longitud 740 m"),
             ]
         );
         assert_eq!(
@@ -757,7 +758,7 @@ mod tests {
                 radio_pending: 0
             }
         );
-        assert_eq!(p.settings.kinds.len(), 7);
+        assert_eq!(p.settings.kinds.len(), 8);
         assert_eq!(p.settings.grades[1].text, "2,5 ‰");
     }
 
@@ -917,7 +918,7 @@ mod tests {
         [
             (
                 serde_json::to_value(TrainKind::ALL),
-                r#"["intercity","alvia","regional","tanks","containers","coal","coils"]"#,
+                r#"["intercity","alvia","regional","tanks","containers","coal","coils","cars"]"#,
             ),
             (
                 serde_json::to_value([Aspect::Hp0, Aspect::Ks2, Aspect::Ks1]),
