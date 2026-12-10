@@ -124,7 +124,7 @@
     <h2>Trenes</h2>
     <table>
       <thead><tr>
-        <th>Tren</th><th>Vía</th><th>Cantón (describidor)</th><th>Composición</th><th>Longitud</th><th>Masa</th>
+        <th>Tren</th><th>ETA (Madrid)</th><th>Vía</th><th>Cantón (describidor)</th><th>Composición</th><th>Longitud</th><th>Masa</th>
         <th>PK</th><th>km/h</th><th>PZB</th><th>Estado</th><th>Edad</th>
         <th>Radio</th><th>Adelantamiento</th>
       </tr></thead>
@@ -398,7 +398,7 @@ function paintTrains(p) {
       ? `<button data-aside="${t.number}">Apartar</button>`
       : `<button data-resume="${t.number}">Reanudar</button>`;
     const canton = [t.canton, t.siding].filter(Boolean).map(esc).join("<br>");
-    return `<tr data-train="${t.number}"${t.number === picked ? ' class="picked"' : ""}><td><b>${esc(t.label)}</b></td><td>${t.track}</td><td>${canton}</td><td>${esc(t.composition)}</td><td class="num">${esc(t.length)}</td><td class="num">${esc(t.mass)}</td>${simCells}<td>${radio}</td><td>${berth}</td></tr>`;
+    return `<tr data-train="${t.number}"${t.number === picked ? ' class="picked"' : ""}><td><b>${esc(t.label)}</b></td><td>${s ? esc(s.eta) : "—"}</td><td>${t.track}</td><td>${canton}</td><td>${esc(t.composition)}</td><td class="num">${esc(t.length)}</td><td class="num">${esc(t.mass)}</td>${simCells}<td>${radio}</td><td>${berth}</td></tr>`;
   }).join("");
 }
 

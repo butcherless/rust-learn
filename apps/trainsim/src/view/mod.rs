@@ -28,6 +28,7 @@ use crate::domain::world::World;
 use crate::runtime::clock::TimeFactor;
 pub use tables::{LoadRow, SectionRow, TypeRow};
 use tables::{loads, sections, types};
+use trips::arrival;
 pub use trips::{CantonRef, Trip, trips};
 
 /// La edad a partir de la cual un tren se dibuja atenuado, en s (especificación, d).
@@ -188,6 +189,8 @@ pub struct TrainRow {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TrainSim {
+    /// La hora de Madrid a la que llegaría a su estación final, `HH:MM`, o `—` (TRN-09).
+    pub eta: String,
     pub head: f64,
     pub tail: f64,
     pub pk: String,
@@ -254,13 +257,17 @@ pub(super) fn meters(m: f64) -> String {
     format!("{m:.1} m").replace('.', ",")
 }
 
+/// La hora de Madrid con ese formato; `None` si no hay base de husos.
+fn madrid_time(at: Timestamp, format: &str) -> Option<String> {
+    at.in_tz("Europe/Madrid")
+        .ok()
+        .map(|z| z.strftime(format).to_string())
+}
+
 /// La hora en UTC y en Madrid, `HH:MM:SS`; Madrid queda en blanco si no hay base de husos.
 fn clock_texts(now: Timestamp) -> (String, String) {
     let utc = now.strftime("%H:%M:%S").to_string();
-    let madrid = now
-        .in_tz("Europe/Madrid")
-        .map(|z| z.strftime("%H:%M:%S").to_string())
-        .unwrap_or_default();
+    let madrid = madrid_time(now, "%H:%M:%S").unwrap_or_default();
     (utc, madrid)
 }
 
@@ -764,6 +771,9 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                 let place = placement(line, body.track, body.head);
                 let placed = placed(line, t.siding, body);
                 TrainSim {
+                    eta: arrival(record, body, at)
+                        .and_then(|(eta, _)| madrid_time(eta, "%H:%M"))
+                        .unwrap_or_else(|| String::from("—")),
                     head: body.head,
                     tail: body.tail,
                     pk: format_km(body.head),
@@ -1100,6 +1110,28 @@ mod tests {
             p.log.iter().map(|l| l.level).collect::<Vec<_>>(),
             vec![Level::Info, Level::Warning, Level::Info]
         );
+    }
+
+    #[test]
+    fn trn_09_the_train_list_shows_the_arrival_in_madrid_time() {
+        let line = shared_line();
+        let sim = Simulation::new(Arc::clone(&line), start(), Options::default()).operator(
+            OperatorCommand::Dispatch {
+                track: Track::V2,
+                kind: TrainKind::Intercity,
+            },
+        );
+        let utc = trips(&line, &sim.ctc(), sim.world(), sim.now())
+            .remove(0)
+            .eta
+            .and_then(|eta| eta.parse::<Timestamp>().ok())
+            .expect("tiene ETA");
+        let shown = view(&sim, &line).trains.remove(0).sim.map(|s| s.eta);
+        // En diciembre Madrid va una hora por delante de UTC.
+        let later = utc
+            .checked_add(jiff::SignedDuration::from_hours(1))
+            .expect("hora válida");
+        assert_eq!(shown, Some(later.strftime("%H:%M").to_string()));
     }
 
     #[test]

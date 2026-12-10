@@ -60,13 +60,24 @@ fn cantons(line: &Line, ids: &[CantonId]) -> Vec<CantonRef> {
         .collect()
 }
 
+/// La hora estimada de llegada (TRN-09) de un tren cuya instrumentación es de `at`, y los
+/// segundos que faltan desde entonces. `None` si no puede moverse.
+pub(super) fn arrival(
+    record: &TrainRecord,
+    body: &Body,
+    at: Timestamp,
+) -> Option<(Timestamp, f64)> {
+    let remaining = body.itinerary.remaining(body.head);
+    let seconds = free_running_seconds(&record.kind.spec(), &record.consist, body.v, remaining)?;
+    let eta = at
+        .checked_add(SignedDuration::try_from_secs_f64(seconds).ok()?)
+        .ok()?;
+    Some((eta, seconds))
+}
+
 fn trip(line: &Line, record: &TrainRecord, body: &Body, at: Timestamp, now: Timestamp) -> Trip {
     let remaining = body.itinerary.remaining(body.head);
-    let eta_s = free_running_seconds(&record.kind.spec(), &record.consist, body.v, remaining);
-    let eta = eta_s
-        .and_then(|s| SignedDuration::try_from_secs_f64(s).ok())
-        .and_then(|d| at.checked_add(d).ok())
-        .map(utc);
+    let arrival = arrival(record, body, at);
     let visited = cantons(line, body.itinerary.visited());
     Trip {
         number: record.number,
@@ -84,8 +95,8 @@ fn trip(line: &Line, record: &TrainRecord, body: &Body, at: Timestamp, now: Time
         current: visited.last().cloned(),
         visited,
         pending: cantons(line, body.itinerary.pending()),
-        eta,
-        eta_s: eta_s.map(f64::round),
+        eta: arrival.map(|(eta, _)| utc(eta)),
+        eta_s: arrival.map(|(_, s)| s.round()),
     }
 }
 
