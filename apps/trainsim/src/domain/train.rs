@@ -12,7 +12,8 @@
 //!    (COM-06), y juntas, que cuentan el primer eje con la cabeza y el resto con la cola
 //!    (COM-02).
 //! 5. Vigila con la PZB ([`Pzb::supervise`]) y llama por radio en los casos de COM-09.
-//! 6. Al llegar, cierra la cuenta de sus ejes y termina (TRN-05).
+//! 6. Frena para detenerse en la estación final y, al llegar, cierra la cuenta de sus ejes y
+//!    termina (TRN-05).
 
 use super::interlocking::{AxlePulse, Passage, TrainSpec};
 use super::itinerary::Itinerary;
@@ -185,7 +186,8 @@ struct Ahead {
 }
 
 impl Train {
-    /// El tren recién reservado: la primera señal vale Hp 0 hasta que la vea (COM-05).
+    /// El tren recién reservado, parado (TRN-02, TRN-03): la primera señal vale Hp 0 hasta que
+    /// la vea (COM-05).
     pub fn new(spec: &TrainSpec) -> Train {
         Train {
             number: spec.number,
@@ -193,7 +195,7 @@ impl Train {
             track: spec.track,
             consist: spec.consist.clone(),
             head: spec.head,
-            v: spec.speed,
+            v: 0.0,
             pzb: Pzb::new(spec.kind.spec().zugart),
             status: DrivingStatus::Hp0,
             itinerary: spec.itinerary.clone(),
@@ -363,7 +365,9 @@ impl Train {
             .filter(|&gap| gap <= params.obstacle_sighting);
 
         // Conducir.
-        let target = train.target(&spec, ahead, seen, gap, siding);
+        let terminus = line.terminus(train.track).map_or(line.end(), |s| s.pk);
+        let arrival = arrival_speed((terminus - train.head) * dir, spec.service_brake, dt);
+        let target = train.target(&spec, ahead, seen, gap, siding, arrival);
         let excess = train.v > target + mps(EMERGENCY_EXCESS_KMH);
         let deceleration = if train.pzb.forced.is_some() || excess {
             spec.emergency_brake
@@ -380,10 +384,10 @@ impl Train {
         } else {
             v
         };
-        let terminus = line.terminus(train.track).map_or(line.end(), |s| s.pk);
         let moved = train.head + dir * v * dt;
         let arrived = (moved - terminus) * dir >= 0.0;
-        let head = if arrived { terminus } else { moved };
+        // Al llegar queda parado: la curva de frenado lo trae casi a 0.
+        let (head, v) = if arrived { (terminus, 0.0) } else { (moved, v) };
         let (before, before_tail) = (train.head, train.tail());
         let was_stopped = train.v == 0.0;
         train.head = head;
@@ -498,15 +502,20 @@ impl Train {
             .map(|a| signal_of(a.signal.protects));
         train.status = train.status_for(seen_now, train.ahead(line).is_some());
         let name = canton.map_or_else(String::new, |c| line.canton_name(c));
-        if v == 0.0 && !was_stopped {
+        if v == 0.0 && !was_stopped && !arrived {
             step.notes.push(format!(
                 "{} detenido en {name}: {}",
                 train.label(),
                 train.status.text(true)
             ));
         } else if v > 0.0 && was_stopped {
+            let verb = if train.itinerary.travelled(before) > 0.0 {
+                "reanuda"
+            } else {
+                "inicia"
+            };
             step.notes
-                .push(format!("{} reanuda la marcha en {name}", train.label()));
+                .push(format!("{} {verb} la marcha en {name}", train.label()));
         }
         let waiting = v == 0.0
             && train.status == DrivingStatus::Hp0
@@ -639,6 +648,7 @@ impl Train {
         seen: Option<SignalState>,
         gap: Option<Meters>,
         siding: Option<(Meters, Meters)>,
+        arrival: Mps,
     ) -> Mps {
         if self.pzb.forced.is_some() || self.stop_order || self.berth == Berth::Aside {
             return 0.0;
@@ -711,6 +721,7 @@ impl Train {
             m500,
             sight,
             siding,
+            Some(arrival),
         ]
         .into_iter()
         .flatten()
@@ -723,6 +734,14 @@ impl Train {
             target
         }
     }
+}
+
+/// La velocidad con la que, frenando a `b` en pasos de `dt`, se detiene justo a `d` metros
+/// (TRN-05): la `v` de `v²/2b + v·dt/2 = d`. Con `curva(0, d)` a secas, cada paso avanza un poco
+/// de más y el tren llegaría todavía a unos 8 km/h.
+fn arrival_speed(d: Meters, b: f64, dt: f64) -> Mps {
+    let half_step = b * dt / 2.0;
+    (half_step.powi(2) + 2.0 * b * d.max(0.0)).sqrt() - half_step
 }
 
 /// La velocidad de un tren en km/h, redondeada, para la pantalla.
@@ -743,19 +762,23 @@ mod tests {
 
     const DT: f64 = 0.2;
 
-    fn spec(kind: TrainKind, track: Track, head: Meters, speed_kmh: f64) -> TrainSpec {
+    /// Un tren en `head` que ya va a `speed_kmh`.
+    fn train_at(kind: TrainKind, track: Track, head: Meters, speed_kmh: f64) -> Train {
         let line = line();
         let from = line
             .canton_at(track, head)
             .expect("el tren está en la línea");
-        TrainSpec {
+        let spec = TrainSpec {
             number: TrainNumber(if track == Track::V1 { 101 } else { 102 }),
             kind,
             track,
             consist: consist(kind, Grade::default()),
             head,
-            speed: mps(speed_kmh),
             itinerary: Itinerary::plan(&line, track, from, head),
+        };
+        Train {
+            v: mps(speed_kmh),
+            ..Train::new(&spec)
         }
     }
 
@@ -814,7 +837,7 @@ mod tests {
     #[test]
     fn accelerates_to_the_line_maximum_on_a_clear_line() {
         let line = line();
-        let train = Train::new(&spec(TrainKind::Intercity, Track::V1, 314.5, 60.0));
+        let train = train_at(TrainKind::Intercity, Track::V1, 314.5, 60.0);
         let (train, step) = run(train, &line, &clear(&line), 180.0);
         assert!(
             (speed_kmh(train.v) - 160.0).abs() < 1e-9,
@@ -846,7 +869,7 @@ mod tests {
     #[test]
     fn com_05_the_first_signal_counts_as_hp0_until_the_driver_sees_it() {
         let line = line();
-        let train = Train::new(&spec(TrainKind::Intercity, Track::V1, 314.5, 0.0));
+        let train = train_at(TrainKind::Intercity, Track::V1, 314.5, 0.0);
         assert_eq!(train.status, DrivingStatus::Hp0);
         let side = trackside(&line, &[(Track::V1, 1, hp0(false))]);
         let (train, step) = run(train, &line, &side, 300.0);
@@ -871,7 +894,7 @@ mod tests {
     #[test]
     fn com_09_a_driver_waiting_at_hp0_calls_once() {
         let line = line();
-        let train = Train::new(&spec(TrainKind::Regional, Track::V2, 2_600.0, 0.0));
+        let train = train_at(TrainKind::Regional, Track::V2, 2_600.0, 0.0);
         let side = trackside(&line, &[(Track::V2, 0, hp0(false))]);
         let (_, step) = run(train, &line, &side, 400.0);
         let calls: Vec<&Call> = step
@@ -890,7 +913,7 @@ mod tests {
     #[test]
     fn pzb_01_a_ks2_starts_the_1000_hz_monitor_and_the_train_stops_at_the_next_hp0() {
         let line = line();
-        let train = Train::new(&spec(TrainKind::Intercity, Track::V1, 314.5, 0.0));
+        let train = train_at(TrainKind::Intercity, Track::V1, 314.5, 0.0);
         let ks2 = SignalState {
             aspect: Aspect::Ks2,
             zs1: false,
@@ -910,7 +933,7 @@ mod tests {
     #[test]
     fn com_06_a_signal_that_drops_to_hp0_too_late_brakes_the_train_at_2000_hz() {
         let line = line();
-        let train = Train::new(&spec(TrainKind::Intercity, Track::V1, 1_900.0, 160.0));
+        let train = train_at(TrainKind::Intercity, Track::V1, 1_900.0, 160.0);
         let train = Train {
             announced: Announcement::NotHp0,
             ..train
@@ -971,7 +994,7 @@ mod tests {
     #[test]
     fn pzb_08_with_zs1_the_train_passes_hp0_at_sight_speed() {
         let line = line();
-        let train = Train::new(&spec(TrainKind::Regional, Track::V1, 1_000.0, 100.0));
+        let train = train_at(TrainKind::Regional, Track::V1, 1_000.0, 100.0);
         let side = trackside(&line, &[(Track::V1, 1, hp0(true))]);
         let (train, step) = run(train, &line, &side, 90.0);
         assert!(train.head > 2_500.0, "{}", train.head);
@@ -995,7 +1018,7 @@ mod tests {
         let line = line();
         let train = Train {
             sight: Some(CantonId(1)),
-            ..Train::new(&spec(TrainKind::Regional, Track::V1, 2_600.0, 40.0))
+            ..train_at(TrainKind::Regional, Track::V1, 2_600.0, 40.0)
         };
         let params = DriverParams::default();
         let side = clear(&line);
@@ -1014,7 +1037,7 @@ mod tests {
         let line = line();
         let side = clear(&line);
         let params = DriverParams::default();
-        let train = Train::new(&spec(TrainKind::Alvia, Track::V1, 30_000.0, 100.0));
+        let train = train_at(TrainKind::Alvia, Track::V1, 30_000.0, 100.0);
         let stop = OrderMessage {
             seq: 7,
             order: Order::Stop,
@@ -1051,7 +1074,7 @@ mod tests {
     #[test]
     fn com_10_a_withdrawn_train_leaves_without_counting_its_axles() {
         let line = line();
-        let train = Train::new(&spec(TrainKind::Coal, Track::V2, 100_000.0, 50.0));
+        let train = train_at(TrainKind::Coal, Track::V2, 100_000.0, 50.0);
         let withdraw = OrderMessage {
             seq: 1,
             order: Order::Withdraw,
@@ -1083,13 +1106,50 @@ mod tests {
     }
 
     #[test]
+    fn trn_05_every_train_brakes_to_a_stop_at_the_terminus() {
+        let line = line();
+        let side = clear(&line);
+        let params = DriverParams::default();
+        TrainKind::ALL.into_iter().for_each(|kind| {
+            let spec = kind.spec();
+            let vmax = kmh(effective_vmax(&spec));
+            let start = train_at(kind, Track::V2, 5_000.0, vmax);
+            // La velocidad antes de cada iteración, hasta que llega.
+            let speeds: Vec<Mps> = std::iter::successors(Some(start), |train| {
+                (!train.finished).then(|| {
+                    let (next, _) = train.clone().tick(&line, &params, DT, &[], &side, None);
+                    next
+                })
+            })
+            .take(5_000)
+            .map(|train| train.v)
+            .collect();
+            let [.., before, arrived] = speeds[..] else {
+                panic!("{kind:?}: no avanza");
+            };
+            assert_eq!(arrived, 0.0, "{kind:?}");
+            assert!(kmh(before) < 2.0, "{kind:?}: llega a {} km/h", kmh(before));
+            // Con el freno de servicio, nunca el de urgencia.
+            let hardest = speeds[..speeds.len() - 1]
+                .windows(2)
+                .map(|w| (w[0] - w[1]) / DT)
+                .fold(0.0, f64::max);
+            assert!(
+                hardest <= spec.service_brake + 1e-9,
+                "{kind:?}: frena a {hardest} m/s²"
+            );
+        });
+    }
+
+    #[test]
     fn trn_05_arriving_closes_the_count_and_ends_the_train() {
         let line = line();
-        let train = Train::new(&spec(TrainKind::Regional, Track::V2, 1_000.0, 100.0));
+        let train = train_at(TrainKind::Regional, Track::V2, 1_000.0, 100.0);
         let (train, step) = run(train, &line, &clear(&line), 120.0);
         assert!(train.finished);
-        assert_eq!(train.head, 0.0);
+        assert_eq!((train.head, train.v), (0.0, 0.0));
         assert!(step.calls.contains(&Call::Arrived { station: "MPA" }));
+        assert_eq!(step.notes, ["RE 102 llega a MPA"]);
         let last: Vec<&AxlePulse> = step
             .pulses
             .iter()
@@ -1103,7 +1163,7 @@ mod tests {
     fn trn_08_the_train_marks_each_canton_it_enters() {
         let line = line();
         // Un regional por vía 2 desde el cantón 2 hasta Madrid.
-        let train = Train::new(&spec(TrainKind::Regional, Track::V2, 6_000.0, 100.0));
+        let train = train_at(TrainKind::Regional, Track::V2, 6_000.0, 100.0);
         assert_eq!(train.body().itinerary.visited(), [CantonId(2)]);
         let (train, _) = run(train, &line, &clear(&line), 60.0);
         assert_eq!(train.body().itinerary.visited(), [CantonId(2), CantonId(1)]);
@@ -1117,7 +1177,7 @@ mod tests {
     #[test]
     fn com_04_a_dark_line_stops_every_train() {
         let line = line();
-        let train = Train::new(&spec(TrainKind::Coal, Track::V1, 400.0, 0.0));
+        let train = train_at(TrainKind::Coal, Track::V1, 400.0, 0.0);
         let (train, _) = run(train, &line, &Trackside::dark(), 400.0);
         assert_eq!(train.v, 0.0);
         assert!(train.head < 2_500.0 - 35.0);
@@ -1188,7 +1248,7 @@ mod tests {
         let side = clear(&line);
         let params = DriverParams::default();
         // El apartadero de ARJ–VCA C01 es el cantón 19, de 48,7 a 51,2 km.
-        let train = Train::new(&spec(TrainKind::Regional, Track::V1, 44_000.0, 120.0));
+        let train = train_at(TrainKind::Regional, Track::V1, 44_000.0, 120.0);
         let take = order(1, Order::TakeSiding(CantonId(19)));
         let (train, _) = train.tick(&line, &params, DT, &[take], &side, None);
         assert_eq!(train.status, DrivingStatus::Siding);
@@ -1258,7 +1318,7 @@ mod tests {
                 },
             )],
         );
-        let train = Train::new(&spec(TrainKind::Regional, Track::V1, 44_000.0, 120.0));
+        let train = train_at(TrainKind::Regional, Track::V1, 44_000.0, 120.0);
         let take = order(1, Order::TakeSiding(CantonId(19)));
         let (train, _) = train.tick(&line, &params, DT, &[take], &side, None);
         let train = (0..3_000).fold(train, |train, _| {
@@ -1291,7 +1351,7 @@ mod tests {
     fn trn_10_a_siding_left_behind_is_ignored() {
         let line = line();
         let side = clear(&line);
-        let train = Train::new(&spec(TrainKind::Regional, Track::V1, 60_000.0, 100.0));
+        let train = train_at(TrainKind::Regional, Track::V1, 60_000.0, 100.0);
         let take = order(1, Order::TakeSiding(CantonId(19)));
         let (train, step) = train.tick(&line, &DriverParams::default(), DT, &[take], &side, None);
         assert_eq!(

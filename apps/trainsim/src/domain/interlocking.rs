@@ -25,7 +25,7 @@ use super::radio::Order;
 use super::rolling_stock::{Consist, Grade, TrainKind, consist};
 use super::signals::{Aspect, SignalState, Trackside};
 use super::train_id::{TrainNumber, label};
-use super::units::{Meters, Mps, format_km, mps};
+use super::units::{Meters, format_km};
 
 /// Distancia de la cabeza al extremo de la línea al expedir desde origen, sin contar la longitud
 /// del tren (TRN-02).
@@ -33,9 +33,6 @@ pub const ORIGIN_CLEARANCE: Meters = 5.0;
 
 /// Distancia de la cabeza a la entrada del cantón al insertar, sin contar la longitud (TRN-03).
 pub const INSERT_CLEARANCE: Meters = 20.0;
-
-/// Velocidad al expedir desde origen, en km/h (TRN-02).
-pub const DISPATCH_KMH: f64 = 60.0;
 
 /// Qué parte de un paso de ejes cuenta un pulso: el primer eje, o el resto cuando pasa la cola.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +127,6 @@ pub struct TrainSpec {
     pub track: Track,
     pub consist: Consist,
     pub head: Meters,
-    pub speed: Mps,
     /// El viaje planificado (TRN-08).
     pub itinerary: Itinerary,
 }
@@ -476,16 +472,13 @@ impl Interlocking {
         let consist = consist(kind, grade);
         let dir = track.direction();
         let placement = match canton {
-            None => Some((
-                self.line.origin(track) + dir * (consist.length + ORIGIN_CLEARANCE),
-                mps(DISPATCH_KMH),
-            )),
+            None => Some(self.line.origin(track) + dir * (consist.length + ORIGIN_CLEARANCE)),
             Some(c) => self.line.canton(c).map(|c| {
                 let entry = match track {
                     Track::V1 => c.start,
                     Track::V2 => c.end,
                 };
-                (entry + dir * (consist.length + INSERT_CLEARANCE), 0.0)
+                entry + dir * (consist.length + INSERT_CLEARANCE)
             }),
         };
         let name = kind.spec().name;
@@ -498,7 +491,7 @@ impl Interlocking {
                 ),
             ))
         };
-        let Some((head, speed)) = placement else {
+        let Some(head) = placement else {
             return (self, vec![held(String::from("el cantón no existe"))]);
         };
         let tail = head - dir * consist.length;
@@ -548,7 +541,6 @@ impl Interlocking {
             track,
             consist,
             head,
-            speed,
             itinerary: Itinerary::plan(&self.line, track, target, head),
         });
         (self, vec![spawn, Output::Log(LogEntry::info(now, text))])
@@ -1171,7 +1163,6 @@ mod tests {
             "longitud + 5 m: {}",
             spec.head
         );
-        assert!((spec.speed - mps(60.0)).abs() < 1e-9);
         assert_eq!(
             aspect(&il, Track::V1, 0),
             Aspect::Hp0,
@@ -1235,7 +1226,6 @@ mod tests {
             "{}",
             spec.head
         );
-        assert_eq!(spec.speed, 0.0);
         assert!(texts(&out)[0].starts_with("AV 102 insertado en MPA–ARJ C06, vía 2"));
         let (_, out) = insert(interlocking(), Track::V1, 999, TrainKind::Alvia);
         assert_eq!(

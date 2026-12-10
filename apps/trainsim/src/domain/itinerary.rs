@@ -93,9 +93,9 @@ impl Itinerary {
     }
 }
 
-/// Los segundos que tarda un tren a `v` en cubrir `distance` con la vía libre: acelera con su
-/// tracción hasta su velocidad máxima efectiva y la mantiene (TRN-09). `None` si no puede
-/// moverse.
+/// Los segundos que tarda un tren a `v` en cubrir `distance` y detenerse al final con la vía
+/// libre: acelera con su tracción hasta su velocidad máxima efectiva, la mantiene y frena con su
+/// deceleración de servicio (TRN-09). `None` si no puede moverse.
 pub fn free_running_seconds(
     spec: &TrainType,
     consist: &Consist,
@@ -106,11 +106,17 @@ pub fn free_running_seconds(
         return Some(0.0);
     }
     let vmax = effective_vmax(spec);
-    let start = (0.0, v.clamp(0.0, vmax), 0.0);
-    // (segundos, velocidad, recorrido) mientras acelera y no ha llegado.
+    let braking = |v: Mps| v * v / (2.0 * spec.service_brake);
+    let v = v.clamp(0.0, vmax);
+    // Ya está encima: solo le queda frenar hasta el final.
+    if braking(v) >= distance {
+        return Some(2.0 * distance / v);
+    }
+    let start = (0.0, v, 0.0);
+    // (segundos, velocidad, recorrido) mientras acelera y no tiene que frenar.
     let (seconds, speed, covered) = std::iter::successors(Some(start), |&(t, v, d)| {
         let faster = (v + acceleration(spec, consist, v) * ETA_STEP).min(vmax);
-        (d < distance && faster - v > NO_GAIN).then_some((
+        (d + braking(v) < distance && faster - v > NO_GAIN).then_some((
             t + ETA_STEP,
             faster,
             d + faster * ETA_STEP,
@@ -118,15 +124,16 @@ pub fn free_running_seconds(
     })
     .last()
     .unwrap_or(start);
-    // Lo que falta a velocidad constante; negativo si el último paso se ha pasado.
-    (speed > 0.0).then(|| seconds + (distance - covered) / speed)
+    // Lo que falta a velocidad constante (negativo si el último paso se ha pasado) y la frenada.
+    (speed > 0.0).then(|| {
+        seconds + (distance - covered - braking(speed)) / speed + speed / spec.service_brake
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::rolling_stock::{Grade, TrainKind, consist};
-    use crate::domain::units::mps;
     use crate::fixtures::line;
 
     fn ids(range: impl Iterator<Item = usize>) -> Vec<CantonId> {
@@ -188,22 +195,34 @@ mod tests {
     }
 
     #[test]
-    fn trn_09_the_free_running_time_includes_the_acceleration() {
+    fn trn_09_the_free_running_time_includes_the_acceleration_and_the_braking() {
         let spec = TrainKind::Intercity.spec();
         let consist = consist(TrainKind::Intercity, Grade::default());
         let vmax = effective_vmax(&spec);
-        let time = |v, distance| free_running_seconds(&spec, &consist, v, distance);
-        // A la velocidad máxima, distancia entre velocidad.
-        assert_eq!(time(vmax, 10.0 * vmax), Some(10.0));
-        assert_eq!(time(0.0, 0.0), Some(0.0));
-        // Parado, tarda más que a velocidad máxima y lo que pide su tracción hasta 160 km/h
-        // (2 min 06 s) cuenta como acelerando.
-        let standing = time(0.0, 100_000.0).expect("puede moverse");
-        let cruising = 100_000.0 / vmax;
-        assert!(standing > cruising + 30.0, "{standing} {cruising}");
-        assert!(standing < cruising + 126.0, "{standing} {cruising}");
-        // Una distancia que se cubre sin llegar a la máxima.
-        let short = time(mps(60.0), 200.0).expect("puede moverse");
-        assert!(short > 200.0 / vmax && short < 200.0 / mps(60.0), "{short}");
+        let b = spec.service_brake;
+        let time = |v, distance| {
+            free_running_seconds(&spec, &consist, v, distance).expect("puede moverse")
+        };
+        // A la velocidad máxima, distancia entre velocidad y la mitad de lo que dura la frenada.
+        let far = time(vmax, 100.0 * vmax);
+        assert!((far - (100.0 + vmax / (2.0 * b))).abs() < 1e-9, "{far}");
+        assert_eq!(time(0.0, 0.0), 0.0);
+        // Ya dentro de la distancia de frenado, frena de forma uniforme hasta el final.
+        assert_eq!(time(vmax, 10.0 * vmax), 20.0);
+        // Parado, tarda además lo que pide su tracción hasta 160 km/h (2 min 06 s).
+        let standing = time(0.0, 100_000.0);
+        assert!(
+            standing > far - 100.0 + 100_000.0 / vmax + 30.0,
+            "{standing}"
+        );
+        assert!(
+            standing < 100_000.0 / vmax + vmax / (2.0 * b) + 126.0,
+            "{standing}"
+        );
+        // Un trayecto en el que no llega a la máxima: más que ir siempre a ella y que
+        // acelerar y frenar a `b`, que es más de lo que da la tracción.
+        let short = time(0.0, 1_000.0);
+        let ideal = 2.0 * (1_000.0 / b).sqrt();
+        assert!(short > ideal && short < 1.2 * ideal, "{short} {ideal}");
     }
 }

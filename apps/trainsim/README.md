@@ -64,8 +64,9 @@ clap sale con 2.
 - **Indicadores**: trenes en la línea, cantones ocupados, señales en Hp 0, bloqueos y órdenes de radio
   sin confirmar.
 - **Mando**: el tipo de tren, expedir por vía 1 (sentido Sevilla) o vía 2 (sentido Madrid) desde la
-  estación de origen, la pendiente determinante (cambia la composición de los mercancías), el tráfico
-  automático y su intervalo, y la capa de simulador.
+  estación de origen (el tren arranca parado y frena hasta detenerse en la estación final), la
+  pendiente determinante (cambia la composición de los mercancías), el tráfico automático y su
+  intervalo, y la capa de simulador.
 - **Cuadro de vías**: una fila por tramo, Madrid arriba, con el código y el PK de cada estación a los
   lados. Cada bloque es un grupo de cantones, con la vía 2 arriba y la vía 1 abajo. Gris es libre, rojo
   ocupado, cian ocupado por el tren seleccionado y el borde naranja discontinuo, bloqueado. Hay un
@@ -148,5 +149,5 @@ curl localhost:8080/trains/101
 | `visited`, `pending` | Los cantones visitados y por visitar, en orden de marcha. |
 | `eta`, `eta_s` | Hora estimada de llegada (UTC) y segundos simulados que faltan desde `time`. |
 
-La ETA supone la vía libre desde ese instante: no cuenta señales, otros trenes ni órdenes de parada,
-así que un tren detenido muestra la que tendría si arrancara ya.
+La ETA supone la vía libre desde ese instante e incluye la frenada final. No cuenta señales, otros
+trenes ni órdenes de parada, así que un tren detenido muestra la que tendría si arrancara ya.
