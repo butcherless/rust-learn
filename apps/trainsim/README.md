@@ -71,7 +71,8 @@ clap sale con 2.
   los lados. Tiene cuatro carriles: la vía 2 (←, sentido Madrid) sobre la vía 1 (→, sentido
   Sevilla), y por fuera sus apartaderos.
   - Cada **tren** va dentro de su carril: una flecha del color de su tipo con la etiqueta «tren ·
-    km/h» detrás (delante si detrás no cabe). Al pulsarlo se selecciona. Se ve atenuado si no llega
+    km/h» detrás (delante si detrás no cabe). Toca los mismos cantones que el tren, así que su
+    posición dentro del cantón es aproximada. Al pulsarlo se selecciona. Se ve atenuado si no llega
     su posición desde hace más de 3 s.
   - Un cantón **ocupado** tiene el fondo rojo, cian si lo ocupa el tren seleccionado, y un borde
     naranja discontinuo si está bloqueado.

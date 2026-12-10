@@ -11,7 +11,7 @@
 <style>
   :root {
     --bg: #0e1116; --panel: #161b22; --line: #2b3240; --text: #d7dde6; --muted: #8b95a5;
-    --rail: #6b7585; --occupied: #c0392b; --selected: #22d3ee; --blocked: #f39c12; --hp0: #e74c3c; --ks2: #f1c40f;
+    --rail: #6b7585; --occupied: #ff1f35; --selected: #22d3ee; --blocked: #f39c12; --hp0: #e74c3c; --ks2: #f1c40f;
     --ks1: #2ecc71; --zs1: #f5f5f5; --info: #8b95a5; --warning: #f39c12; --error: #e74c3c;
     --accent: #4aa3ff;
   }
@@ -41,8 +41,8 @@
   .board .name { fill: var(--muted); font-size: 10px; }
   .board .group.selected .name { fill: var(--accent); }
   .board .rail { stroke: var(--rail); stroke-width: 1.5; }
-  .board .canton { opacity: .38; }
-  .board .canton.occupied { fill: var(--occupied); }
+  .board .canton { opacity: .38; shape-rendering: crispEdges; }
+  .board .canton.occupied { fill: var(--occupied); opacity: .55; }
   .board .canton.picked { fill: var(--selected); }
   .board .blocked { fill: none; stroke: var(--blocked); stroke-width: 2; stroke-dasharray: 5 3; }
   .board .sig { stroke: #000; }
@@ -220,7 +220,7 @@ function paintHeader(p) {
 
 // Las medidas del cuadro, en píxeles. El tren y el apartadero tienen un tamaño fijo, mayor que a
 // escala (IMP-17).
-const BOARD = { left: 62, gap: 6, height: 160, minWidth: 900, train: 38, siding: 168 };
+const BOARD = { left: 62, height: 160, minWidth: 900, train: 38, siding: 168 };
 // Cada carril: sentido de la marcha, borde superior, su borde exterior (el de la derecha de la
 // marcha) y la altura de sus señales, sus trenes, su apartadero y el borde de este.
 const LANES = {
@@ -234,14 +234,14 @@ const title = (text) => `<title>${esc(text)}</title>`;
 const rect = (cls, x, y, w, h) => `<rect class="${cls}" x="${x}" y="${y}" width="${Math.max(w, 0)}" height="${h}"/>`;
 const rail = (x1, y1, x2, y2) => `<line class="rail" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
 
-// La posición horizontal de cada grupo, de ancho proporcional a su longitud.
+// La posición horizontal de cada grupo, de ancho proporcional a su longitud y sin separación: la
+// vía es continua.
 function layout(groups, width) {
   const total = groups.reduce((sum, g) => sum + g.end - g.start, 0);
-  const usable = width - BOARD.gap * (groups.length - 1);
   return groups.reduce((boxes, g) => {
     const last = boxes[boxes.length - 1];
-    const x = last ? last.x + last.w + BOARD.gap : BOARD.left;
-    return [...boxes, { x, w: usable * (g.end - g.start) / total }];
+    const x = last ? last.x + last.w : BOARD.left;
+    return [...boxes, { x, w: width * (g.end - g.start) / total }];
   }, []);
 }
 
@@ -252,7 +252,7 @@ function track(cell, number, box, mine) {
     const x = at(box, c.offset);
     const w = box.w * c.width / 100;
     const state = mine && c.labels.includes(mine) ? "picked" : c.occupied ? "occupied" : null;
-    return (state ? rect(`canton ${state}`, x + 1, lane.top + 1, w - 2, 30) : "")
+    return (state ? rect(`canton ${state}`, x, lane.top + 1, w, 30) : "")
       + (c.blocked ? rect("blocked", x + 2, lane.top + 3, w - 4, 26) : "")
       + rail(x + w, lane.outer - 3, x + w, lane.outer + 3);
   }).join("");
@@ -280,24 +280,29 @@ function siding(s, number, box) {
     <polygon class="loop ${s.aspect || "off"}" points="${x - 6},${y - 5} ${x + 6},${y - 5} ${x},${y + 6}"/></g>`;
 }
 
-// Un tren dentro de su carril o de su apartadero: una flecha con la cabeza en su posición y la
-// etiqueta detrás; delante si detrás no cabe.
+// Un tren dentro de su carril o de su apartadero: una flecha con la etiqueta detrás; delante si
+// detrás no cabe. La flecha toca los mismos cantones que el tren (IMP-17): cabalga sobre la junta
+// mientras entra en uno y, ya entero, lo recorre de un extremo a otro.
 function train(t, row, boxes, width) {
   const lane = LANES[t.track];
   const box = boxes[t.sim.group];
-  const aside = t.sim.aside ? row.groups[t.sim.group].tracks[t.track - 1].siding : null;
-  const length = BOARD.train;
-  // La flecha entera queda dentro del tramo, aunque la cabeza acabe de salir de una estación.
+  const cell = row.groups[t.sim.group].tracks[t.track - 1];
+  const aside = t.sim.aside ? cell.siding : null;
+  const canton = cell.cantons.find((c) => c.id === t.sim.canton);
+  const room = box.w * canton.width / 100;
+  const length = Math.min(BOARD.train, room);
+  const entry = at(box, lane.dir === 1 ? canton.offset : canton.offset + canton.width);
+  const inside = entry + lane.dir * (length * t.sim.entered + (room - length) * t.sim.advanced);
+  // La flecha entera queda dentro del tramo, aunque la cola siga en el de antes.
   const onTrack = lane.dir === 1
-    ? Math.max(at(box, t.sim.offset), BOARD.left + length)
-    : Math.min(at(box, t.sim.offset), BOARD.left + width - length);
+    ? Math.max(inside, BOARD.left + length)
+    : Math.min(inside, BOARD.left + width - length);
   const head = aside ? at(box, aside.start) + lane.dir * (BOARD.siding - 18) : onTrack;
   const y = aside ? lane.siding : lane.train;
   const tail = head - lane.dir * length;
   const nose = head - lane.dir * 9;
   const caption = `${t.label} · ${t.sim.kmh}`;
-  const room = lane.dir === 1 ? tail - BOARD.left : BOARD.left + width - tail;
-  const behind = room > 20 + 7 * caption.length;
+  const behind = (lane.dir === 1 ? tail - BOARD.left : BOARD.left + width - tail) > 20 + 7 * caption.length;
   const from = behind ? tail : head;
   const out = behind ? -lane.dir : lane.dir;
   const cls = ["train", `k-${t.kind}`, t.number === picked ? "picked" : "", t.sim.stale ? "stale" : ""].join(" ");

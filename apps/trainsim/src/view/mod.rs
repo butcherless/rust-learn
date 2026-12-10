@@ -1,9 +1,9 @@
 //! El panel del puesto de mando (especificación, d; IMP-11): todo lo que se ve, calculado en
 //! Rust para que el JavaScript solo pinte. [`panel`] lo construye con lo que publica cada actor:
 //! lo que el CTC sabe (cantones, señales, describidor) y la capa de simulador (posición,
-//! velocidad, PZB y estado), que el cuadro de vías integra (IMP-17). Las posiciones van en % de
-//! su grupo. Las tablas de la línea y del material están en [`tables`] y el detalle de cada
-//! viaje, en [`trips()`].
+//! velocidad, PZB y estado), que el cuadro de vías integra (IMP-17). Las posiciones de la vía van
+//! en % de su grupo, y la de cada tren, relativa a su cantón. Las tablas de la línea y del
+//! material están en [`tables`] y el detalle de cada viaje, en [`trips()`].
 
 mod tables;
 mod trips;
@@ -188,8 +188,13 @@ pub struct TrainSim {
     pub aside: bool,
     /// El grupo de su fila donde está la cabeza.
     pub group: usize,
-    /// Dónde está la cabeza en ese grupo, en % de su longitud desde el PK más bajo.
-    pub offset: f64,
+    /// El cantón de la cabeza.
+    pub canton: usize,
+    /// Qué parte del tren ha entrado en ese cantón, de 0 a 1: menos de 1 mientras la cola sigue en
+    /// el anterior (IMP-17).
+    pub entered: f64,
+    /// Con el tren entero dentro, cuánto ha avanzado de lo que puede avanzar en él, de 0 a 1.
+    pub advanced: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -491,19 +496,40 @@ fn rows(line: &Line, ctc: &CtcState, labels: &BTreeMap<u32, String>) -> Vec<Row>
         .collect()
 }
 
-/// El grupo de la fila `row` que contiene `position` y dónde cae en él, en %.
-fn group_position(line: &Line, row: usize, position: f64) -> (usize, f64) {
-    let spans = line.sections().get(row).into_iter().flat_map(|section| {
-        section.groups.iter().filter_map(|range| {
-            let first = line.cantons().get(range.start)?;
-            let last = line.cantons().get(range.end.checked_sub(1)?)?;
-            Some((first.start, last.end))
-        })
-    });
-    spans
-        .enumerate()
-        .find(|&(_, (_, end))| position <= end)
-        .map_or((0, 0.0), |(g, span)| (g, percent(position, span)))
+/// Dónde se dibuja un tren (IMP-17).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Placement {
+    row: usize,
+    group: usize,
+    canton: usize,
+    entered: f64,
+    advanced: f64,
+}
+
+/// El sitio de un tren con la cabeza en `head` y la cola en `tail`: el cantón de la cabeza,
+/// cuánto de su longitud ha entrado en él y cuánto ha avanzado una vez dentro entero.
+fn placement(line: &Line, track: Track, head: f64, tail: f64) -> Placement {
+    let Some(canton) = line.canton_at(track, head).and_then(|c| line.canton(c)) else {
+        return Placement::default();
+    };
+    let group = line
+        .sections()
+        .get(canton.section)
+        .and_then(|s| s.groups.iter().position(|g| g.contains(&canton.id.0)))
+        .unwrap_or_default();
+    let inside = match track {
+        Track::V1 => head - canton.start,
+        Track::V2 => canton.end - head,
+    };
+    let train = (head - tail).abs();
+    let room = canton.end - canton.start - train;
+    Placement {
+        row: canton.section,
+        group,
+        canton: canton.id.0,
+        entered: (inside / train).clamp(0.0, 1.0),
+        advanced: ((inside - train) / room).clamp(0.0, 1.0),
+    }
 }
 
 fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<TrainRow> {
@@ -513,24 +539,22 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
             let record = &t.record;
             let sim = world.body(record.number).map(|(body, at)| {
                 let age = now.duration_since(at).as_secs_f64().max(0.0);
-                let row = line
-                    .canton_at(body.track, body.head)
-                    .and_then(|c| line.canton(c))
-                    .map_or(0, |c| c.section);
-                let (group, offset) = group_position(line, row, body.head);
+                let place = placement(line, body.track, body.head, body.tail);
                 TrainSim {
                     head: body.head,
                     tail: body.tail,
                     pk: format_km(body.head),
-                    row,
+                    row: place.row,
                     kmh: kmh(body.v).round(),
                     pzb: body.pzb.clone(),
                     status: body.status.text(body.v == 0.0),
                     age: (age * 10.0).round() / 10.0,
                     stale: age > STALE_S,
                     aside: body.aside,
-                    group,
-                    offset,
+                    group: place.group,
+                    canton: place.canton,
+                    entered: place.entered,
+                    advanced: place.advanced,
                 }
             });
             TrainRow {
@@ -808,13 +832,15 @@ mod tests {
         assert_eq!(train.mass, "604 t");
         let sim_layer = train.sim.as_ref().expect("hay instrumentación");
         assert_eq!(sim_layer.row, 0);
-        // La cabeza, a la longitud del tren y 20 m dentro de C03, que empieza a 5 km, se ha
-        // movido menos de 1 m en el primer segundo.
-        assert_eq!(sim_layer.group, 0);
+        // Entero dentro de C03, a 20 m de su entrada y con menos de 1 m más en el primer segundo.
+        assert_eq!(
+            (sim_layer.group, sim_layer.canton, sim_layer.entered),
+            (0, 2, 1.0)
+        );
         assert!(
-            (sim_layer.offset - 5_329.5 / 10_000.0 * 100.0).abs() < 0.01,
+            (sim_layer.advanced - 20.0 / (2_500.0 - 309.5)).abs() < 0.001,
             "{}",
-            sim_layer.offset
+            sim_layer.advanced
         );
         assert!(!sim_layer.stale);
         assert_eq!(
@@ -858,21 +884,31 @@ mod tests {
     }
 
     #[test]
-    fn imp_17_a_train_is_placed_in_the_group_of_its_head() {
+    fn imp_17_a_train_straddles_the_junction_until_its_tail_has_crossed_it() {
         let line = shared_line();
-        // El primer tramo: cuatro grupos de 10 km y uno de 8,7 km.
+        // Un tren de 500 m en los cantones de 2,5 km del primer tramo, de cuatro en cuatro.
+        let at = |row, group, canton, entered, advanced| Placement {
+            row,
+            group,
+            canton,
+            entered,
+            advanced,
+        };
         [
-            (0.0, (0, 0.0)),
-            (2_500.0, (0, 25.0)),
-            (10_000.0, (0, 100.0)),
-            (15_000.0, (1, 50.0)),
-            (48_700.0, (4, 100.0)),
+            ("acaba de asomar", Track::V1, 5_000.0, at(0, 0, 2, 0.0, 0.0)),
+            ("medio tren", Track::V1, 5_250.0, at(0, 0, 2, 0.5, 0.0)),
+            ("la cola cruza", Track::V1, 5_500.0, at(0, 0, 2, 1.0, 0.0)),
+            ("a medio camino", Track::V1, 6_500.0, at(0, 0, 2, 1.0, 0.5)),
+            ("otro grupo", Track::V1, 11_500.0, at(0, 1, 4, 1.0, 0.5)),
+            ("vía 2", Track::V2, 7_250.0, at(0, 0, 2, 0.5, 0.0)),
+            ("vía 2, dentro", Track::V2, 6_000.0, at(0, 0, 2, 1.0, 0.5)),
+            ("fuera de la línea", Track::V1, -1.0, Placement::default()),
         ]
         .into_iter()
-        .for_each(|(position, expected)| {
-            assert_eq!(group_position(&line, 0, position), expected, "{position}");
+        .for_each(|(case, track, head, expected)| {
+            let tail = head - track.direction() * 500.0;
+            assert_eq!(placement(&line, track, head, tail), expected, "{case}");
         });
-        assert_eq!(group_position(&line, 99, 0.0), (0, 0.0), "sin tramo");
     }
 
     #[test]

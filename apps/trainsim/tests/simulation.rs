@@ -99,6 +99,40 @@ fn trn_09_on_a_clear_line_the_eta_matches_the_arrival() {
     });
 }
 
+#[test]
+fn com_02_the_occupied_cantons_are_those_between_the_head_and_the_tail() {
+    let line = short_line();
+    // El mercancías más largo por una vía y el tren más corto por la otra.
+    let start = dispatch(
+        sim(Arc::clone(&line), Options::default()),
+        TrainKind::Containers,
+    )
+    .operator(OperatorCommand::Dispatch {
+        track: Track::V2,
+        kind: TrainKind::Regional,
+    });
+    (0..3_000).fold(start, |sim, second| {
+        let ctc = sim.ctc();
+        Track::ALL.into_iter().for_each(|track| {
+            let under: Vec<usize> = line
+                .cantons()
+                .iter()
+                .filter(|c| {
+                    sim.trains()
+                        .filter(|t| t.track == track)
+                        .any(|t| c.start < t.head.max(t.tail()) && c.end > t.head.min(t.tail()))
+                })
+                .map(|c| c.id.0)
+                .collect();
+            let occupied: Vec<usize> = (0..line.cantons().len())
+                .filter(|&c| ctc.tracks[track.index()].occupied[c])
+                .collect();
+            assert_eq!(occupied, under, "{track:?} a los {second} s");
+        });
+        sim.run(1.0)
+    });
+}
+
 const SLOW: TrainNumber = TrainNumber(101);
 const FAST: TrainNumber = TrainNumber(103);
 
