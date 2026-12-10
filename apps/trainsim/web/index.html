@@ -35,7 +35,7 @@
   label { display: inline-flex; gap: 6px; align-items: center; }
   /* El cuadro de vías (especificación, IMP-17): un dibujo SVG por tramo, Madrid arriba. */
   .board { overflow-x: auto; }
-  .board svg { display: block; margin-bottom: 10px; font-size: 11px; fill: var(--text); }
+  .board svg { display: block; margin-bottom: 2px; font-size: 11px; fill: var(--text); }
   .board .group { cursor: pointer; }
   .board .hit { fill: transparent; }
   .board .name { fill: var(--muted); font-size: 10px; }
@@ -220,12 +220,12 @@ function paintHeader(p) {
 
 // Las medidas del cuadro, en píxeles. El tren y el apartadero tienen un tamaño fijo, mayor que a
 // escala (IMP-17).
-const BOARD = { left: 62, height: 160, minWidth: 900, train: 38, siding: 168 };
+const BOARD = { left: 62, height: 110, lane: 26, minWidth: 900, train: 38, siding: 168 };
 // Cada carril: sentido de la marcha, borde superior, su borde exterior (el de la derecha de la
 // marcha) y la altura de sus señales, sus trenes, su apartadero y el borde de este.
 const LANES = {
-  1: { dir: 1, top: 90, outer: 122, signal: 114, train: 103, siding: 137, far: 152 },
-  2: { dir: -1, top: 58, outer: 58, signal: 66, train: 77, siding: 43, far: 30 },
+  1: { dir: 1, top: 60, outer: 86, signal: 79, train: 68, siding: 96, far: 106 },
+  2: { dir: -1, top: 34, outer: 34, signal: 41, train: 52, siding: 24, far: 14 },
 };
 
 // Dónde cae en la pantalla un % de un grupo.
@@ -252,11 +252,11 @@ function track(cell, number, box, mine) {
     const x = at(box, c.offset);
     const w = box.w * c.width / 100;
     const state = mine && c.labels.includes(mine) ? "picked" : c.occupied ? "occupied" : null;
-    return (state ? rect(`canton ${state}`, x, lane.top + 1, w, 30) : "")
-      + (c.blocked ? rect("blocked", x + 2, lane.top + 3, w - 4, 26) : "")
+    return (state ? rect(`canton ${state}`, x, lane.top + 1, w, BOARD.lane - 2) : "")
+      + (c.blocked ? rect("blocked", x + 2, lane.top + 2, w - 4, BOARD.lane - 4) : "")
       + rail(x + w, lane.outer - 3, x + w, lane.outer + 3);
   }).join("");
-  const rails = [lane.top, lane.top + 32].map((y) => rail(box.x, y, box.x + box.w, y)).join("");
+  const rails = [lane.top, lane.top + BOARD.lane].map((y) => rail(box.x, y, box.x + box.w, y)).join("");
   // Cada señal, antes del final de su cantón y a la derecha del sentido de la marcha.
   const signals = [...cell.marks, cell.signal].filter(Boolean).map((m) => {
     const r = m === cell.signal ? 5.5 : 3.5;
@@ -264,7 +264,7 @@ function track(cell, number, box, mine) {
     const zs1 = m.zs1 ? `<text class="zs1" x="${x - lane.dir * (r + 9)}" y="${lane.signal + 4}">∴</text>` : "";
     return `<circle class="sig ${m.aspect}" cx="${x}" cy="${lane.signal}" r="${r}">${title(m.text)}</circle>${zs1}`;
   }).join("");
-  return `<g>${title(cell.tooltip)}${rect("hit", box.x, lane.top, box.w, 32)}${cantons}${rails}${signals}</g>`;
+  return `<g>${title(cell.tooltip)}${rect("hit", box.x, lane.top, box.w, BOARD.lane)}${cantons}${rails}${signals}</g>`;
 }
 
 // Un apartadero, por fuera de su vía, con su señal triangular al final.
@@ -274,7 +274,7 @@ function siding(s, number, box) {
   const entry = at(box, s.start);
   const end = entry + lane.dir * BOARD.siding;
   const x = end - lane.dir * 6;
-  const y = lane.siding + lane.dir * 4;
+  const y = lane.siding + lane.dir * 3;
   return `<g>${title(s.text)}
     <path class="siding" d="M ${entry} ${lane.outer} L ${entry + lane.dir * 12} ${lane.far} H ${end} L ${end + lane.dir * 12} ${lane.outer}"/>
     <polygon class="loop ${s.aspect || "off"}" points="${x - 6},${y - 5} ${x + 6},${y - 5} ${x},${y + 6}"/></g>`;
@@ -313,8 +313,9 @@ function train(t, row, boxes, width) {
 }
 
 function station(s, x) {
-  return `<g class="station">${title(s.name)}<rect x="${x}" y="58" width="50" height="64" rx="3"/>
-    <text x="${x + 25}" y="87">${esc(s.code)}</text><text class="pk" x="${x + 25}" y="103">${esc(s.pk)}</text></g>`;
+  const top = LANES[2].top;
+  return `<g class="station">${title(s.name)}<rect x="${x}" y="${top}" width="50" height="${2 * BOARD.lane}" rx="3"/>
+    <text x="${x + 25}" y="${top + 23}">${esc(s.code)}</text><text class="pk" x="${x + 25}" y="${top + 39}">${esc(s.pk)}</text></g>`;
 }
 
 function paintRows(p) {
@@ -329,7 +330,7 @@ function paintRows(p) {
       // La vía 2 arriba y la vía 1 abajo.
       const tracks = [2, 1].map((n) => track(g.tracks[n - 1], n, box, mine) + siding(g.tracks[n - 1].siding, n, box)).join("");
       return `<g class="group${sel}" data-row="${r}" data-group="${k}">
-        <g>${title(`${g.name} · ${g.cantons} cantones · ${g.length} km`)}${rect("hit", box.x, 0, box.w, 20)}<text class="name" x="${box.x + 2}" y="11">${esc(g.name)}</text></g>${tracks}</g>`;
+        <g>${title(`${g.name} · ${g.cantons} cantones · ${g.length} km`)}${rect("hit", box.x, 0, box.w, 12)}<text class="name" x="${box.x + 2}" y="9">${esc(g.name)}</text></g>${tracks}</g>`;
     }).join("");
     const trains = p.trains.filter((t) => t.sim && t.sim.row === r).map((t) => train(t, row, boxes, width)).join("");
     return `<svg width="${total}" height="${BOARD.height}">${groups}${trains}${station(row.from, 4)}${station(row.to, total - 54)}</svg>`;
