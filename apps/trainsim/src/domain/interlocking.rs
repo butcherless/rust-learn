@@ -793,8 +793,20 @@ impl Interlocking {
                 (self, vec![Output::Log(LogEntry::info(now, text))])
             }
             SidingStage::Assigned => {
-                self.sidings.remove(&number);
-                let text = format!("{label} ya no se aparta en {place}");
+                // Con el desvío ya tomado, sigue por él hasta el cantón siguiente (TRN-11).
+                let text = if self.head_canton(record.track, number) == Some(siding.canton) {
+                    self.sidings.insert(
+                        number,
+                        Siding {
+                            stage: SidingStage::Departing,
+                            ..siding
+                        },
+                    );
+                    format!("{label} ya no se detiene en el apartadero de {place}")
+                } else {
+                    self.sidings.remove(&number);
+                    format!("{label} ya no se aparta en {place}")
+                };
                 (
                     self,
                     vec![
@@ -1695,6 +1707,21 @@ mod tests {
         );
         assert!(il.ctc().trains.is_empty());
         assert!(il.ctc().tracks[0].occupied.iter().all(|&o| !o));
+    }
+
+    #[test]
+    fn trn_11_resuming_past_the_switch_keeps_the_siding_until_the_train_leaves_it() {
+        let (il, out) = command(arrived_at_siding(), Command::LeaveSiding { number: FIRST });
+        assert_eq!(radios(&out).len(), 1);
+        assert_eq!(
+            siding_of(&il, 101).map(|s| s.stage),
+            Some(SidingStage::Departing)
+        );
+        // Sus ejes siguen contados junto al apartadero y la parada que avisó de llegada no vale.
+        let (il, _) = command(il, Command::OccupySiding { number: FIRST });
+        assert!(occupied(&il, 19));
+        let il = pulse(il, Track::V1, 20, 1, Passage::First);
+        assert_eq!(siding_of(&il, 101), None);
     }
 
     #[test]
