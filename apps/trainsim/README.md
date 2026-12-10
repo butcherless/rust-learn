@@ -72,8 +72,9 @@ clap sale con 2.
   Sevilla), y por fuera sus apartaderos.
   - Cada **tren** va dentro de su carril: una flecha del color de su tipo con su velocidad en km/h
     dentro, y detrás su nombre (delante si detrás no cabe). La punta marca por dónde va. La flecha
-    está a escala, pero nunca es más corta que el número. Al pulsarlo se selecciona. Se ve
-    atenuado si no llega su posición desde hace más de 3 s.
+    está a escala, pero nunca es más corta que el número. Al pasar de un dibujo al siguiente, la
+    cola se sigue viendo al final del anterior hasta que sale de él. Al pulsarlo se selecciona. Se
+    ve atenuado si no llega su posición desde hace más de 3 s.
   - Un cantón **ocupado** tiene el fondo rojo, cian si lo ocupa el tren seleccionado, y un borde
     naranja discontinuo si está bloqueado. Sigue ocupado, con su señal en Hp 0 y la anterior en
     Ks 2, hasta que la flecha sale del todo de él, algo después de que el enclavamiento lo dé por
