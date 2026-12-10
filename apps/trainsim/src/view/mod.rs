@@ -729,7 +729,7 @@ mod tests {
                 groups: String::from("4 + 4 + 4 + 4 + 3"),
             }
         );
-        assert_eq!(p.types[0].to_vmax, "2 min 06 s");
+        assert_eq!(p.types[0].to_vmax, "2 min 25 s");
         assert_eq!(p.types[5].start, "0,11");
         assert_eq!(
             p.loads

@@ -295,7 +295,7 @@ pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;paddin
   <ul>
     <li><b>Deceleración:</b> servicio <i>b</i>; urgencia <i>e</i> con Zwangsbremsung o si la velocidad supera el objetivo en más de 10 km/h (frenada rápida ante una señal que cae a Hp 0 muy cerca).</li>
     <li><b>Integración:</b> <code>v ← min(obj, v + a(v)·dt)</code> o <code>v ← max(obj, v − dec·dt)</code>; si objetivo y <i>v</i> &lt; 0,3 m/s, <code>v ← 0</code>; <code>cabeza ← cabeza + sentido·v·dt</code>.</li>
-    <li><b>Tracción de viajeros:</b> <code>a(v) = a₀ · min(1, v<sub>b</sub>/v)</code>.</li>
+    <li><b>Tracción de viajeros:</b> <code>F(v) = min(F₀, P / v)</code>; <code>a = (F(v) − R(v)) / m*</code>, con la resistencia al avance (rodadura y aire) <code>R(v) = A + B·v/100 + C·(v/100)²</code> en kN (v en km/h) y la masa con las masas rotativas <i>m*</i>; nunca negativa. Los valores de cada tipo, en «Tipos de tren».</li>
     <li><b>Tracción de mercancías:</b> <code>F(v) = min(320 kN, 5.600 kW / v)</code>; <code>a = F/(m·1,06) − r(v)·g/1000</code>, con <code>r(v) = 1,6 + 0,0002·v²</code> N/kN (v en km/h); nunca negativa.</li>
   </ul>
 
@@ -546,7 +546,7 @@ pub async fn train_actor(
     <tbody>
       <tr><td>Geometría: 228 cantones por vía, último entre 1,25 y 3,75 km, grupos (GEO-02, GEO-03)</td><td>Cálculo de la especificación, comprobado en los tests con la tabla de tramos.</td></tr>
       <tr><td>Valores de la PZB (PZB-01 a PZB-09)</td><td>Ril 483 de DB InfraGO y las demás fuentes de abajo.</td></tr>
-      <tr><td>Carga remolcada y vagones (TRN-04), tracción</td><td>Fórmulas de la especificación; los tests reproducen 2836 t y 2303 t en 5 ‰, 25 / 36 / 25 / 26 vagones y 2 min 06 s de un IC hasta 160 km/h.</td></tr>
+      <tr><td>Carga remolcada y vagones (TRN-04), tracción</td><td>Fórmulas de la especificación; los tests reproducen 2836 t y 2303 t en 5 ‰, 25 / 36 / 25 / 26 vagones y 2 min 25 s de un IC hasta 160 km/h. Los valores de tracción y frenado de cada tipo, en las fuentes de material rodante.</td></tr>
       <tr><td>Aspectos Ks (SEN-02) y el anuncio de COM-05</td><td>En el sistema Ks, Ks 2 anuncia parada y Ks 1 que la siguiente no está en Hp 0. Conducir tras un Ks 1 como ante un Ks 2 hasta ver la señal es una precaución del simulador que no es práctica real; con 1000 m de visibilidad no tiene efecto, porque ningún tipo necesita más de 843 m para llegar a <i>v<sub>m</sub></i>. El anuncio de la señal de salida en origen (COM-05) es una decisión del simulador, que no modela esa señal: sin él, el tren frenaría al salir ante una señal que aún no ve.</td></tr>
       <tr><td>Acuse por repetición de las órdenes (COM-08)</td><td>Práctica de DB: el Fdl dicta el Befehl y el maquinista lo repite (Ril 408; presentación «Digitaler Befehl» de DB InfraGO).</td></tr>
       <tr><td>Visibilidad de las señales, 1000 m (COM-05)</td><td>Decisión del simulador. La Ril 819.02 fija la visibilidad de las señales, pero no se ha encontrado la cifra en una fuente pública.</td></tr>
@@ -575,18 +575,29 @@ pub async fn train_actor(
 
   <h3>Tipos de tren</h3>
   <div class="scroll"><table>
-    <thead><tr><th>Tipo</th><th>Prefijo</th><th>Composición</th><th class="n">Longitud</th><th class="n">Masa</th><th class="n">vmáx</th><th>Zugart</th><th class="n">a₀ / v<sub>b</sub></th><th class="n">b</th><th class="n">e</th></tr></thead>
+    <thead><tr><th>Tipo</th><th>Prefijo</th><th>Composición</th><th class="n">Longitud</th><th class="n">Masa</th><th class="n">vmáx</th><th>Zugart</th><th>Tracción</th><th class="n">b</th><th class="n">e</th></tr></thead>
     <tbody>
-      <tr><td>Intercity</td><td>IC</td><td>BR 101 (19,10 m) + 11 coches de 26,40 m</td><td class="n">309,5 m</td><td class="n">604 t</td><td class="n">200 → 160</td><td>O</td><td class="n">0,45 / 77</td><td class="n">0,5</td><td class="n">0,9</td></tr>
-      <tr><td>Alvia S-130</td><td>AV</td><td>2 cabezas de 20,75 m + 11 coches Talgo VII</td><td class="n">184,2 m</td><td class="n">312 t</td><td class="n">250 → 160</td><td>O</td><td class="n">0,5 / 80</td><td class="n">0,6</td><td class="n">1,1</td></tr>
-      <tr><td>Regional FLIRT 160</td><td>RE</td><td>Stadler FLIRT 160, 4 coches</td><td class="n">80,7 m</td><td class="n">—</td><td class="n">160</td><td>O</td><td class="n">1,2 / 55</td><td class="n">0,6</td><td class="n">1,2</td></tr>
-      <tr><td>Cisternas</td><td>CIS</td><td>Vectron AC + N × Zacns 95 m³ (16,88 m, 90 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td class="n">tracción</td><td class="n">0,3</td><td class="n">0,5</td></tr>
-      <tr><td>Contenedores</td><td>CON</td><td>Vectron AC + N × Sgns 60′ (19,64 m, 60 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>M</td><td class="n">tracción</td><td class="n">0,35</td><td class="n">0,6</td></tr>
-      <tr><td>Carbón</td><td>CAR</td><td>Vectron AC + N × tolva Falns (12,54 m, 90 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td class="n">tracción</td><td class="n">0,3</td><td class="n">0,5</td></tr>
-      <tr><td>Bobinas</td><td>BOB</td><td>Vectron AC + N × Shimmns (12,04 m, 88 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td class="n">tracción</td><td class="n">0,3</td><td class="n">0,5</td></tr>
+      <tr><td>Intercity</td><td>IC</td><td>BR 101 (19,10 m) + 11 coches de 26,40 m</td><td class="n">309,5 m</td><td class="n">604 t</td><td class="n">200 → 160</td><td>O</td><td>viajeros</td><td class="n">0,5</td><td class="n">0,9</td></tr>
+      <tr><td>Alvia S-130</td><td>AV</td><td>2 cabezas de 20,75 m + 11 coches Talgo VII</td><td class="n">184,2 m</td><td class="n">312 t</td><td class="n">250 → 160</td><td>O</td><td>viajeros</td><td class="n">0,5</td><td class="n">1,0</td></tr>
+      <tr><td>Regional FLIRT 160</td><td>RE</td><td>Stadler FLIRT 160, 4 coches</td><td class="n">80,7 m</td><td class="n">—</td><td class="n">160</td><td>O</td><td>viajeros</td><td class="n">0,6</td><td class="n">1,0</td></tr>
+      <tr><td>Cisternas</td><td>CIS</td><td>Vectron AC + N × Zacns 95 m³ (16,88 m, 90 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td>Vectron</td><td class="n">0,3</td><td class="n">0,5</td></tr>
+      <tr><td>Contenedores</td><td>CON</td><td>Vectron AC + N × Sgns 60′ (19,64 m, 60 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>M</td><td>Vectron</td><td class="n">0,3</td><td class="n">0,5</td></tr>
+      <tr><td>Carbón</td><td>CAR</td><td>Vectron AC + N × tolva Falns (12,54 m, 90 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td>Vectron</td><td class="n">0,3</td><td class="n">0,5</td></tr>
+      <tr><td>Bobinas</td><td>BOB</td><td>Vectron AC + N × Shimmns (12,04 m, 88 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td>Vectron</td><td class="n">0,3</td><td class="n">0,5</td></tr>
     </tbody>
   </table></div>
-  <p class="meta">Aceleración y deceleración en m/s²; velocidades en km/h. Vectron AC: 18,98 m, 87 t, 320 kN, 5.600 kW. Masas de vagón cargado estimadas.</p>
+  <p class="meta">Deceleración de servicio <i>b</i> y de urgencia <i>e</i> en m/s²; velocidades en km/h. Vectron AC: 18,98 m, 87 t, 320 kN, 5.600 kW. Masas de vagón cargado estimadas.</p>
+
+  <h3>Tracción de viajeros</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Tipo</th><th class="n">F₀</th><th class="n">P</th><th class="n">m*</th><th class="n">A</th><th class="n">B</th><th class="n">C</th><th class="n">Arranque</th><th class="n">0 → 160 km/h</th></tr></thead>
+    <tbody>
+      <tr><td>Intercity</td><td class="n">300 kN</td><td class="n">6.400 kW</td><td class="n">664 t</td><td class="n">5,61</td><td class="n">1,93</td><td class="n">14,63</td><td class="n">0,44 m/s²</td><td class="n">2 min 25 s</td></tr>
+      <tr><td>Alvia S-130</td><td class="n">220 kN</td><td class="n">4.800 kW</td><td class="n">343 t</td><td class="n">1,8</td><td class="n">3,19</td><td class="n">4,85</td><td class="n">0,64 m/s²</td><td class="n">1 min 34 s</td></tr>
+      <tr><td>Regional FLIRT 160</td><td class="n">200 kN</td><td class="n">2.600 kW</td><td class="n">165 t</td><td class="n">2,4</td><td class="n">0</td><td class="n">4,9</td><td class="n">1,20 m/s²</td><td class="n">1 min 17 s</td></tr>
+    </tbody>
+  </table></div>
+  <p class="meta"><i>m*</i> del Intercity y del Alvia es su masa por 1,1; la del FLIRT es la que da el arranque de 1,2 m/s² de Stadler. La resistencia del Intercity es la medida a un tren de locomotora y 13 coches; la del Alvia, a un Talgo VII de 11 coches; la del FLIRT, la de un tren regional de unas 155 t (fuentes abajo).</p>
 
   <h3>PZB 90 por Zugart</h3>
   <div class="scroll"><table>
@@ -667,7 +678,15 @@ pub async fn train_actor(
 </section>
 
 <section id="fuentes">
-  <h2>Fuentes de las reglas PZB</h2>
+  <h2>Fuentes</h2>
+  <h3>Material rodante</h3>
+  <ul>
+    <li><a href="https://bildungsportal.sachsen.de/opal/oer/132Dv5XtpJfx8">TU Dresden, M. Kache, Formelsammlung «Bremsen der Schienenfahrzeuge» 2.0 (2020)</a>: deceleraciones medias típicas (mercancías 0,25–0,30 de servicio y 0,40–0,50 de urgencia; viajeros 0,40–0,60 y 0,60–1,00 m/s²), factor de masas rotativas (1,1 en viajeros, 1,06 en mercancías cargados) y resistencia al avance (ecuaciones A.6, A.10 y A.61).</li>
+    <li><a href="https://www.stadlerrail.com/api/docs/x/dda445987e/flirt-160_neutral_en.pdf">Stadler, ficha del FLIRT 160</a>: 200 kN, 2.600–3.000 kW y arranque de 1,2 m/s².</li>
+    <li><a href="https://de.wikipedia.org/wiki/DB-Baureihe_101">Wikipedia (de), BR 101</a>: 300 kN y 6.400 kW.</li>
+    <li><a href="https://en.wikipedia.org/wiki/Renfe_Class_130">Wikipedia (en), Renfe serie 130</a>: 220 kN, 4.800 kW a 25 kV y 312 t.</li>
+  </ul>
+  <h3>Reglas PZB</h3>
   <p class="sub">Los valores de PZB-01 a PZB-10 se han contrastado con estos documentos.</p>
   <ul>
     <li><a href="https://www.dbinfrago.com/resource/blob/13191896/29bfb307653ead442549c7f0c88f2ef6/Ril-483-0101-INB-2026-data.pdf">DB InfraGO, Ril 483.0101</a>: curvas de 1000 Hz por Zugart y velocidades máximas.</li>

@@ -7,8 +7,8 @@
 //!   la masa).
 //! - [`consist`] compone un tren de un tipo para la pendiente vigente (TRN-04, IMP-10).
 //! - [`effective_vmax`] es `min(vtipo, vZugart, 160)` (PZB-09).
-//! - [`acceleration`] es la tracción de viajeros o de la Vectron, y [`time_to_vmax`] el arranque
-//!   hasta la velocidad máxima.
+//! - [`acceleration`] es la tracción de viajeros o de la Vectron menos la resistencia al avance, y
+//!   [`time_to_vmax`] el arranque hasta la velocidad máxima.
 
 use std::fmt;
 
@@ -201,8 +201,16 @@ pub enum TrainKind {
 /// Cómo tracciona un tipo.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Traction {
-    /// Viajeros: `a(v) = a₀ · min(1, vb / v)`.
-    Passenger { a0: f64, vb_kmh: f64 },
+    /// Viajeros: `a(v) = (min(F₀, P / v) − R(v)) / m`.
+    Passenger {
+        force_kn: f64,
+        power_kw: f64,
+        /// La masa que hay que acelerar, con las masas rotativas.
+        inertia_t: f64,
+        /// `[A, B, C]` de la resistencia al avance `R = A + B·v/100 + C·(v/100)²`, en kN con v
+        /// en km/h.
+        resistance: [f64; 3],
+    },
     /// Mercancías: una Vectron AC con la masa real del tren.
     Locomotive,
 }
@@ -281,8 +289,10 @@ impl TrainKind {
                 vmax_kmh: 200.0,
                 zugart: Zugart::O,
                 traction: Traction::Passenger {
-                    a0: 0.45,
-                    vb_kmh: 77.0,
+                    force_kn: 300.0,
+                    power_kw: 6_400.0,
+                    inertia_t: 664.0,
+                    resistance: [5.61, 1.93, 14.63],
                 },
                 service_brake: 0.5,
                 emergency_brake: 0.9,
@@ -300,11 +310,13 @@ impl TrainKind {
                 vmax_kmh: 250.0,
                 zugart: Zugart::O,
                 traction: Traction::Passenger {
-                    a0: 0.5,
-                    vb_kmh: 80.0,
+                    force_kn: 220.0,
+                    power_kw: 4_800.0,
+                    inertia_t: 343.0,
+                    resistance: [1.8, 3.19, 4.85],
                 },
-                service_brake: 0.6,
-                emergency_brake: 1.1,
+                service_brake: 0.5,
+                emergency_brake: 1.0,
                 body: Body::Fixed {
                     description: "2 cabezas tractoras de 20,75 m + 11 coches Talgo VII",
                     length: 184.2,
@@ -319,11 +331,13 @@ impl TrainKind {
                 vmax_kmh: 160.0,
                 zugart: Zugart::O,
                 traction: Traction::Passenger {
-                    a0: 1.2,
-                    vb_kmh: 55.0,
+                    force_kn: 200.0,
+                    power_kw: 2_600.0,
+                    inertia_t: 165.0,
+                    resistance: [2.4, 0.0, 4.9],
                 },
                 service_brake: 0.6,
-                emergency_brake: 1.2,
+                emergency_brake: 1.0,
                 body: Body::Fixed {
                     description: "Stadler FLIRT 160, 4 coches",
                     length: 80.7,
@@ -350,8 +364,8 @@ impl TrainKind {
                 "Mercancías contenedores",
                 "CON",
                 Zugart::M,
-                0.35,
-                0.6,
+                0.3,
+                0.5,
                 Wagon {
                     plural: "vagones Sgns 60′",
                     length: 19.64,
@@ -506,24 +520,26 @@ pub fn effective_vmax(t: &TrainType) -> Mps {
     mps(t.vmax_kmh.min(t.zugart.vmax_kmh()).min(LINE_VMAX_KMH))
 }
 
-/// La aceleración de tracción a la velocidad `v`, nunca negativa; el perfil es llano.
+/// La aceleración a la velocidad `v`: la tracción menos la resistencia al avance, nunca
+/// negativa; el perfil es llano.
 pub fn acceleration(t: &TrainType, consist: &Consist, v: Mps) -> f64 {
-    match t.traction {
-        Traction::Passenger { a0, vb_kmh } => {
-            let v_kmh = kmh(v);
-            if v_kmh <= vb_kmh {
-                a0
-            } else {
-                a0 * vb_kmh / v_kmh
-            }
+    let a = match t.traction {
+        Traction::Passenger {
+            force_kn,
+            power_kw,
+            inertia_t,
+            resistance: [a, b, c],
+        } => {
+            let hundreds = kmh(v) / 100.0;
+            let resistance_kn = a + b * hundreds + c * hundreds * hundreds;
+            (force_kn.min(power_kw / v) - resistance_kn) / inertia_t
         }
         Traction::Locomotive => {
             let mass_kg = consist.mass_t.unwrap_or(VECTRON_MASS_T) * 1000.0;
-            let a = vectron_force(v) / (mass_kg * ROTATING_MASS)
-                - running_resistance(kmh(v)) * G / 1000.0;
-            a.max(0.0)
+            vectron_force(v) / (mass_kg * ROTATING_MASS) - running_resistance(kmh(v)) * G / 1000.0
         }
-    }
+    };
+    a.max(0.0)
 }
 
 /// El tiempo de 0 a la velocidad máxima efectiva, en s, o `None` si no la alcanza en una hora.
@@ -686,12 +702,36 @@ mod tests {
     }
 
     #[test]
-    fn passenger_traction_is_constant_up_to_the_base_speed() {
-        let ic = TrainKind::Intercity.spec();
-        let c = consist(TrainKind::Intercity, Grade::default());
-        assert_eq!(acceleration(&ic, &c, 0.0), 0.45);
-        assert_eq!(acceleration(&ic, &c, mps(77.0)), 0.45);
-        assert!(close(acceleration(&ic, &c, mps(154.0)), 0.225, 1e-9));
+    fn passenger_traction_falls_with_speed_as_power_and_drag_take_over() {
+        // Arrancando, a 80 km/h y a 160 km/h, en m/s².
+        [
+            (TrainKind::Intercity, [0.44, 0.41, 0.15]),
+            (TrainKind::Alvia, [0.64, 0.61, 0.26]),
+            (TrainKind::Regional, [1.20, 0.68, 0.26]),
+        ]
+        .into_iter()
+        .for_each(|(kind, expected)| {
+            let c = consist(kind, Grade::default());
+            let found = [0.0, 80.0, 160.0].map(|v| acceleration(&kind.spec(), &c, mps(v)));
+            assert!(
+                found.iter().zip(expected).all(|(a, e)| close(*a, e, 0.01)),
+                "{kind:?}: {found:?}"
+            );
+        });
+    }
+
+    #[test]
+    fn brakes_are_within_the_typical_values_of_real_trains() {
+        TrainKind::ALL.into_iter().for_each(|kind| {
+            let spec = kind.spec();
+            let (service, emergency) = if kind.is_freight() {
+                (0.25..=0.30, 0.40..=0.50)
+            } else {
+                (0.40..=0.60, 0.60..=1.00)
+            };
+            assert!(service.contains(&spec.service_brake), "{kind:?}");
+            assert!(emergency.contains(&spec.emergency_brake), "{kind:?}");
+        });
     }
 
     #[test]
@@ -710,11 +750,11 @@ mod tests {
 
     #[test]
     fn time_from_zero_to_the_maximum_speed() {
-        // La captura: Intercity 2 min 06 s, Alvia 1 min 51 s, FLIRT 1 min 00 s, carbón 5 min 07 s.
+        // Intercity 2 min 25 s, Alvia 1 min 34 s, FLIRT 1 min 17 s, carbón 5 min 07 s.
         [
-            (TrainKind::Intercity, 126.0),
-            (TrainKind::Alvia, 111.0),
-            (TrainKind::Regional, 60.0),
+            (TrainKind::Intercity, 145.0),
+            (TrainKind::Alvia, 94.0),
+            (TrainKind::Regional, 77.0),
             (TrainKind::Coal, 307.0),
         ]
         .into_iter()

@@ -6,8 +6,8 @@ use serde::Serialize;
 use super::meters;
 use crate::domain::line::{Line, STANDARD_CANTON};
 use crate::domain::rolling_stock::{
-    Body, Grade, MAX_TRAIN_LENGTH, Traction, TrainKind, VECTRON_FORCE_N, VECTRON_MASS_T,
-    VECTRON_POWER_W, WagonLimit, acceleration, consist, time_to_vmax, trailing_load, wagon_count,
+    Body, Grade, MAX_TRAIN_LENGTH, TrainKind, VECTRON_FORCE_N, VECTRON_MASS_T, VECTRON_POWER_W,
+    WagonLimit, acceleration, consist, time_to_vmax, trailing_load, wagon_count,
 };
 use crate::domain::units::format_km;
 
@@ -82,15 +82,11 @@ pub(super) fn types(grade: Grade) -> Vec<TypeRow> {
         .map(|kind| {
             let spec = kind.spec();
             let c = consist(kind, grade);
-            let start = match spec.traction {
-                Traction::Passenger { a0, .. } => a0,
-                Traction::Locomotive => acceleration(&spec, &c, 0.0),
-            };
             TypeRow {
                 name: spec.name,
                 zugart: spec.zugart.to_string(),
                 length: meters(c.length),
-                start: decimals(start),
+                start: decimals(acceleration(&spec, &c, 0.0)),
                 brake: decimals(spec.service_brake),
                 to_vmax: time_to_vmax(&spec, &c).map_or_else(|| String::from("—"), duration),
             }

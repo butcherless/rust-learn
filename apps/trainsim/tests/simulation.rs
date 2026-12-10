@@ -100,6 +100,30 @@ fn trn_09_on_a_clear_line_the_eta_matches_the_arrival() {
 }
 
 #[test]
+fn pzb_01_every_type_stops_at_a_red_signal_without_a_zwangsbremsung() {
+    let line = short_line();
+    let blocked = CantonId(6);
+    TrainKind::ALL.into_iter().for_each(|kind| {
+        let start =
+            sim(Arc::clone(&line), Options::default()).operator(OperatorCommand::ToggleBlock {
+                track: Track::V1,
+                canton: blocked,
+            });
+        // Media hora: de sobra para que el mercancías más pesado llegue y se detenga.
+        let sim = dispatch(start, kind).run(1_800.0);
+        let train = sim.train(TrainNumber(101)).expect("sigue en la línea");
+        assert_eq!(train.v, 0.0, "{kind:?}");
+        assert!(train.head < line.cantons()[blocked.0].start, "{kind:?}");
+        assert!(
+            !logged(&sim, "Zwangsbremsung"),
+            "{kind:?}: {:?}",
+            texts(&sim)
+        );
+        assert_eq!(sim.overruns(), 0, "{kind:?}");
+    });
+}
+
+#[test]
 fn com_02_the_occupied_cantons_are_those_between_the_head_and_the_tail() {
     let line = short_line();
     // El mercancías más largo por una vía y el tren más corto por la otra.
