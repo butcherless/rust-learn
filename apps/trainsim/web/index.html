@@ -55,7 +55,6 @@
   .board .loop.hp0 { fill: var(--hp0); } .board .loop.ks2 { fill: var(--ks2); }
   .board .train { cursor: pointer; }
   .board .train polygon { fill: var(--c); stroke: #000; }
-  .board .train line { stroke: var(--muted); stroke-dasharray: 2 2; }
   .board .train text { font-weight: 600; }
   .board .train.picked polygon { stroke: var(--selected); stroke-width: 2.5; }
   .board .train.picked text { fill: var(--selected); }
@@ -300,9 +299,9 @@ function train(t, row, boxes, width) {
   const y = aside ? lane.siding : lane.train;
   const tail = head - lane.dir * t.sim.drawn * box.scale;
   const nose = head - lane.dir * BOARD.tip;
-  const behind = !aside && (lane.dir === 1 ? tail - BOARD.left : BOARD.left + width - tail) > 20 + 7 * t.label.length;
-  // Apartado, la etiqueta va pasado el apartadero, para no tapar su señal.
-  const past = aside ? at(box, aside.start) + lane.dir * (aside.length * box.scale + 2 * BOARD.slope) : head;
+  const behind = !aside && (lane.dir === 1 ? tail - BOARD.left : BOARD.left + width - tail) > 4 + 7 * t.label.length;
+  // Apartado, la etiqueta va pasada la señal del apartadero, para no taparla.
+  const past = aside ? at(box, aside.start) + lane.dir * (BOARD.slope + aside.length * box.scale * 11 / 12 + 4) : head;
   const front = lane.dir === 1 ? Math.max(past, head) : Math.min(past, head);
   const from = behind ? tail : front;
   const out = behind ? -lane.dir : lane.dir;
@@ -310,8 +309,7 @@ function train(t, row, boxes, width) {
   return `<g class="${cls}" data-train="${t.number}">${title(`${t.label} · ${t.sim.kmh} km/h · ${t.sim.status}`)}
     <polygon points="${tail},${y - 7} ${nose},${y - 7} ${head},${y} ${nose},${y + 7} ${tail},${y + 7}"/>
     <text class="speed" x="${(tail + nose) / 2}" y="${y + 3.5}">${t.sim.kmh}</text>
-    <line x1="${from + out * 2}" y1="${y}" x2="${from + out * 16}" y2="${y}"/>
-    <text x="${from + out * 20}" y="${y + 4}" text-anchor="${out === 1 ? "start" : "end"}">${esc(t.label)}</text></g>`;
+    <text x="${from + out * 4}" y="${y + 4}" text-anchor="${out === 1 ? "start" : "end"}">${esc(t.label)}</text></g>`;
 }
 function groupName(g, box) {
   const s = g.tracks[1].siding;
