@@ -31,7 +31,8 @@ pub const DRIVER_MARGIN_KMH: f64 = 5.0;
 pub const STOP_BEFORE_SIGNAL: Meters = 40.0;
 /// A cuánto del punto de parada, como mucho, un tren detenido entra en el apartadero (TRN-10).
 pub const SIDING_TOLERANCE: Meters = 50.0;
-/// La velocidad máxima al entrar y circular en el cantón del apartadero (TRN-10).
+/// La velocidad máxima en el apartadero, al entrar y hasta pasar el desvío de salida (TRN-10,
+/// TRN-11).
 pub const SIDING_ENTRY_KMH: f64 = 40.0;
 /// La marcha a la vista: 40 km/h y parada a 200 m del obstáculo.
 pub const SIGHT_KMH: f64 = 40.0;
@@ -231,6 +232,17 @@ impl Train {
         }
     }
 
+    /// Si aún no ha pasado entero el desvío de salida del apartadero que ha usado, al final de
+    /// su cantón (TRN-11).
+    fn leaving_siding(&self, line: &Line) -> bool {
+        self.siding_track
+            .and_then(|c| line.canton(c))
+            .is_some_and(|c| match self.track {
+                Track::V1 => self.tail() < c.end,
+                Track::V2 => self.tail() > c.start,
+            })
+    }
+
     fn ahead(&self, line: &Line) -> Option<Ahead> {
         let canton = line.canton_at(self.track, self.head)?;
         let mut signal = line.exit_signal(self.track, canton)?;
@@ -364,7 +376,14 @@ impl Train {
         // Conducir.
         let terminus = line.terminus(train.track).map_or(line.end(), |s| s.pk);
         let arrival = arrival_speed((terminus - train.head) * dir, spec.service_brake, dt);
-        let target = train.target(&spec, ahead, seen, gap, siding, arrival);
+        // Los topes que no dependen de las señales: parar en la estación final y no correr por el
+        // desvío de salida de un apartadero.
+        let ceiling = if train.leaving_siding(line) {
+            arrival.min(mps(SIDING_ENTRY_KMH - DRIVER_MARGIN_KMH))
+        } else {
+            arrival
+        };
+        let target = train.target(&spec, ahead, seen, gap, siding, ceiling);
         let excess = train.v > target + mps(EMERGENCY_EXCESS_KMH);
         let deceleration = if train.pzb.forced.is_some() || excess {
             spec.emergency_brake
@@ -650,7 +669,7 @@ impl Train {
         seen: Option<SignalState>,
         gap: Option<Meters>,
         siding: Option<(Meters, Meters)>,
-        arrival: Mps,
+        ceiling: Mps,
     ) -> Mps {
         if self.pzb.forced.is_some() || self.stop_order || self.berth == Berth::Aside {
             return 0.0;
@@ -723,7 +742,7 @@ impl Train {
             m500,
             sight,
             siding,
-            Some(arrival),
+            Some(ceiling),
         ]
         .into_iter()
         .flatten()
@@ -1300,9 +1319,21 @@ mod tests {
         // La señal de salida del cantón queda a 1,5 km, sin verla todavía: arranca igual y sin la
         // vigilancia de 500 Hz del apartadero.
         assert!(!train.pzb.monitoring(), "{:?}", train.pzb);
-        let (train, _) = run(train, &line, &side, 120.0);
+        // No pasa de 40 km/h hasta que la cola deja atrás el desvío, al final del cantón; luego
+        // recupera la marcha (TRN-11).
+        let mut train = train;
+        let mut leaving = Vec::new();
+        for _ in 0..1_500 {
+            train = train.tick(&line, &params, DT, &[], &side, None).0;
+            if train.tail() < 51_200.0 {
+                leaving.push(kmh(train.v));
+            }
+        }
         assert!(!train.body().aside);
-        assert!(train.head > 51_200.0, "{}", train.head);
+        assert!(train.tail() > 51_200.0, "{}", train.head);
+        let fastest = leaving.iter().copied().fold(0.0, f64::max);
+        assert!(fastest > 30.0 && fastest <= 40.0, "{fastest}");
+        assert!(kmh(train.v) > 40.0, "{}", kmh(train.v));
     }
 
     #[test]
