@@ -71,7 +71,7 @@ clap sale con 2.
   lados. Cada bloque es un grupo de cantones, con la vía 2 arriba y la vía 1 abajo. Gris es libre, rojo
   ocupado, cian ocupado por el tren seleccionado y el borde naranja discontinuo, bloqueado. Hay un
   apartadero después de cada estación en cada vía, dibujado aparte, a escala, como una línea azul
-  (encima de la vía 2, debajo de la vía 1) que termina en un **triángulo**, su señal: gris si está libre, rojo con un tren asignado o dentro y verde cuando
+  (encima de la vía 2, debajo de la vía 1) que termina en un **triángulo**, su señal: gris si está libre, rojo con un tren asignado o dentro y ámbar cuando
   se le autoriza a salir. El punto
   grande es la señal de salida del grupo y los pequeños, las intermedias: rojo Hp 0, amarillo Ks 2,
   verde Ks 1; los tres puntos blancos (∴) son un Zs 1 encendido. Al pasar por encima se ven los

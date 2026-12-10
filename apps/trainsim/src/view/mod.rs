@@ -256,7 +256,7 @@ fn station_ref(s: &Station) -> StationRef {
 fn siding_aspect(stage: SidingStage) -> Aspect {
     match stage {
         SidingStage::Assigned | SidingStage::Occupied | SidingStage::Leaving => Aspect::Hp0,
-        SidingStage::Departing => Aspect::Ks1,
+        SidingStage::Departing => Aspect::Ks2,
     }
 }
 
@@ -940,7 +940,7 @@ mod tests {
             number: TrainNumber(101),
         });
         let leaving = view(&sim, &line);
-        assert_eq!(aspect(&leaving), Some(Aspect::Ks1));
+        assert_eq!(aspect(&leaving), Some(Aspect::Ks2));
         assert_eq!(
             leaving.trains[0].siding.as_deref(),
             Some("sale de ARJ–VCA C01")
