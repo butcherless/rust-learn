@@ -93,7 +93,9 @@ clap sale con 2.
   el tren.
 - **Adelantamientos**: **Apartar**, en la fila del tren que va delante, lo manda al siguiente
   apartadero libre que esté al menos tres cantones por delante. Cada apartadero mide 888 m, desde el
-  principio de su cantón. La señal anterior al apartadero se
+  principio de su cantón, y va en paralelo a él: desemboca en el cantón siguiente. Mientras un tren
+  entra o sale, el cantón paralelo no figura como ocupado, porque el tren no lo pisa, pero sus
+  señales quedan en rojo. La señal anterior al apartadero se
   pone en ámbar (Ks 2), el tren entra a 40 km/h como máximo, se detiene al final y deja libre la vía
   general, y el de detrás pasa. **Reanudar** se puede pulsar en cualquier momento desde que está
   apartado: sale solo cuando su cantón y los dos anteriores quedan libres. Antes de entrar en el

@@ -270,16 +270,17 @@ function track(cell, number, box, mine) {
   return `<g>${title(cell.tooltip)}${rect("hit", box.x, lane.top, box.w, BOARD.lane)}${cantons}${rails}${signals}</g>`;
 }
 
-// Un apartadero, por fuera de su vía, con su señal triangular al final.
+// Un apartadero, por fuera de su vía, con su señal triangular donde para el tren. Su desvío de
+// salida desemboca en el cantón siguiente.
 function siding(s, number, box) {
   if (!s) return "";
   const lane = LANES[number];
   const entry = at(box, s.start);
   const size = s.length * box.scale;
   const from = entry + lane.dir * BOARD.slope;
-  const to = from + lane.dir * size;
-  // La señal va en el sexto final, que le sobra al tren más largo.
-  const x = to - lane.dir * size / 12;
+  const to = entry + lane.dir * Math.max(s.exit * box.scale, BOARD.slope + size);
+  // La señal va en el sexto final de la parte útil, que le sobra al tren más largo.
+  const x = from + lane.dir * size * 11 / 12;
   const y = lane.siding;
   return `<g>${title(s.text)}
     <path class="siding" d="M ${entry} ${lane.outer} L ${from} ${lane.far} H ${to} L ${to + lane.dir * BOARD.slope} ${lane.outer}"/>
@@ -292,19 +293,17 @@ function train(t, row, boxes, width) {
   const aside = t.sim.aside ? cell.siding : null;
   const canton = cell.cantons.find((c) => c.id === t.sim.canton);
   const entry = at(box, lane.dir === 1 ? canton.offset : canton.offset + canton.width);
-  // La punta marca por dónde va la cabeza de verdad, así que avanza al ritmo del tren. Apartado,
-  // para donde acabaría el tren más largo, antes de la señal.
-  const head = aside
-    ? at(box, aside.start) + lane.dir * (BOARD.slope + aside.length * box.scale / 1.2)
-    : entry + lane.dir * box.w * canton.width / 100 * t.sim.progress;
+  // La punta marca por dónde va la cabeza, así que avanza al ritmo del tren. Por el apartadero,
+  // a partir del desvío de entrada.
+  const lead = aside ? BOARD.slope : 0;
+  const head = entry + lane.dir * (lead + (box.w * canton.width / 100 - lead) * t.sim.progress);
   const y = aside ? lane.siding : lane.train;
   const tail = head - lane.dir * t.sim.drawn * box.scale;
   const nose = head - lane.dir * BOARD.tip;
   const behind = !aside && (lane.dir === 1 ? tail - BOARD.left : BOARD.left + width - tail) > 20 + 7 * t.label.length;
   // Apartado, la etiqueta va pasado el apartadero, para no tapar su señal.
-  const front = aside
-    ? at(box, aside.start) + lane.dir * (aside.length * box.scale + 2 * BOARD.slope)
-    : head;
+  const past = aside ? at(box, aside.start) + lane.dir * (aside.length * box.scale + 2 * BOARD.slope) : head;
+  const front = lane.dir === 1 ? Math.max(past, head) : Math.min(past, head);
   const from = behind ? tail : front;
   const out = behind ? -lane.dir : lane.dir;
   const cls = ["train", `k-${t.kind}`, t.number === picked ? "picked" : "", t.sim.stale ? "stale" : ""].join(" ");
@@ -317,7 +316,7 @@ function train(t, row, boxes, width) {
 function groupName(g, box) {
   const s = g.tracks[1].siding;
   // Deja libre el apartadero y la etiqueta del tren que haya en él.
-  const free = s ? at(box, s.start) - s.length * box.scale - 90 : Infinity;
+  const free = s ? at(box, s.start) - s.exit * box.scale - 90 : Infinity;
   const x = Math.min(box.x + 2, free - 6.5 * g.name.length);
   const y = LANES[2].top - 4;
   return `<g>${title(`${g.name} · ${g.cantons} cantones · ${g.length} km`)}${rect("hit", x, y - 9, 6.5 * g.name.length, 12)}<text class="name" x="${x}" y="${y}">${esc(g.name)}</text></g>`;

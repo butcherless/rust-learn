@@ -13,13 +13,13 @@ use std::collections::BTreeMap;
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::domain::interlocking::{CtcState, CtcTrack, SidingStage};
+use crate::domain::interlocking::{CtcState, CtcTrack, Siding, SidingStage};
 use crate::domain::line::{CantonId, Line, SIDING_LENGTH, Station, Track};
 use crate::domain::log::Level;
 use crate::domain::post::{Post, TrafficInterval};
 use crate::domain::rolling_stock::{Grade, MAX_TRAIN_LENGTH, TrainKind};
 use crate::domain::signals::Aspect;
-use crate::domain::train::Body;
+use crate::domain::train::{Body, STOP_BEFORE_SIGNAL};
 use crate::domain::train_id::{TrainNumber, label};
 use crate::domain::units::{format_km, kmh};
 use crate::domain::world::World;
@@ -121,6 +121,9 @@ pub struct SidingSignal {
     pub start: f64,
     /// Su longitud en metros, para dibujarlo a escala (IMP-17).
     pub length: f64,
+    /// Los metros desde su entrada hasta el desvío de salida, que desemboca en el cantón
+    /// siguiente (GEO-07).
+    pub exit: f64,
     /// Sin aspecto, está apagada: el apartadero está libre.
     pub aspect: Option<Aspect>,
     pub text: String,
@@ -191,6 +194,7 @@ pub struct TrainSim {
     pub status: String,
     pub age: f64,
     pub stale: bool,
+    /// Se dibuja en el carril del apartadero: está entrando, dentro o saliendo.
     pub aside: bool,
     /// El grupo de su fila donde está la cabeza.
     pub group: usize,
@@ -291,11 +295,14 @@ fn siding_signal(
         .find_map(|t| t.siding.filter(|s| s.canton == c))
         .map(|s| siding_aspect(s.stage));
     let state = aspect.map_or_else(|| String::from("apagada"), |a| a.to_string());
+    let canton = line.canton(c)?;
+    // Con la misma holgura sobre la flecha del tren más largo que sobre el tren.
+    let length =
+        drawn_length(line, canton.section, MAX_TRAIN_LENGTH) * SIDING_LENGTH / MAX_TRAIN_LENGTH;
     Some(SidingSignal {
         start: percent(entry, (start, end)),
-        // Con la misma holgura sobre la flecha del tren más largo que sobre el tren.
-        length: drawn_length(line, line.canton(c)?.section, MAX_TRAIN_LENGTH) * SIDING_LENGTH
-            / MAX_TRAIN_LENGTH,
+        length,
+        exit: length.max(canton.length()),
         aspect,
         text: format!("señal del apartadero de {}: {state}", line.canton_name(c)),
     })
@@ -460,15 +467,67 @@ fn arrow_length(line: &Line, body: &Body) -> f64 {
     drawn_length(line, section, (body.head - body.tail).abs())
 }
 
-/// Los cantones que un tren ya ha recorrido y que su flecha aún tapa.
-fn under_arrow<'a>(line: &'a Line, body: &'a Body) -> impl Iterator<Item = CantonId> + 'a {
-    let back = body.head - body.track.direction() * arrow_length(line, body);
-    body.itinerary.visited().iter().copied().filter(move |&c| {
-        line.canton(c).is_some_and(|c| match body.track {
-            Track::V1 => c.end > back,
-            Track::V2 => c.start < back,
-        })
+/// Si el cantón queda entero por detrás del punto `position` en el sentido de la vía.
+fn passed(line: &Line, track: Track, c: CantonId, position: f64) -> bool {
+    line.canton(c).is_some_and(|c| match track {
+        Track::V1 => c.end <= position,
+        Track::V2 => c.start >= position,
     })
+}
+
+/// Los cantones que un tren ya ha recorrido por la vía general y que su flecha aún tapa. El de su
+/// apartadero no lo pisa (GEO-07) y, una vez que no está entrando en él, tampoco los anteriores.
+fn under_arrow<'a>(
+    line: &'a Line,
+    body: &'a Body,
+    entering: bool,
+) -> impl Iterator<Item = CantonId> + 'a {
+    let back = body.head - body.track.direction() * arrow_length(line, body);
+    let beyond = move |c: CantonId, siding: CantonId| match body.track {
+        Track::V1 => c.0 > siding.0,
+        Track::V2 => c.0 < siding.0,
+    };
+    body.itinerary.visited().iter().copied().filter(move |&c| {
+        !passed(line, body.track, c, back)
+            && body
+                .siding_track
+                .is_none_or(|s| c != s && (entering || beyond(c, s)))
+    })
+}
+
+/// El cantón paralelo a un apartadero en el que los contadores aún cuentan al tren que entra o
+/// sale de él (TRN-10, TRN-11), aunque no lo pise.
+fn parallel(line: &Line, siding: Option<Siding>, body: &Body) -> Option<CantonId> {
+    body.siding_track.filter(|&c| {
+        let in_use = siding.is_some_and(|s| {
+            s.canton == c
+                && match s.stage {
+                    SidingStage::Assigned | SidingStage::Departing => true,
+                    SidingStage::Occupied | SidingStage::Leaving => false,
+                }
+        });
+        in_use || (!body.aside && !passed(line, body.track, c, body.tail))
+    })
+}
+
+/// Quita un tren de un cantón que no pisa: queda libre si no hay otro, con las señales como las
+/// tiene el enclavamiento.
+fn lift(mut shown: CtcState, track: Track, c: CantonId, number: TrainNumber) -> CtcState {
+    let t = &mut shown.tracks[track.index()];
+    t.owners[c.0].retain(|&n| n != number);
+    if t.owners[c.0].is_empty() {
+        t.occupied[c.0] = false;
+    }
+    shown
+}
+
+/// Cierra la señal de salida de la vía general paralela a un apartadero del que está saliendo un
+/// tren: protege el desvío (TRN-12).
+fn close_exit(line: &Line, mut shown: CtcState, track: Track, siding: CantonId) -> CtcState {
+    if let Some(next) = line.next(track, siding) {
+        shown.tracks[track.index()].aspects[next.0] = Aspect::Hp0;
+    }
+    shown
 }
 
 /// Da por ocupado un cantón: su señal en Hp 0 y la anterior, si estaba en Ks 1, en Ks 2.
@@ -493,14 +552,52 @@ fn hold(
 }
 
 /// El estado que muestra el cuadro (IMP-17): el del enclavamiento, y además ocupados los cantones
-/// que aún tapa la flecha de un tren en la vía general.
+/// que aún tapa la flecha de un tren en la vía general. El paralelo a un apartadero por el que va
+/// un tren no está ocupado, pero sí protegido.
 fn as_drawn(line: &Line, ctc: &CtcState, world: &World) -> CtcState {
-    ctc.trains
-        .iter()
-        .filter_map(|t| world.body(t.record.number))
-        .filter(|(body, _)| !body.aside)
-        .flat_map(|(body, _)| under_arrow(line, body).map(|c| (body.track, c, body.number)))
-        .fold(ctc.clone(), |shown, held| hold(line, shown, held))
+    ctc.trains.iter().fold(ctc.clone(), |shown, t| {
+        let stage = t.siding.map(|s| s.stage);
+        let shown = match t.siding.filter(|s| s.stage == SidingStage::Departing) {
+            Some(s) => close_exit(line, shown, t.record.track, s.canton),
+            None => shown,
+        };
+        let Some((body, _)) = world.body(t.record.number) else {
+            return shown;
+        };
+        let shown = match parallel(line, t.siding, body) {
+            Some(c) => lift(shown, body.track, c, body.number),
+            None => shown,
+        };
+        if body.aside {
+            return shown;
+        }
+        under_arrow(line, body, stage == Some(SidingStage::Assigned)).fold(shown, |shown, c| {
+            hold(line, shown, (body.track, c, body.number))
+        })
+    })
+}
+
+/// Si el tren va por la vía desviada de un apartadero: entrando, dentro o saliendo (GEO-07).
+fn on_siding(line: &Line, body: &Body) -> bool {
+    body.aside
+        || body
+            .siding_track
+            .is_some_and(|c| line.canton_at(body.track, body.head) == Some(c))
+}
+
+/// Cuánto de su cantón se dibuja recorrido por un tren en el apartadero que de verdad lleva
+/// `real`: detenido queda dentro, antes de su señal, aunque a escala no cupiera (IMP-17).
+fn siding_progress(line: &Line, c: CantonId, real: f64) -> f64 {
+    let Some(canton) = line.canton(c) else {
+        return real;
+    };
+    let stop = (SIDING_LENGTH - STOP_BEFORE_SIGNAL) / canton.length();
+    let drawn = (drawn_length(line, canton.section, MAX_TRAIN_LENGTH) / canton.length()).min(0.9);
+    if real <= stop {
+        real / stop * drawn
+    } else {
+        drawn + (real - stop) / (1.0 - stop) * (1.0 - drawn)
+    }
 }
 
 /// Los trenes que están dentro de un apartadero, por vía y cantón.
@@ -604,6 +701,12 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
             let sim = world.body(record.number).map(|(body, at)| {
                 let age = now.duration_since(at).as_secs_f64().max(0.0);
                 let place = placement(line, body.track, body.head);
+                let aside = on_siding(line, body);
+                let progress = if aside {
+                    siding_progress(line, CantonId(place.canton), place.progress)
+                } else {
+                    place.progress
+                };
                 TrainSim {
                     head: body.head,
                     tail: body.tail,
@@ -614,10 +717,10 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                     status: body.status.text(body.v == 0.0),
                     age: (age * 10.0).round() / 10.0,
                     stale: age > STALE_S,
-                    aside: body.aside,
+                    aside,
                     group: place.group,
                     canton: place.canton,
-                    progress: place.progress,
+                    progress,
                     drawn: arrow_length(line, body),
                 }
             });
@@ -834,21 +937,7 @@ mod tests {
         [(Track::V1, [0, 1, 2]), (Track::V2, [227, 226, 225])]
             .into_iter()
             .for_each(|(track, [first, second, third])| {
-                let tip = |p: &Panel, id: usize| {
-                    p.rows
-                        .iter()
-                        .flat_map(|r| &r.groups)
-                        .flat_map(|g| &g.tracks[track.index()].cantons)
-                        .find(|c| c.id == id)
-                        .cloned()
-                        .expect("el cantón está en el cuadro")
-                };
-                let run_until = |sim: Simulation, done: &dyn Fn(&Simulation) -> bool| {
-                    std::iter::successors(Some(sim), |s| Some(s.clone().run(1.0)))
-                        .take(600)
-                        .find(|s| done(s))
-                        .expect("llega en menos de 10 min")
-                };
+                let tip = |p: &Panel, id: usize| tip(p, track, id);
                 let sim = Simulation::new(Arc::clone(&line), start(), Options::default()).operator(
                     OperatorCommand::Dispatch {
                         track,
@@ -856,7 +945,7 @@ mod tests {
                     },
                 );
                 let real = |s: &Simulation| s.ctc().tracks[track.index()].occupied[third];
-                let sim = run_until(run_until(sim, &real), &|s| !real(s));
+                let sim = run_until(run_until(sim, real), |s| !real(s));
 
                 let held = view(&sim, &line);
                 assert!(tip(&held, third).occupied, "{track:?}: aún bajo la flecha");
@@ -865,7 +954,7 @@ mod tests {
                 assert_eq!(tip(&held, first).aspect, Some(Aspect::Ks2), "{track:?}");
                 assert_eq!(held.indicators.occupied, 2, "{track:?}: los dos cantones");
 
-                let sim = run_until(sim, &|s| !tip(&view(s, &line), third).occupied);
+                let sim = run_until(sim, |s| !tip(&view(s, &line), third).occupied);
                 let gone = view(&sim, &line);
                 assert_eq!(tip(&gone, second).aspect, Some(Aspect::Ks2), "{track:?}");
                 assert_eq!(gone.indicators.occupied, 1, "{track:?}");
@@ -1051,6 +1140,69 @@ mod tests {
             assert_eq!(value.map(json).ok().as_deref(), Some(expected));
         });
         assert_eq!(meters(332.48), "332,5 m");
+    }
+
+    /// El cantón `id` de una vía tal como está en el cuadro.
+    fn tip(p: &Panel, track: Track, id: usize) -> CantonTip {
+        p.rows
+            .iter()
+            .flat_map(|r| &r.groups)
+            .flat_map(|g| &g.tracks[track.index()].cantons)
+            .find(|c| c.id == id)
+            .cloned()
+            .expect("el cantón está en el cuadro")
+    }
+
+    /// Avanza de segundo en segundo hasta que se cumple `done`.
+    fn run_until(sim: Simulation, done: impl Fn(&Simulation) -> bool) -> Simulation {
+        std::iter::successors(Some(sim), |s| Some(s.clone().run(1.0)))
+            .take(600)
+            .find(|s| done(s))
+            .expect("llega en menos de 10 min")
+    }
+
+    #[test]
+    fn geo_07_a_train_using_a_siding_does_not_occupy_the_canton_beside_it() {
+        let line = shared_line();
+        // El apartadero está junto al cantón 19; el 18 es el anterior y el 20 el siguiente.
+        let sim = Simulation::new(Arc::clone(&line), start(), Options::default())
+            .operator(OperatorCommand::Insert {
+                track: Track::V1,
+                canton: CantonId(16),
+                kind: TrainKind::Regional,
+            })
+            .operator(OperatorCommand::TakeSiding {
+                number: TrainNumber(101),
+            });
+        let head_in = |s: &Simulation, c: usize| s.ctc().trains[0].head_canton == Some(CantonId(c));
+        let beside = |p: &Panel| tip(p, Track::V1, 19);
+        let drawn_aside = |p: &Panel| p.trains[0].sim.as_ref().is_some_and(|s| s.aside);
+
+        let entering = run_until(sim, |s| head_in(s, 19));
+        let p = view(&entering.clone().run(1.0), &line);
+        assert!(drawn_aside(&p), "entra por el desvío");
+        assert!(!beside(&p).occupied, "no pisa la vía general");
+        assert_eq!(
+            tip(&p, Track::V1, 18).aspect,
+            Some(Aspect::Hp0),
+            "protegida"
+        );
+
+        let leaving = entering.run(600.0).operator(OperatorCommand::LeaveSiding {
+            number: TrainNumber(101),
+        });
+        let p = view(&leaving.clone().run(10.0), &line);
+        assert!(drawn_aside(&p), "aún no ha llegado al desvío de salida");
+        assert!(!beside(&p).occupied);
+        assert!(!tip(&p, Track::V1, 20).occupied);
+        assert_eq!(tip(&p, Track::V1, 18).aspect, Some(Aspect::Hp0), "entrada");
+        assert_eq!(beside(&p).aspect, Some(Aspect::Hp0), "salida");
+
+        let out = run_until(leaving, |s| head_in(s, 20));
+        let p = view(&out.run(1.0), &line);
+        assert!(!drawn_aside(&p), "ya en la vía general");
+        assert!(tip(&p, Track::V1, 20).occupied);
+        assert!(!beside(&p).occupied, "la cola tampoco la pisa");
     }
 
     #[test]

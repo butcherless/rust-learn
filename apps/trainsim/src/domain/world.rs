@@ -160,6 +160,7 @@ mod tests {
             pzb: String::from("O"),
             itinerary: Itinerary::plan(&line(), track, CantonId(0), head),
             aside: false,
+            siding_track: None,
         }
     }
 

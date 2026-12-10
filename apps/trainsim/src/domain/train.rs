@@ -131,6 +131,9 @@ pub struct Body {
     pub itinerary: Itinerary,
     /// Está en un apartadero, fuera de la vía general (TRN-10).
     pub aside: bool,
+    /// El cantón del último apartadero por el que ha ido, o por el que va: mientras su cabeza
+    /// sigue en él, circula en paralelo a la vía general (GEO-07).
+    pub siding_track: Option<CantonId>,
 }
 
 /// Lo que produce una iteración.
@@ -163,6 +166,7 @@ pub struct Train {
     sight: Option<CantonId>,
     stop_order: bool,
     berth: Berth,
+    siding_track: Option<CantonId>,
     last_order: u64,
     waiting_for: f64,
     called_waiting: bool,
@@ -195,6 +199,7 @@ impl Train {
             sight: None,
             stop_order: false,
             berth: Berth::Main,
+            siding_track: None,
             last_order: 0,
             waiting_for: 0.0,
             called_waiting: false,
@@ -222,6 +227,7 @@ impl Train {
             pzb: self.pzb.summary(),
             itinerary: self.itinerary.clone(),
             aside: self.berth == Berth::Aside,
+            siding_track: self.siding_track,
         }
     }
 
@@ -446,6 +452,11 @@ impl Train {
                 .supervise(v, dt, (head - before).abs(), next_clear, params.reaction);
         train.pzb = pzb;
         let canton = line.canton_at(train.track, train.head);
+        // Al entrar en el cantón de su apartadero toma el desvío (GEO-07).
+        train.siding_track = match train.berth {
+            Berth::Heading(c) if canton == Some(c) => Some(c),
+            Berth::Heading(_) | Berth::Main | Berth::Aside => train.siding_track,
+        };
         // El viaje avanza al entrar en un cantón (TRN-08).
         if let Some(c) = canton {
             train.itinerary = train.itinerary.reach(c);
