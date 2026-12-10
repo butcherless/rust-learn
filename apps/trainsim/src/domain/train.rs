@@ -1245,7 +1245,7 @@ mod tests {
         let (train, _) = train.tick(&line, &params, DT, &[take], &side, None);
         assert_eq!(train.status, DrivingStatus::Siding);
         assert!(!train.body().aside);
-        // Entra en el apartadero, de 48,7 a 49,7 km, sin superar los 40 km/h, ni dentro. La vía
+        // Entra en el apartadero, de 48,7 a 49,6 km, sin superar los 40 km/h, ni dentro. La vía
         // general está en Ks 1: la parada es la del apartadero.
         let mut train = train;
         let mut inside = Vec::new();
@@ -1267,7 +1267,7 @@ mod tests {
         assert!(inside.iter().all(|&v| v <= 40.0), "{inside:?}");
         assert_eq!(train.v, 0.0);
         assert!(train.body().aside);
-        let left = 49_700.0 - train.head;
+        let left = 49_588.0 - train.head;
         assert!(
             left > 0.0 && left <= STOP_BEFORE_SIGNAL + SIDING_TOLERANCE,
             "{left}"

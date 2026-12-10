@@ -13,13 +13,15 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use super::rolling_stock::MAX_TRAIN_LENGTH;
 use super::units::Meters;
 
 /// La longitud estándar de un cantón (GEO-02).
 pub const STANDARD_CANTON: Meters = 2_500.0;
 
-/// Lo que mide un apartadero, desde la entrada de su cantón (GEO-07).
-pub const SIDING_LENGTH: Meters = 1_000.0;
+/// Lo que mide un apartadero, desde la entrada de su cantón: un 20 % más que el tren más largo
+/// posible (GEO-07).
+pub const SIDING_LENGTH: Meters = 1.2 * MAX_TRAIN_LENGTH;
 
 /// El máximo de grupos de pantalla por tramo (GEO-03).
 pub const MAX_GROUPS: usize = 5;
@@ -777,12 +779,13 @@ mod tests {
     }
 
     #[test]
-    fn geo_07_a_siding_is_the_first_kilometre_of_its_canton() {
+    fn geo_07_a_siding_is_a_fifth_longer_than_the_longest_train() {
         let line = Line::madrid_sevilla().expect("geometría válida");
+        assert_eq!(SIDING_LENGTH, 888.0);
         // En vía 1, desde el PK menor; en vía 2, desde el mayor; sin apartadero, nada.
         [
-            (Track::V1, 19, Some(49_700.0)),
-            (Track::V2, 18, Some(47_700.0)),
+            (Track::V1, 19, Some(49_588.0)),
+            (Track::V2, 18, Some(47_812.0)),
             (Track::V1, 18, None),
         ]
         .into_iter()

@@ -14,7 +14,7 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::domain::interlocking::{CtcState, CtcTrack, SidingStage};
-use crate::domain::line::{CantonId, Line, Station, Track};
+use crate::domain::line::{CantonId, Line, SIDING_LENGTH, Station, Track};
 use crate::domain::log::Level;
 use crate::domain::post::{Post, TrafficInterval};
 use crate::domain::rolling_stock::{Grade, TrainKind};
@@ -115,6 +115,8 @@ pub struct SidingSignal {
     /// Dónde empieza el apartadero en el grupo, en % desde el PK más bajo: 0 en vía 1 y 100 en
     /// vía 2.
     pub start: f64,
+    /// Su longitud en metros, para dibujarlo a escala (IMP-17).
+    pub length: f64,
     /// Sin aspecto, está apagada: el apartadero está libre.
     pub aspect: Option<Aspect>,
     pub text: String,
@@ -190,11 +192,8 @@ pub struct TrainSim {
     pub group: usize,
     /// El cantón de la cabeza.
     pub canton: usize,
-    /// Qué parte del tren ha entrado en ese cantón, de 0 a 1: menos de 1 mientras la cola sigue en
-    /// el anterior (IMP-17).
-    pub entered: f64,
-    /// Con el tren entero dentro, cuánto ha avanzado de lo que puede avanzar en él, de 0 a 1.
-    pub advanced: f64,
+    /// Cuánto de ese cantón ha recorrido la cabeza, de 0 a 1 (IMP-17).
+    pub progress: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -288,6 +287,7 @@ fn siding_signal(
     let state = aspect.map_or_else(|| String::from("apagada"), |a| a.to_string());
     Some(SidingSignal {
         start: percent(entry, (start, end)),
+        length: SIDING_LENGTH,
         aspect,
         text: format!("señal del apartadero de {}: {state}", line.canton_name(c)),
     })
@@ -502,13 +502,12 @@ struct Placement {
     row: usize,
     group: usize,
     canton: usize,
-    entered: f64,
-    advanced: f64,
+    progress: f64,
 }
 
-/// El sitio de un tren con la cabeza en `head` y la cola en `tail`: el cantón de la cabeza,
-/// cuánto de su longitud ha entrado en él y cuánto ha avanzado una vez dentro entero.
-fn placement(line: &Line, track: Track, head: f64, tail: f64) -> Placement {
+/// El sitio de un tren con la cabeza en `head` y la cola en `tail`: el cantón de la cabeza
+/// y cuánto lo ha recorrido.
+fn placement(line: &Line, track: Track, head: f64) -> Placement {
     let Some(canton) = line.canton_at(track, head).and_then(|c| line.canton(c)) else {
         return Placement::default();
     };
@@ -521,14 +520,11 @@ fn placement(line: &Line, track: Track, head: f64, tail: f64) -> Placement {
         Track::V1 => head - canton.start,
         Track::V2 => canton.end - head,
     };
-    let train = (head - tail).abs();
-    let room = canton.end - canton.start - train;
     Placement {
         row: canton.section,
         group,
         canton: canton.id.0,
-        entered: (inside / train).clamp(0.0, 1.0),
-        advanced: ((inside - train) / room).clamp(0.0, 1.0),
+        progress: (inside / (canton.end - canton.start)).clamp(0.0, 1.0),
     }
 }
 
@@ -539,7 +535,7 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
             let record = &t.record;
             let sim = world.body(record.number).map(|(body, at)| {
                 let age = now.duration_since(at).as_secs_f64().max(0.0);
-                let place = placement(line, body.track, body.head, body.tail);
+                let place = placement(line, body.track, body.head);
                 TrainSim {
                     head: body.head,
                     tail: body.tail,
@@ -553,8 +549,7 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                     aside: body.aside,
                     group: place.group,
                     canton: place.canton,
-                    entered: place.entered,
-                    advanced: place.advanced,
+                    progress: place.progress,
                 }
             });
             TrainRow {
@@ -834,14 +829,11 @@ mod tests {
         let sim_layer = train.sim.as_ref().expect("hay instrumentación");
         assert_eq!(sim_layer.row, 0);
         // Entero dentro de C03, a 20 m de su entrada y con menos de 1 m más en el primer segundo.
-        assert_eq!(
-            (sim_layer.group, sim_layer.canton, sim_layer.entered),
-            (0, 2, 1.0)
-        );
+        assert_eq!((sim_layer.group, sim_layer.canton), (0, 2));
         assert!(
-            (sim_layer.advanced - 20.0 / (2_500.0 - 309.5)).abs() < 0.001,
+            (sim_layer.progress - (309.5 + 20.0) / 2_500.0).abs() < 0.001,
             "{}",
-            sim_layer.advanced
+            sim_layer.progress
         );
         assert!(!sim_layer.stale);
         assert_eq!(
@@ -885,30 +877,30 @@ mod tests {
     }
 
     #[test]
-    fn imp_17_a_train_straddles_the_junction_until_its_tail_has_crossed_it() {
+    fn imp_17_a_train_is_placed_by_how_far_its_head_is_into_its_canton() {
         let line = shared_line();
-        // Un tren de 500 m en los cantones de 2,5 km del primer tramo, de cuatro en cuatro.
-        let at = |row, group, canton, entered, advanced| Placement {
+        // Los cantones de 2,5 km del primer tramo, de cuatro en cuatro.
+        let at = |row, group, canton, progress| Placement {
             row,
             group,
             canton,
-            entered,
-            advanced,
+            progress,
         };
         [
-            ("acaba de asomar", Track::V1, 5_000.0, at(0, 0, 2, 0.0, 0.0)),
-            ("medio tren", Track::V1, 5_250.0, at(0, 0, 2, 0.5, 0.0)),
-            ("la cola cruza", Track::V1, 5_500.0, at(0, 0, 2, 1.0, 0.0)),
-            ("a medio camino", Track::V1, 6_500.0, at(0, 0, 2, 1.0, 0.5)),
-            ("otro grupo", Track::V1, 11_500.0, at(0, 1, 4, 1.0, 0.5)),
-            ("vía 2", Track::V2, 7_250.0, at(0, 0, 2, 0.5, 0.0)),
-            ("vía 2, dentro", Track::V2, 6_000.0, at(0, 0, 2, 1.0, 0.5)),
+            ("acaba de asomar", Track::V1, 5_000.0, at(0, 0, 2, 0.0)),
+            ("a medio camino", Track::V1, 6_250.0, at(0, 0, 2, 0.5)),
+            ("otro grupo", Track::V1, 11_250.0, at(0, 1, 4, 0.5)),
+            (
+                "vía 2, desde el otro extremo",
+                Track::V2,
+                7_000.0,
+                at(0, 0, 2, 0.2),
+            ),
             ("fuera de la línea", Track::V1, -1.0, Placement::default()),
         ]
         .into_iter()
         .for_each(|(case, track, head, expected)| {
-            let tail = head - track.direction() * 500.0;
-            assert_eq!(placement(&line, track, head, tail), expected, "{case}");
+            assert_eq!(placement(&line, track, head), expected, "{case}");
         });
     }
 

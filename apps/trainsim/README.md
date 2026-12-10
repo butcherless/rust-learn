@@ -70,18 +70,19 @@ clap sale con 2.
 - **Cuadro de vías**: un dibujo por tramo, Madrid arriba, con el código y el PK de cada estación a
   los lados. Tiene cuatro carriles: la vía 2 (←, sentido Madrid) sobre la vía 1 (→, sentido
   Sevilla), y por fuera sus apartaderos.
-  - Cada **tren** va dentro de su carril: una flecha del color de su tipo con la etiqueta «tren ·
-    km/h» detrás (delante si detrás no cabe). Toca los mismos cantones que el tren, así que su
-    posición dentro del cantón es aproximada. Al pulsarlo se selecciona. Se ve atenuado si no llega
-    su posición desde hace más de 3 s.
+  - Cada **tren** va dentro de su carril: una flecha del color de su tipo con su velocidad en km/h
+    dentro, y detrás su nombre (delante si detrás no cabe). La punta marca por dónde va. La flecha
+    está a escala, pero nunca es más corta que el número, así que su cola puede asomar un momento
+    sobre el cantón que el tren acaba de dejar. Al pulsarlo se selecciona. Se ve atenuado si no
+    llega su posición desde hace más de 3 s.
   - Un cantón **ocupado** tiene el fondo rojo, cian si lo ocupa el tren seleccionado, y un borde
     naranja discontinuo si está bloqueado.
   - Las **señales** están a la derecha del sentido de la marcha, al final de cada cantón: rojo Hp 0,
     amarillo Ks 2, verde Ks 1; los tres puntos blancos (∴) son un Zs 1 encendido. La grande es la de
     salida del grupo.
-  - Hay un **apartadero** después de cada estación en cada vía, una línea azul discontinua que
-    termina en un triángulo, su señal: gris si está libre, rojo con un tren asignado o dentro y ámbar
-    cuando se le autoriza a salir.
+  - Hay un **apartadero** después de cada estación en cada vía, una línea azul discontinua un 20 %
+    más larga que el tren más largo, con un triángulo al final, su señal: gris si está libre, rojo
+    con un tren asignado o dentro y ámbar cuando se le autoriza a salir.
   - Al pasar por encima de una vía se ven los cantones del grupo con su estado y su señal. Al pulsar
     un grupo se abre su detalle, cantón a cantón, con los botones de bloquear, encender el Zs 1 de su
     señal de salida (autoriza rebasarla en Hp 0) e insertar un tren parado.
@@ -90,7 +91,7 @@ clap sale con 2.
   (tras un frenado de emergencia de 2000 Hz) y retirar de la línea. Al pulsar una fila se selecciona
   el tren.
 - **Adelantamientos**: **Apartar**, en la fila del tren que va delante, lo manda al siguiente
-  apartadero libre que esté al menos tres cantones por delante. Cada apartadero mide 1 km, desde el
+  apartadero libre que esté al menos tres cantones por delante. Cada apartadero mide 888 m, desde el
   principio de su cantón. La señal anterior al apartadero se
   pone en ámbar (Ks 2), el tren entra a 40 km/h como máximo, se detiene al final y deja libre la vía
   general, y el de detrás pasa. **Reanudar** se puede pulsar en cualquier momento desde que está

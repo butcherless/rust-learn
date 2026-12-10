@@ -59,6 +59,7 @@
   .board .train text { font-weight: 600; }
   .board .train.picked polygon { stroke: var(--selected); stroke-width: 2.5; }
   .board .train.picked text { fill: var(--selected); }
+  .board .train text.speed { fill: var(--bg); font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; text-anchor: middle; }
   .board .train.stale { opacity: .4; }
   .board .station rect { fill: #222b38; stroke: var(--muted); }
   .board .station text { text-anchor: middle; font-size: 13px; font-weight: 700; }
@@ -222,7 +223,9 @@ function paintHeader(p) {
 
 // Las medidas del cuadro, en píxeles. El tren y el apartadero tienen un tamaño fijo, mayor que a
 // escala (IMP-17).
-const BOARD = { left: 62, height: 96, lane: 26, minWidth: 900, train: 38, siding: 168 };
+// `icon` es lo que ocupan tres cifras y la punta: ninguna flecha mide menos. `left` deja sitio
+// junto a la estación para la cola de un tren que sale.
+const BOARD = { left: 78, height: 96, lane: 26, minWidth: 900, icon: 34, tip: 8, slope: 8 };
 // Cada carril: sentido de la marcha, borde superior, su borde exterior (el de la derecha de la
 // marcha) y la altura de sus señales, sus trenes, su apartadero y el borde de este.
 const LANES = {
@@ -232,6 +235,10 @@ const LANES = {
 
 // Dónde cae en la pantalla un % de un grupo.
 const at = (box, percent) => box.x + box.w * percent / 100;
+// Lo que miden en pantalla un tren y un apartadero: a la escala de la fila, salvo que así la
+// velocidad no cupiera. El apartadero es siempre un 20 % mayor que el tren más largo.
+const trainSize = (meters, box) => Math.max(BOARD.icon, meters * box.scale);
+const sidingSize = (s, box) => Math.max(1.2 * BOARD.icon, s.length * box.scale);
 const title = (text) => `<title>${esc(text)}</title>`;
 const rect = (cls, x, y, w, h) => `<rect class="${cls}" x="${x}" y="${y}" width="${Math.max(w, 0)}" height="${h}"/>`;
 const rail = (x1, y1, x2, y2) => `<line class="rail" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"/>`;
@@ -243,7 +250,7 @@ function layout(groups, width) {
   return groups.reduce((boxes, g) => {
     const last = boxes[boxes.length - 1];
     const x = last ? last.x + last.w : BOARD.left;
-    return [...boxes, { x, w: width * (g.end - g.start) / total }];
+    return [...boxes, { x, w: width * (g.end - g.start) / total, scale: width / total }];
   }, []);
 }
 
@@ -274,51 +281,49 @@ function siding(s, number, box) {
   if (!s) return "";
   const lane = LANES[number];
   const entry = at(box, s.start);
-  const end = entry + lane.dir * BOARD.siding;
-  const x = end - lane.dir * 6;
-  const y = lane.siding + lane.dir * 3;
+  const size = sidingSize(s, box);
+  const from = entry + lane.dir * BOARD.slope;
+  const to = from + lane.dir * size;
+  // La señal va en el sexto final, que le sobra al tren más largo.
+  const x = to - lane.dir * size / 12;
+  const y = lane.siding;
   return `<g>${title(s.text)}
-    <path class="siding" d="M ${entry} ${lane.outer} L ${entry + lane.dir * 12} ${lane.far} H ${end} L ${end + lane.dir * 12} ${lane.outer}"/>
-    <polygon class="loop ${s.aspect || "off"}" points="${x - 6},${y - 5} ${x + 6},${y - 5} ${x},${y + 6}"/></g>`;
+    <path class="siding" d="M ${entry} ${lane.outer} L ${from} ${lane.far} H ${to} L ${to + lane.dir * BOARD.slope} ${lane.outer}"/>
+    <polygon class="loop ${s.aspect || "off"}" points="${x - 4},${y - 4} ${x + 4},${y - 4} ${x},${y + 5}"/></g>`;
 }
-
-// Un tren dentro de su carril o de su apartadero: una flecha con la etiqueta detrás; delante si
-// detrás no cabe. La flecha toca los mismos cantones que el tren (IMP-17): cabalga sobre la junta
-// mientras entra en uno y, ya entero, lo recorre de un extremo a otro.
 function train(t, row, boxes, width) {
   const lane = LANES[t.track];
   const box = boxes[t.sim.group];
   const cell = row.groups[t.sim.group].tracks[t.track - 1];
   const aside = t.sim.aside ? cell.siding : null;
   const canton = cell.cantons.find((c) => c.id === t.sim.canton);
-  const room = box.w * canton.width / 100;
-  const length = Math.min(BOARD.train, room);
   const entry = at(box, lane.dir === 1 ? canton.offset : canton.offset + canton.width);
-  const inside = entry + lane.dir * (length * t.sim.entered + (room - length) * t.sim.advanced);
-  // La flecha entera queda dentro del tramo, aunque la cola siga en el de antes.
-  const onTrack = lane.dir === 1
-    ? Math.max(inside, BOARD.left + length)
-    : Math.min(inside, BOARD.left + width - length);
-  const head = aside ? at(box, aside.start) + lane.dir * (BOARD.siding - 18) : onTrack;
+  // La punta marca por dónde va la cabeza de verdad, así que avanza al ritmo del tren. Apartado,
+  // para donde acabaría el tren más largo, antes de la señal.
+  const head = aside
+    ? at(box, aside.start) + lane.dir * (BOARD.slope + sidingSize(aside, box) / 1.2)
+    : entry + lane.dir * box.w * canton.width / 100 * t.sim.progress;
   const y = aside ? lane.siding : lane.train;
-  const tail = head - lane.dir * length;
-  const nose = head - lane.dir * 9;
-  const caption = `${t.label} · ${t.sim.kmh}`;
-  const behind = (lane.dir === 1 ? tail - BOARD.left : BOARD.left + width - tail) > 20 + 7 * caption.length;
-  const from = behind ? tail : head;
+  const tail = head - lane.dir * trainSize(Math.abs(t.sim.head - t.sim.tail), box);
+  const nose = head - lane.dir * BOARD.tip;
+  const behind = !aside && (lane.dir === 1 ? tail - BOARD.left : BOARD.left + width - tail) > 20 + 7 * t.label.length;
+  // Apartado, la etiqueta va pasado el apartadero, para no tapar su señal.
+  const front = aside
+    ? at(box, aside.start) + lane.dir * (sidingSize(aside, box) + 2 * BOARD.slope)
+    : head;
+  const from = behind ? tail : front;
   const out = behind ? -lane.dir : lane.dir;
   const cls = ["train", `k-${t.kind}`, t.number === picked ? "picked" : "", t.sim.stale ? "stale" : ""].join(" ");
-  return `<g class="${cls}" data-train="${t.number}">${title(`${t.label} · ${t.sim.status}`)}
-    <polygon points="${tail},${y - 6} ${nose},${y - 6} ${head},${y} ${nose},${y + 6} ${tail},${y + 6}"/>
+  return `<g class="${cls}" data-train="${t.number}">${title(`${t.label} · ${t.sim.kmh} km/h · ${t.sim.status}`)}
+    <polygon points="${tail},${y - 7} ${nose},${y - 7} ${head},${y} ${nose},${y + 7} ${tail},${y + 7}"/>
+    <text class="speed" x="${(tail + nose) / 2}" y="${y + 3.5}">${t.sim.kmh}</text>
     <line x1="${from + out * 2}" y1="${y}" x2="${from + out * 16}" y2="${y}"/>
-    <text x="${from + out * 20}" y="${y + 4}" text-anchor="${out === 1 ? "start" : "end"}">${esc(caption)}</text></g>`;
+    <text x="${from + out * 20}" y="${y + 4}" text-anchor="${out === 1 ? "start" : "end"}">${esc(t.label)}</text></g>`;
 }
-
-// El nombre de un grupo va justo encima de la vía 2, a la altura de su apartadero: si el grupo
-// tiene uno, el nombre se aparta a su izquierda.
 function groupName(g, box) {
   const s = g.tracks[1].siding;
-  const free = s ? at(box, s.start) - BOARD.siding - 18 : Infinity;
+  // Deja libre el apartadero y la etiqueta del tren que haya en él.
+  const free = s ? at(box, s.start) - sidingSize(s, box) - 90 : Infinity;
   const x = Math.min(box.x + 2, free - 6.5 * g.name.length);
   const y = LANES[2].top - 4;
   return `<g>${title(`${g.name} · ${g.cantons} cantones · ${g.length} km`)}${rect("hit", x, y - 9, 6.5 * g.name.length, 12)}<text class="name" x="${x}" y="${y}">${esc(g.name)}</text></g>`;
@@ -344,7 +349,7 @@ function paintRows(p) {
       return `<g class="group${sel}" data-row="${r}" data-group="${k}">${groupName(g, box)}${tracks}</g>`;
     }).join("");
     const trains = p.trains.filter((t) => t.sim && t.sim.row === r).map((t) => train(t, row, boxes, width)).join("");
-    return `<svg width="${total}" height="${BOARD.height}">${groups}${trains}${station(row.from, 4)}${station(row.to, total - 54)}</svg>`;
+    return `<svg width="${total}" height="${BOARD.height}">${groups}${station(row.from, 4)}${station(row.to, total - 54)}${trains}</svg>`;
   }).join("");
 }
 
