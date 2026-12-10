@@ -23,7 +23,7 @@ use super::line::{CantonId, JunctionId, Line, Track};
 use super::log::LogEntry;
 use super::radio::Order;
 use super::rolling_stock::{Consist, Grade, TrainKind, consist};
-use super::signals::{Aspect, SignalState, Trackside};
+use super::signals::{Announcement, Aspect, SignalState, Trackside};
 use super::train_id::{TrainNumber, label};
 use super::units::{Meters, format_km};
 
@@ -129,6 +129,8 @@ pub struct TrainSpec {
     pub head: Meters,
     /// El viaje planificado (TRN-08).
     pub itinerary: Itinerary,
+    /// Lo que se le anuncia de la primera señal (COM-05).
+    pub announced: Announcement,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -512,6 +514,17 @@ impl Interlocking {
             let reason = format!("{} no está libre", self.line.canton_name(target));
             return (self, vec![held(reason)]);
         }
+        // En origen la señal de salida de la estación anuncia la primera señal; a un tren
+        // insertado no se la anuncia nadie (COM-05).
+        let announced = match canton {
+            None => self
+                .line
+                .next(track, target)
+                .map_or(Announcement::Hp0, |c| {
+                    Announcement::of(self.aspect(track, c))
+                }),
+            Some(_) => Announcement::Hp0,
+        };
         let number = self.next[track.index()];
         self.next[track.index()] = number.following();
         let record = TrainRecord {
@@ -542,6 +555,7 @@ impl Interlocking {
             consist,
             head,
             itinerary: Itinerary::plan(&self.line, track, target, head),
+            announced,
         });
         (self, vec![spawn, Output::Log(LogEntry::info(now, text))])
     }
@@ -1187,6 +1201,53 @@ mod tests {
         };
         assert_eq!(spec.number, TrainNumber(102));
         assert!((spec.head - (571_100.0 - 85.7)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn com_05_the_departure_signal_announces_the_first_signal() {
+        let dispatch = || Command::Dispatch {
+            track: Track::V1,
+            kind: TrainKind::Regional,
+            grade: Grade::default(),
+        };
+        let insert = Command::Insert {
+            track: Track::V1,
+            canton: CantonId(5),
+            kind: TrainKind::Regional,
+            grade: Grade::default(),
+        };
+        // (caso, cantón bloqueado, orden, lo anunciado)
+        [
+            ("vía libre", None, dispatch(), Announcement::NotHp0),
+            (
+                "primera señal en Hp 0",
+                Some(1),
+                dispatch(),
+                Announcement::Hp0,
+            ),
+            (
+                "primera señal en Ks 2",
+                Some(2),
+                dispatch(),
+                Announcement::NotHp0,
+            ),
+            ("insertado", None, insert, Announcement::Hp0),
+        ]
+        .into_iter()
+        .for_each(|(case, blocked, order, expected)| {
+            let il = blocked.into_iter().fold(interlocking(), |il, c| {
+                let block = Command::ToggleBlock {
+                    track: Track::V1,
+                    canton: CantonId(c),
+                };
+                command(il, block).0
+            });
+            let (_, out) = command(il, order);
+            let Some(Output::Spawn(spec)) = out.first() else {
+                panic!("{case}: no crea el tren: {out:?}");
+            };
+            assert_eq!(spec.announced, expected, "{case}");
+        });
     }
 
     #[test]

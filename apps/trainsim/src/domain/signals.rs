@@ -37,6 +37,25 @@ pub struct SignalState {
     pub zs1: bool,
 }
 
+/// Lo que el maquinista sabe de la siguiente señal antes de verla (COM-05).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Announcement {
+    /// Tras un Ks 2 o un Hp 0, o sin ninguna señal anterior: la siguiente está en Hp 0.
+    Hp0,
+    /// Tras un Ks 1: la siguiente no está en Hp 0, pero puede estar en Ks 2.
+    NotHp0,
+}
+
+impl Announcement {
+    /// Lo que anuncia una señal cuando la siguiente muestra `next`.
+    pub fn of(next: Aspect) -> Announcement {
+        match next {
+            Aspect::Hp0 => Announcement::Hp0,
+            Aspect::Ks2 | Aspect::Ks1 => Announcement::NotHp0,
+        }
+    }
+}
+
 /// Una señal apagada vale Hp 0, sin Zs 1, con los imanes activos (COM-04).
 pub const DARK: SignalState = SignalState {
     aspect: Aspect::Hp0,

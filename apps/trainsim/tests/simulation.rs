@@ -65,6 +65,21 @@ fn trn_08_the_trip_follows_a_train_from_its_dispatch_to_its_arrival() {
 }
 
 #[test]
+fn com_05_on_a_clear_line_a_departing_train_never_slows_down() {
+    let number = TrainNumber(101);
+    TrainKind::ALL.into_iter().for_each(|kind| {
+        let start = dispatch(sim(short_line(), Options::default()), kind);
+        // La velocidad cada segundo en los primeros 3 minutos, que pasan de la primera señal.
+        let speeds: Vec<f64> = std::iter::successors(Some(start), |s| Some(s.clone().run(1.0)))
+            .take(180)
+            .map(|s| s.train(number).expect("sigue en la línea").v)
+            .collect();
+        let slowed = speeds.windows(2).position(|w| w[1] < w[0]);
+        assert_eq!(slowed, None, "{kind:?}: frena a los {slowed:?} s");
+    });
+}
+
+#[test]
 fn trn_09_on_a_clear_line_the_eta_matches_the_arrival() {
     TrainKind::ALL.into_iter().for_each(|kind| {
         let line = short_line();

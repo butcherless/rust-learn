@@ -21,7 +21,7 @@ use super::line::{CantonId, Line, Signal, Track};
 use super::pzb::{CURVE_500, ForcedCause, MAGNET_500, Pzb, PzbEvent};
 use super::radio::{Call, Order, OrderMessage};
 use super::rolling_stock::{Consist, TrainKind, TrainType, acceleration, effective_vmax};
-use super::signals::{Aspect, SignalState, Trackside};
+use super::signals::{Announcement, Aspect, SignalState, Trackside};
 use super::train_id::{TrainNumber, label};
 use super::units::{Meters, Mps, kmh, mps};
 
@@ -63,15 +63,6 @@ impl Default for DriverParams {
             waiting_call: 180.0,
         }
     }
-}
-
-/// Lo que el maquinista sabe de la siguiente señal antes de verla (COM-05).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Announcement {
-    /// Tras un Ks 2, tras un Hp 0 o al empezar: la siguiente está en Hp 0.
-    Hp0,
-    /// Tras un Ks 1: la siguiente no está en Hp 0, pero puede estar en Ks 2.
-    NotHp0,
 }
 
 /// El estado de conducción, por prioridad (especificación, c).
@@ -186,8 +177,8 @@ struct Ahead {
 }
 
 impl Train {
-    /// El tren recién reservado, parado (TRN-02, TRN-03): la primera señal vale Hp 0 hasta que
-    /// la vea (COM-05).
+    /// El tren recién reservado, parado (TRN-02, TRN-03). Hasta que vea la primera señal, conduce
+    /// según lo que se le ha anunciado de ella (COM-05).
     pub fn new(spec: &TrainSpec) -> Train {
         Train {
             number: spec.number,
@@ -199,7 +190,7 @@ impl Train {
             pzb: Pzb::new(spec.kind.spec().zugart),
             status: DrivingStatus::Hp0,
             itinerary: spec.itinerary.clone(),
-            announced: Announcement::Hp0,
+            announced: spec.announced,
             after_ks2: false,
             sight: None,
             stop_order: false,
@@ -775,6 +766,7 @@ mod tests {
             consist: consist(kind, Grade::default()),
             head,
             itinerary: Itinerary::plan(&line, track, from, head),
+            announced: Announcement::Hp0,
         };
         Train {
             v: mps(speed_kmh),
