@@ -47,11 +47,11 @@
   .board .canton.occupied { fill: var(--occupied); opacity: .55; }
   .board .canton.picked { fill: var(--selected); }
   .board .blocked { fill: none; stroke: var(--blocked); stroke-width: 2; stroke-dasharray: 5 3; }
-  .board .sig { stroke: #fff; stroke-width: 1.5; }
+  .board .sig { stroke: #000; }
   .board .sig.hp0 { fill: var(--hp0); } .board .sig.ks2 { fill: var(--ks2); } .board .sig.ks1 { fill: var(--ks1); }
   .board .zs1 { fill: var(--zs1); font-size: 14px; text-anchor: middle; }
   .board .siding { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 6 4; }
-  .board .loop { fill: var(--muted); stroke: #fff; stroke-width: 1.2; }
+  .board .loop { fill: var(--muted); stroke: #000; stroke-width: 1.2; }
   .board .loop.hp0 { fill: var(--hp0); } .board .loop.ks2 { fill: var(--ks2); }
   .board .train { cursor: pointer; }
   .board .train polygon { fill: var(--c); stroke: #000; }
@@ -262,7 +262,7 @@ function track(cell, number, box, mine) {
   const rails = [lane.top, lane.top + BOARD.lane].map((y) => rail(box.x, y, box.x + box.w, y)).join("");
   // Cada señal, antes del final de su cantón y a la derecha del sentido de la marcha.
   const signals = [...cell.marks, cell.signal].filter(Boolean).map((m) => {
-    const r = m === cell.signal ? 6 : 4.25;
+    const r = m === cell.signal ? 5.5 : 3.5;
     const x = at(box, m.offset) - lane.dir * (r + 2);
     const zs1 = m.zs1 ? `<text class="zs1" x="${x - lane.dir * (r + 9)}" y="${lane.signal + 4}">∴</text>` : "";
     return `<circle class="sig ${m.aspect}" cx="${x}" cy="${lane.signal}" r="${r}">${title(m.text)}</circle>${zs1}`;
