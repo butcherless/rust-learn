@@ -296,16 +296,38 @@ function headOf(t, row, boxes) {
 
 const trainClass = (t) => ["train", `k-${t.kind}`, t.number === picked ? "picked" : "", t.sim.stale ? "stale" : ""].join(" ");
 const trainTitle = (t) => title(`${t.label} · ${t.sim.kmh} km/h · ${t.sim.status}`);
+const speed = (t, x, y) => `<text class="speed" x="${x}" y="${y + 3.5}">${t.sim.kmh}</text>`;
 
-function train(t, row, boxes, width) {
+// Un tren que está pasando de una fila a la siguiente: dónde empieza la vía en la nueva y acaba en
+// la anterior, hasta dónde llega allí la cola y cuántos píxeles se ven en cada una. Null si va
+// entero en su fila o sale de la estación de origen, que no tiene fila anterior.
+function across(t, rows, width) {
   const lane = LANES[t.track];
+  const before = rows[t.sim.row - lane.dir];
+  if (!before) return null;
+  const row = rows[t.sim.row];
+  const boxes = layout(row.groups, width);
+  const [start, end] = lane.dir === 1 ? [BOARD.left, BOARD.left + width] : [BOARD.left + width, BOARD.left];
+  const front = lane.dir * (headOf(t, row, boxes) - start);
+  // Lo que aún no ha salido, en las unidades de la vía: cada fila tiene su escala.
+  const rest = t.sim.drawn - front / boxes[0].scale;
+  if (rest <= 0) return null;
+  const back = rest * layout(before.groups, width)[0].scale;
+  return { start, end, tail: end - lane.dir * back, front, back };
+}
+
+function train(t, rows, boxes, width) {
+  const lane = LANES[t.track];
+  const row = rows[t.sim.row];
   const box = boxes[t.sim.group];
   const aside = t.sim.aside ? row.groups[t.sim.group].tracks[t.track - 1].siding : null;
   // La punta marca por dónde va la cabeza, así que avanza al ritmo del tren.
   const head = headOf(t, row, boxes);
   const y = aside ? lane.siding : lane.train;
-  const tail = head - lane.dir * t.sim.drawn * box.scale;
-  const nose = head - lane.dir * BOARD.tip;
+  // Al pasar de fila, la cola que aún no ha entrado se dibuja solo en la anterior.
+  const split = across(t, rows, width);
+  const tail = split ? split.start : head - lane.dir * t.sim.drawn * box.scale;
+  const nose = lane.dir * (head - tail) > BOARD.tip ? head - lane.dir * BOARD.tip : tail;
   // La etiqueta va pegada a la cola, o a la cabeza si detrás no cabe. En la vía el hueco acaba en
   // la estación; el apartadero va por fuera de ella y llega hasta el borde del cuadro.
   const margin = aside ? 0 : BOARD.left;
@@ -315,22 +337,18 @@ function train(t, row, boxes, width) {
   const out = behind ? -lane.dir : lane.dir;
   return `<g class="${trainClass(t)}" data-train="${t.number}">${trainTitle(t)}
     <polygon points="${tail},${y - BOARD.half} ${nose},${y - BOARD.half} ${head},${y} ${nose},${y + BOARD.half} ${tail},${y + BOARD.half}"/>
-    <text class="speed" x="${(tail + nose) / 2}" y="${y + 3.5}">${t.sim.kmh}</text>
+    ${!split || split.front >= split.back ? speed(t, (tail + nose) / 2, y) : ""}
     <text x="${from + out * 4}" y="${y + 4}" text-anchor="${out === 1 ? "start" : "end"}">${esc(t.label)}</text></g>`;
 }
 // La cola de un tren cuya cabeza ya está en la fila siguiente, al final de la fila que deja.
 function leftBehind(t, rows, width) {
-  const lane = LANES[t.track];
-  const row = rows[t.sim.row];
-  const boxes = layout(row.groups, width);
-  const [start, end] = lane.dir === 1 ? [BOARD.left, BOARD.left + width] : [BOARD.left + width, BOARD.left];
-  // Lo que aún no ha salido, en las unidades de la vía: cada fila tiene su escala.
-  const rest = t.sim.drawn - lane.dir * (headOf(t, row, boxes) - start) / boxes[0].scale;
-  if (rest <= 0) return "";
-  const tail = end - lane.dir * rest * layout(rows[t.sim.row - lane.dir].groups, width)[0].scale;
-  const y = lane.train;
+  const split = across(t, rows, width);
+  if (!split) return "";
+  const { tail, end, front, back } = split;
+  const y = LANES[t.track].train;
   return `<g class="${trainClass(t)}" data-train="${t.number}">${trainTitle(t)}
-    <polygon points="${tail},${y - BOARD.half} ${end},${y - BOARD.half} ${end},${y + BOARD.half} ${tail},${y + BOARD.half}"/></g>`;
+    <polygon points="${tail},${y - BOARD.half} ${end},${y - BOARD.half} ${end},${y + BOARD.half} ${tail},${y + BOARD.half}"/>
+    ${back > front ? speed(t, (tail + end) / 2, y) : ""}</g>`;
 }
 
 function groupName(g, box) {
@@ -362,7 +380,7 @@ function paintRows(p) {
       return `<g class="group${sel}" data-row="${r}" data-group="${k}">${groupName(g, box)}${tracks}</g>`;
     }).join("");
     const running = p.trains.filter((t) => t.sim);
-    const trains = running.filter((t) => t.sim.row === r).map((t) => train(t, row, boxes, width)).join("")
+    const trains = running.filter((t) => t.sim.row === r).map((t) => train(t, p.rows, boxes, width)).join("")
       + running.filter((t) => t.sim.row === r + LANES[t.track].dir).map((t) => leftBehind(t, p.rows, width)).join("");
     return `<svg width="${total}" height="${BOARD.height}">${groups}${station(row.from, 4)}${station(row.to, total - 54)}${trains}</svg>`;
   }).join("");
