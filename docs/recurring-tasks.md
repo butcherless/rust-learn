@@ -79,6 +79,7 @@
   | escrutinio-simulador | 90.31 % (108/1114) | 86.45 % (151/1114), below the 90 % minimum |
   | escrutinio-servicio | 93.51 % (78/1202) | 94.09 % (71/1202) |
   | escrutinio-contrato | 91.30 % (24/276) | 93.84 % (17/276) |
+  | trainsim (2026-12-11) | 98.47 % (120/7868) | 98.43 % (121/7693) |
 
   1.100.0 (2026-11-15) and 1.100.1 (2026-11-28) still leave pr-checker and escrutinio-simulador below
   the minimum, so nothing changed. On 2026-12-04 the stable release is still 1.100.1 and, with
