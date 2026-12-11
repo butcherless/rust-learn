@@ -75,10 +75,10 @@ clap sale con 2.
     está a escala, pero nunca es más corta que el número. Al pasar de un dibujo al siguiente, la
     cola se sigue viendo al final del anterior hasta que sale de él. Al pulsarlo se selecciona. Se
     ve atenuado si no llega su posición desde hace más de 3 s.
-  - Un cantón **ocupado** tiene el fondo rojo, cian si lo ocupa el tren seleccionado, y un borde
-    naranja discontinuo si está bloqueado. Sigue ocupado, con su señal en Hp 0 y la anterior en
+  - Un cantón **ocupado** lleva una franja roja del ancho de un tren, que no llega a las señales
+    (cian si lo ocupa el tren seleccionado). Sigue ocupado, con su señal en Hp 0 y la anterior en
     Ks 2, hasta que la flecha sale del todo de él, algo después de que el enclavamiento lo dé por
-    libre.
+    libre. Un cantón **bloqueado** tiene un borde naranja discontinuo.
   - Las **señales** están a la derecha del sentido de la marcha, al final de cada cantón: rojo Hp 0,
     amarillo Ks 2, verde Ks 1; los tres puntos blancos (∴) son un Zs 1 encendido. La grande es la de
     salida del grupo.

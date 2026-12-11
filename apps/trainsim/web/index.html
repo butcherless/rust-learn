@@ -222,12 +222,12 @@ function paintHeader(p) {
 
 // Las medidas del cuadro, en píxeles. `left` deja sitio junto a la estación para la cola de un
 // tren que sale; con menos de `minWidth` la velocidad no cabría en la flecha (IMP-17).
-const BOARD = { left: 78, height: 96, lane: 26, minWidth: 1130, tip: 8, slope: 8 };
+const BOARD = { left: 78, height: 96, lane: 26, minWidth: 1130, tip: 8, slope: 8, half: 6 };
 // Cada carril: sentido de la marcha, borde superior, su borde exterior (el de la derecha de la
 // marcha) y la altura de sus señales, sus trenes, su apartadero y el borde de este.
 const LANES = {
-  1: { dir: 1, top: 48, outer: 74, signal: 67, train: 56, siding: 84, far: 94 },
-  2: { dir: -1, top: 22, outer: 22, signal: 29, train: 40, siding: 12, far: 3 },
+  1: { dir: 1, top: 48, outer: 74, signal: 68, train: 55, siding: 84, far: 94 },
+  2: { dir: -1, top: 22, outer: 22, signal: 28, train: 41, siding: 12, far: 3 },
 };
 
 // Dónde cae en la pantalla un % de un grupo.
@@ -254,7 +254,8 @@ function track(cell, number, box, mine) {
     const x = at(box, c.offset);
     const w = box.w * c.width / 100;
     const state = mine && c.labels.includes(mine) ? "picked" : c.occupied ? "occupied" : null;
-    return (state ? rect(`canton ${state}`, x, lane.top + 1, w, BOARD.lane - 2) : "")
+    // Ocupado, solo el ancho de un tren: las señales quedan fuera.
+    return (state ? rect(`canton ${state}`, x, lane.train - BOARD.half, w, 2 * BOARD.half) : "")
       + (c.blocked ? rect("blocked", x + 2, lane.top + 2, w - 4, BOARD.lane - 4) : "")
       + rail(x + w, lane.outer - 3, x + w, lane.outer + 3);
   }).join("");
@@ -313,7 +314,7 @@ function train(t, row, boxes, width) {
   const from = behind ? tail : head;
   const out = behind ? -lane.dir : lane.dir;
   return `<g class="${trainClass(t)}" data-train="${t.number}">${trainTitle(t)}
-    <polygon points="${tail},${y - 7} ${nose},${y - 7} ${head},${y} ${nose},${y + 7} ${tail},${y + 7}"/>
+    <polygon points="${tail},${y - BOARD.half} ${nose},${y - BOARD.half} ${head},${y} ${nose},${y + BOARD.half} ${tail},${y + BOARD.half}"/>
     <text class="speed" x="${(tail + nose) / 2}" y="${y + 3.5}">${t.sim.kmh}</text>
     <text x="${from + out * 4}" y="${y + 4}" text-anchor="${out === 1 ? "start" : "end"}">${esc(t.label)}</text></g>`;
 }
@@ -329,7 +330,7 @@ function leftBehind(t, rows, width) {
   const tail = end - lane.dir * rest * layout(rows[t.sim.row - lane.dir].groups, width)[0].scale;
   const y = lane.train;
   return `<g class="${trainClass(t)}" data-train="${t.number}">${trainTitle(t)}
-    <polygon points="${tail},${y - 7} ${end},${y - 7} ${end},${y + 7} ${tail},${y + 7}"/></g>`;
+    <polygon points="${tail},${y - BOARD.half} ${end},${y - BOARD.half} ${end},${y + BOARD.half} ${tail},${y + BOARD.half}"/></g>`;
 }
 
 function groupName(g, box) {
