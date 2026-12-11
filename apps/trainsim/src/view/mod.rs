@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::domain::interlocking::{CtcState, CtcTrack, Siding, SidingStage};
+use crate::domain::interlocking::{CtcState, CtcTrack, Siding, SidingStage, TrainRecord};
 use crate::domain::line::{
     CantonId, Line, SIDING_LENGTH, SIDING_OVERLAP, SIDING_SPAN, Station, Track,
 };
@@ -191,6 +191,8 @@ pub struct TrainRow {
 pub struct TrainSim {
     /// La hora de Madrid a la que llegaría a su estación final, `HH:MM`, o `—` (TRN-09).
     pub eta: String,
+    /// El tren que le persigue por su vía, o `—`.
+    pub follower: String,
     pub head: f64,
     pub tail: f64,
     pub pk: String,
@@ -761,6 +763,18 @@ fn placement(line: &Line, track: Track, head: f64) -> Placement {
     }
 }
 
+/// El tren que va detrás de `body`: de los de su vía cuya cabeza no ha llegado a la suya, el más
+/// cercano.
+fn follower<'a>(ctc: &'a CtcState, world: &World, body: &Body) -> Option<&'a TrainRecord> {
+    let along = |b: &Body| b.head * b.track.direction();
+    ctc.trains
+        .iter()
+        .filter_map(|t| world.body(t.record.number).map(|(b, _)| (&t.record, b)))
+        .filter(|(_, other)| other.track == body.track && along(other) < along(body))
+        .max_by(|(_, a), (_, b)| along(a).total_cmp(&along(b)))
+        .map(|(record, _)| record)
+}
+
 fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<TrainRow> {
     ctc.trains
         .iter()
@@ -774,6 +788,8 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                     eta: arrival(record, body, at)
                         .and_then(|(eta, _)| madrid_time(eta, "%H:%M"))
                         .unwrap_or_else(|| String::from("—")),
+                    follower: follower(ctc, world, body)
+                        .map_or_else(|| String::from("—"), TrainRecord::label),
                     head: body.head,
                     tail: body.tail,
                     pk: format_km(body.head),
@@ -1132,6 +1148,45 @@ mod tests {
             .checked_add(jiff::SignedDuration::from_hours(1))
             .expect("hora válida");
         assert_eq!(shown, Some(later.strftime("%H:%M").to_string()));
+    }
+
+    #[test]
+    fn imp_13_each_train_names_the_one_chasing_it_on_its_track() {
+        let line = shared_line();
+        let sim = [
+            (Track::V1, 10),
+            (Track::V1, 30),
+            (Track::V1, 20),
+            (Track::V2, 100),
+            (Track::V2, 110),
+        ]
+        .into_iter()
+        .fold(
+            Simulation::new(Arc::clone(&line), start(), Options::default()),
+            |sim, (track, canton)| {
+                sim.operator(OperatorCommand::Insert {
+                    track,
+                    canton: CantonId(canton),
+                    kind: TrainKind::Regional,
+                })
+            },
+        )
+        .run(1.0);
+        let chased: Vec<(String, String)> = view(&sim, &line)
+            .trains
+            .into_iter()
+            .filter_map(|t| t.sim.map(|s| (t.label, s.follower)))
+            .collect();
+        // En vía 1 van, de delante atrás, 103, 105 y 101; en vía 2, que baja, 102 y 104.
+        let expected = [
+            ("RE 101", "—"),
+            ("RE 102", "RE 104"),
+            ("RE 103", "RE 105"),
+            ("RE 104", "—"),
+            ("RE 105", "RE 101"),
+        ]
+        .map(|(train, follower)| (String::from(train), String::from(follower)));
+        assert_eq!(chased, expected);
     }
 
     #[test]

@@ -92,7 +92,8 @@ clap sale con 2.
 - **Trenes**: de cada uno, su hora estimada de llegada a la estación final (ETA, hora de Madrid,
   suponiendo la vía libre), su cantón según el describidor, la composición, el PK, la velocidad, el
   estado de la PZB, lo que hace el maquinista y las órdenes de radio: parar, continuar, orden escrita
-  (tras un frenado de emergencia de 2000 Hz) y retirar de la línea. Al pulsar una fila se selecciona
+  (tras un frenado de emergencia de 2000 Hz) y retirar de la línea. La última columna, **Anterior**,
+  dice qué tren le persigue: el más cercano por detrás en su vía. Al pulsar una fila se selecciona
   el tren.
 - **Adelantamientos**: **Apartar**, en la fila del tren que va delante, lo manda al siguiente
   apartadero libre que esté al menos tres cantones por delante. Cada apartadero está al final de su
@@ -109,7 +110,8 @@ clap sale con 2.
 - **Registro**: los últimos 150 avisos, el más reciente arriba, con la hora UTC de quien los emite.
 - **Tablas**: los tramos, los tipos de tren y la carga de los mercancías con la pendiente actual.
 
-La ETA, el PK, la velocidad, la PZB y la posición de cada tren en el cuadro los da el simulador: un CTC
+La ETA, el tren anterior, el PK, la velocidad, la PZB y la posición de cada tren en el cuadro los da
+el simulador: un CTC
 real no los conoce, y el puesto no los usa para decidir.
 
 ## API
