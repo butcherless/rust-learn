@@ -832,10 +832,12 @@ impl Interlocking {
         }
     }
 
-    /// Si el cantón y los anteriores que pide TRN-11 están libres.
+    /// Si están libres el cantón del apartadero, los anteriores que pide TRN-11 y el siguiente,
+    /// donde desemboca.
     fn clear_to_rejoin(&self, track: Track, canton: CantonId) -> bool {
         std::iter::successors(Some(canton), |&c| self.line.previous(track, c))
             .take(1 + SIDING_APPROACH)
+            .chain(self.line.next(track, canton))
             .all(|c| self.track(track).free(c))
     }
 
@@ -1651,21 +1653,23 @@ mod tests {
             siding_of(&il, 101).map(|s| s.stage),
             Some(SidingStage::Leaving)
         );
-        // El otro tren pasa de largo: al dejar libre el cantón 20, vuelve.
-        let il = [19, 20].into_iter().fold(il, |il, junction| {
+        // El otro tren pasa de largo. Aún no puede volver cuando deja libre el cantón 20: está
+        // en el 21, donde desemboca el apartadero.
+        let il = [19, 20, 21].into_iter().fold(il, |il, junction| {
             let il = pulse(il, Track::V1, junction, 1, Passage::First);
             pulse(il, Track::V1, junction, 47, Passage::Rest)
         });
+        assert!(!occupied(&il, 20));
         assert_eq!(
             siding_of(&il, 101).map(|s| s.stage),
             Some(SidingStage::Leaving)
         );
-        let il = pulse(il, Track::V1, 21, 1, Passage::First);
+        let il = pulse(il, Track::V1, 22, 1, Passage::First);
         let (il, out) = apply(
             il,
             Input::Axle(AxlePulse {
                 track: Track::V1,
-                junction: JunctionId(21),
+                junction: JunctionId(22),
                 axles: 47,
                 passage: Passage::Rest,
             }),
