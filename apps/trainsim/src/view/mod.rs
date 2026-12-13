@@ -23,7 +23,7 @@ use crate::domain::rolling_stock::{Family, Grade, MAX_TRAIN_LENGTH, TrainKind};
 use crate::domain::signals::Aspect;
 use crate::domain::train::{Body, STOP_BEFORE_SIGNAL};
 use crate::domain::train_id::{TrainNumber, label};
-use crate::domain::units::{format_km, kmh};
+use crate::domain::units::{format_distance, format_km, kmh};
 use crate::domain::world::World;
 use crate::runtime::clock::TimeFactor;
 pub use tables::{LoadRow, SectionRow, TypeRow};
@@ -195,6 +195,8 @@ pub struct TrainSim {
     pub eta: String,
     /// El tren que le persigue por su vía, o `—`.
     pub follower: String,
+    /// Los metros libres entre su cola y la cabeza del que le persigue, o `—`.
+    pub gap: String,
     pub head: f64,
     pub tail: f64,
     pub pk: String,
@@ -786,12 +788,15 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                 let age = now.duration_since(at).as_secs_f64().max(0.0);
                 let place = placement(line, body.track, body.head);
                 let placed = placed(line, t.siding, body);
+                let chaser = follower(ctc, world, body);
                 TrainSim {
                     eta: arrival(record, body, at)
                         .and_then(|(eta, _)| madrid_time(eta, "%H:%M"))
                         .unwrap_or_else(|| String::from("—")),
-                    follower: follower(ctc, world, body)
-                        .map_or_else(|| String::from("—"), TrainRecord::label),
+                    follower: chaser.map_or_else(|| String::from("—"), TrainRecord::label),
+                    gap: chaser
+                        .and_then(|c| world.gap(record.number, c.number, now))
+                        .map_or_else(|| String::from("—"), format_distance),
                     head: body.head,
                     tail: body.tail,
                     pk: format_km(body.head),
@@ -1176,20 +1181,27 @@ mod tests {
             },
         )
         .run(1.0);
-        let chased: Vec<(String, String)> = view(&sim, &line)
+        let chased: Vec<(String, String, String)> = view(&sim, &line)
             .trains
             .into_iter()
-            .filter_map(|t| t.sim.map(|s| (t.label, s.follower)))
+            .filter_map(|t| t.sim.map(|s| (t.label, s.follower, s.gap)))
             .collect();
-        // En vía 1 van, de delante atrás, 103, 105 y 101; en vía 2, que baja, 102 y 104.
+        // En vía 1 van, de delante atrás, 103, 105 y 101; en vía 2, que baja, 102 y 104. Con el
+        // que no tiene detrás no hay distancia.
         let expected = [
-            ("RE 101", "—"),
-            ("RE 102", "RE 104"),
-            ("RE 103", "RE 105"),
-            ("RE 104", "—"),
-            ("RE 105", "RE 101"),
+            ("RE 101", "—", "—"),
+            ("RE 102", "RE 104", "24,9 km"),
+            ("RE 103", "RE 105", "24,9 km"),
+            ("RE 104", "—", "—"),
+            ("RE 105", "RE 101", "26,1 km"),
         ]
-        .map(|(train, follower)| (String::from(train), String::from(follower)));
+        .map(|(train, follower, gap)| {
+            (
+                String::from(train),
+                String::from(follower),
+                String::from(gap),
+            )
+        });
         assert_eq!(chased, expected);
     }
 

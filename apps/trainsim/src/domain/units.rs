@@ -22,6 +22,15 @@ pub fn format_km(m: Meters) -> String {
     format!("{:.1}", m / 1000.0).replace('.', ",")
 }
 
+/// Una distancia corta en metros enteros, `523 m`, y desde 1 km en km con un decimal, `1,9 km`.
+pub fn format_distance(m: Meters) -> String {
+    if m.round() < 1000.0 {
+        format!("{:.0} m", m.round())
+    } else {
+        format!("{} km", format_km(m))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -36,6 +45,20 @@ mod tests {
         ]
         .into_iter()
         .for_each(|(m, text)| assert_eq!(format_km(m), text, "{m} m"));
+    }
+
+    #[test]
+    fn formats_a_distance_in_metres_below_one_kilometre_and_in_km_above() {
+        [
+            (0.0, "0 m"),
+            (523.4, "523 m"),
+            (999.4, "999 m"),
+            (999.6, "1,0 km"),
+            (1_919.3, "1,9 km"),
+            (12_345.0, "12,3 km"),
+        ]
+        .into_iter()
+        .for_each(|(m, text)| assert_eq!(format_distance(m), text, "{m} m"));
     }
 
     #[test]

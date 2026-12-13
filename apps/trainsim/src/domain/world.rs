@@ -135,6 +135,16 @@ impl World {
             })
             .min_by(|a, b| ((a - head) * dir).total_cmp(&((b - head) * dir)))
     }
+
+    /// Los metros libres entre la cola de `ahead` y la cabeza de `behind`, que van por la misma
+    /// vía, llevadas ambas a `now`; 0 si se solapan. `None` si falta alguno de los dos.
+    pub fn gap(&self, ahead: TrainNumber, behind: TrainNumber, now: Timestamp) -> Option<Meters> {
+        let (front, front_at) = self.body(ahead)?;
+        let (back, back_at) = self.body(behind)?;
+        let (_, tail) = extrapolate(front, front_at, now);
+        let (head, _) = extrapolate(back, back_at, now);
+        Some(((tail - head) * front.track.direction()).max(0.0))
+    }
 }
 
 #[cfg(test)]
@@ -201,6 +211,34 @@ mod tests {
             2,
             "la instrumentación tardía no lo resucita"
         );
+    }
+
+    #[test]
+    fn the_gap_is_the_free_distance_from_the_tail_ahead_to_the_head_behind() {
+        let (world, _) = World::new().update(body(101, Track::V1, 5_000.0, 0.0), t(0));
+        let (world, _) = world.update(body(103, Track::V1, 3_000.0, 10.0), t(0));
+        let (world, _) = world.update(body(102, Track::V2, 4_000.0, 0.0), t(0));
+        let (world, _) = world.update(body(104, Track::V2, 6_000.0, 10.0), t(0));
+        [
+            // (delante, detrás, hora, metros libres)
+            (101, 103, 0, Some(5_000.0 - 80.7 - 3_000.0)),
+            (101, 103, 10, Some(5_000.0 - 80.7 - 3_100.0)),
+            (102, 104, 0, Some(6_000.0 - 4_000.0 - 80.7)),
+            (102, 104, 10, Some(6_000.0 - 100.0 - 4_000.0 - 80.7)),
+            (101, 103, 1_000, Some(0.0)),
+            (101, 109, 0, None),
+        ]
+        .into_iter()
+        .for_each(|(ahead, behind, at, expected)| {
+            let gap = world.gap(TrainNumber(ahead), TrainNumber(behind), t(at));
+            let case = format!("{ahead} delante de {behind} a los {at} s");
+            match (gap, expected) {
+                (Some(gap), Some(expected)) => {
+                    assert!((gap - expected).abs() < 1e-9, "{case}: {gap}");
+                }
+                (gap, expected) => assert_eq!(gap, expected, "{case}"),
+            }
+        });
     }
 
     #[test]

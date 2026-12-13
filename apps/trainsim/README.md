@@ -96,9 +96,10 @@ clap sale con 2.
 - **Trenes**: de cada uno, su hora estimada de llegada a la estación final (ETA, hora de Madrid,
   suponiendo la vía libre), su cantón según el describidor, la composición, el PK, la velocidad, el
   estado de la PZB, lo que hace el maquinista y las órdenes de radio: parar, continuar, orden escrita
-  (tras un frenado de emergencia de 2000 Hz) y retirar de la línea. La última columna, **Anterior**,
-  dice qué tren le persigue: el más cercano por detrás en su vía. Al pulsar una fila se selecciona
-  el tren.
+  (tras un frenado de emergencia de 2000 Hz) y retirar de la línea. Las dos últimas columnas dicen
+  qué tren le persigue, **Anterior** (el más cercano por detrás en su vía), y a qué distancia viene,
+  **Distancia**: los metros libres entre la cola del tren de la fila y la cabeza del que le sigue.
+  Al pulsar una fila se selecciona el tren.
 - **Adelantamientos**: **Apartar**, en la fila del tren que va delante, lo manda al siguiente
   apartadero libre que esté al menos tres cantones por delante. Cada apartadero está al final de su
   cantón: un desvío de 54 m, 888 m útiles, la señal, 200 m de margen por si se rebasa y el desvío de
