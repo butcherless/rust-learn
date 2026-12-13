@@ -58,13 +58,23 @@
   .board .train text { font-weight: 600; }
   .board .train.picked polygon { stroke: var(--selected); stroke-width: 2.5; }
   .board .train.picked text { fill: var(--selected); }
-  .board .train text.speed { fill: var(--bg); font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; text-anchor: middle; }
+  /* La velocidad lleva un halo del color del tren, para que se lea sobre las ventanillas y la carga. */
+  .board .train text.speed { fill: var(--bg); font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums; text-anchor: middle;
+    paint-order: stroke; stroke: var(--c); stroke-width: 3px; stroke-linejoin: round; }
+  .board .train polygon.loco { fill: #000; fill-opacity: .35; stroke: none; }
+  .board .train .inside { pointer-events: none; }
+  .pat { position: absolute; width: 0; height: 0; }
+  .pat .glass { fill: var(--bg); fill-opacity: .6; }
+  .pat .mark { fill: none; stroke: var(--bg); stroke-opacity: .6; stroke-width: 1; }
   .board .train.stale { opacity: .4; }
   .board .station rect { fill: #222b38; stroke: var(--muted); }
   .board .station text { text-anchor: middle; font-size: 13px; font-weight: 700; }
   .board .station .pk { fill: var(--muted); font-size: 10px; font-weight: 400; }
-  .k-intercity { --c: #e74c3c; } .k-alvia { --c: #9b59b6; } .k-regional { --c: #2ecc71; }
-  .k-tanks { --c: #95a5a6; } .k-containers { --c: #3498db; } .k-coal { --c: #bdc3c7; } .k-coils { --c: #e67e22; } .k-cars { --c: #f78fd0; }
+  /* El color dice el tipo. Ninguno se parece a los del cuadro (rojo de Hp 0 y de lo ocupado, ámbar,
+     verde de Ks 1, cian de la selección, azul de los apartaderos, gris de los raíles): a una
+     distancia CIELAB de 21 como mínimo, y de 30 entre dos tipos (especificación, IMP-17). */
+  .k-intercity { --c: #7a86ff; } .k-alvia { --c: #d36bff; } .k-regional { --c: #3ddbc0; }
+  .k-tanks { --c: #b08a62; } .k-containers { --c: #5f9bd1; } .k-coal { --c: #d9d2bb; } .k-coils { --c: #a6c94a; } .k-cars { --c: #c78db0; }
   tr.picked td { background: #12333b; }
   tr[data-train] { cursor: pointer; }
   .hidden { display: none !important; }
@@ -84,6 +94,17 @@
 </style>
 </head>
 <body>
+<!-- Los dibujos que se repiten dentro de la flecha de cada tipo (IMP-17): ventanillas en los viajeros y la carga de cada vagón, con su separación, en las mercancías. -->
+<svg class="pat" width="0" height="0" aria-hidden="true" focusable="false"><defs>
+<pattern id="p-intercity" width="10" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1.5" y="3" width="7" height="3.2" rx=".8"/></pattern>
+<pattern id="p-alvia" width="6" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1" y="3.4" width="4" height="2.6" rx=".6"/></pattern>
+<pattern id="p-regional" width="16" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1" y="3" width="8" height="3.2" rx=".8"/><rect class="glass" x="11" y="2" width="3" height="8" rx=".6"/></pattern>
+<pattern id="p-tanks" width="12" height="12" patternUnits="userSpaceOnUse"><path class="mark" d="M.5 0V12"/><rect class="mark" x="2" y="3" width="8" height="6" rx="3"/></pattern>
+<pattern id="p-containers" width="12" height="12" patternUnits="userSpaceOnUse"><path class="mark" d="M.5 0V12"/><rect class="mark" x="2" y="1.5" width="8" height="4"/><rect class="mark" x="2" y="6.5" width="8" height="4"/></pattern>
+<pattern id="p-coal" width="12" height="12" patternUnits="userSpaceOnUse"><path class="mark" d="M.5 0V12"/><path class="mark" d="M2 3H10L8.5 9H3.5Z"/></pattern>
+<pattern id="p-coils" width="12" height="12" patternUnits="userSpaceOnUse"><path class="mark" d="M.5 0V12"/><circle class="mark" cx="4" cy="6" r="2.3"/><circle class="mark" cx="8.6" cy="6" r="2.3"/></pattern>
+<pattern id="p-cars" width="12" height="12" patternUnits="userSpaceOnUse"><path class="mark" d="M.5 0V12"/><rect class="glass" x="1.8" y="2" width="3.6" height="2.4" rx=".8"/><rect class="glass" x="6.6" y="2" width="3.6" height="2.4" rx=".8"/><rect class="glass" x="1.8" y="7.6" width="3.6" height="2.4" rx=".8"/><rect class="glass" x="6.6" y="7.6" width="3.6" height="2.4" rx=".8"/></pattern>
+</defs></svg>
 <header>
   <h1 id="title">Puesto de mando</h1>
   <div class="clock"><span>UTC</span><b id="utc">--:--:--</b></div>
@@ -222,7 +243,7 @@ function paintHeader(p) {
 
 // Las medidas del cuadro, en píxeles. `left` deja sitio junto a la estación para la cola de un
 // tren que sale; con menos de `minWidth` la velocidad no cabría en la flecha (IMP-17).
-const BOARD = { left: 78, height: 96, lane: 26, minWidth: 1130, tip: 8, slope: 8, half: 6 };
+const BOARD = { left: 78, height: 96, lane: 26, minWidth: 1130, nose: 14, loco: 12, cut: 2, slope: 8, half: 6 };
 // Cada carril: sentido de la marcha, borde superior, su borde exterior (el de la derecha de la
 // marcha) y la altura de sus señales, sus trenes, su apartadero y el borde de este.
 const LANES = {
@@ -319,6 +340,41 @@ function across(t, rows, width) {
   return { start, end, tail: end - lane.dir * back, front, back };
 }
 
+// La silueta de una flecha de `tail` a `head`. Viajeros: morro afilado. Mercancías: testero plano y,
+// al frente, la locomotora, un tono más oscura. Sin `front` es solo la cola de un tren que aún no ha
+// salido de la fila anterior: un rectángulo, sin morro ni locomotora. `straight` es el tramo de
+// coches o vagones, donde va el dibujo interior y la velocidad.
+function silhouette(family, tail, head, y, dir, front) {
+  const { half, nose, loco, cut } = BOARD;
+  const [top, bottom] = [y - half, y + half];
+  const polygon = (cls, points) => `<polygon${cls ? ` class="${cls}"` : ""} points="${points.map((p) => p.join(",")).join(" ")}"/>`;
+  const long = dir * (head - tail);
+  if (!front) return { shape: polygon("", [[tail, top], [head, top], [head, bottom], [tail, bottom]]), straight: [tail, head] };
+  if (family === "freight") {
+    const cab = head - dir * Math.min(loco, long / 3);
+    const edge = Math.min(cut, dir * (head - cab));
+    const outline = (from) => [[from, top], [head - dir * edge, top], [head, top + edge], [head, bottom - edge], [head - dir * edge, bottom], [from, bottom]];
+    return { shape: polygon("", outline(tail)) + polygon("loco", outline(cab)), straight: [tail, cab] };
+  }
+  const tip = long > nose ? head - dir * nose : tail;
+  return { shape: polygon("", [[tail, top], [tip, top], [head, y], [tip, bottom], [tail, bottom]]), straight: [tail, tip] };
+}
+
+// El dibujo de su tipo, repetido sobre el tramo recto. El patrón nace en la esquina del rectángulo,
+// así que acompaña al tren.
+function interior(t, [from, to], y) {
+  const width = Math.abs(to - from);
+  return width > 0
+    ? `<g class="inside" transform="translate(${Math.min(from, to)},${y - BOARD.half})"><rect width="${width}" height="${2 * BOARD.half}" fill="url(#p-${t.kind})"/></g>`
+    : "";
+}
+
+// Una flecha entera: silueta, interior y, si `label`, la velocidad en el medio del tramo recto.
+function arrow(t, tail, head, y, front, label) {
+  const { shape, straight } = silhouette(t.family, tail, head, y, LANES[t.track].dir, front);
+  return shape + interior(t, straight, y) + (label ? speed(t, (straight[0] + straight[1]) / 2, y) : "");
+}
+
 function train(t, rows, boxes, width) {
   const lane = LANES[t.track];
   const row = rows[t.sim.row];
@@ -333,7 +389,6 @@ function train(t, rows, boxes, width) {
   const [start] = ends(lane, width);
   const whole = head - lane.dir * t.sim.drawn * box.scale;
   const tail = split ? split.start : aside || lane.dir * (whole - start) >= 0 ? whole : start;
-  const nose = lane.dir * (head - tail) > BOARD.tip ? head - lane.dir * BOARD.tip : tail;
   // La etiqueta va pegada a la cola, o a la cabeza si detrás no cabe. En la vía el hueco acaba en
   // la estación; el apartadero va por fuera de ella y llega hasta el borde del cuadro.
   const margin = aside ? 0 : BOARD.left;
@@ -342,8 +397,7 @@ function train(t, rows, boxes, width) {
   const from = behind ? tail : head;
   const out = behind ? -lane.dir : lane.dir;
   return `<g class="${trainClass(t)}" data-train="${t.number}">${trainTitle(t)}
-    <polygon points="${tail},${y - BOARD.half} ${nose},${y - BOARD.half} ${head},${y} ${nose},${y + BOARD.half} ${tail},${y + BOARD.half}"/>
-    ${!split || split.front >= split.back ? speed(t, (tail + nose) / 2, y) : ""}
+    ${arrow(t, tail, head, y, true, !split || split.front >= split.back)}
     <text x="${from + out * 4}" y="${y + 4}" text-anchor="${out === 1 ? "start" : "end"}">${esc(t.label)}</text></g>`;
 }
 // La cola de un tren cuya cabeza ya está en la fila siguiente, al final de la fila que deja.
@@ -351,10 +405,8 @@ function leftBehind(t, rows, width) {
   const split = across(t, rows, width);
   if (!split) return "";
   const { tail, end, front, back } = split;
-  const y = LANES[t.track].train;
   return `<g class="${trainClass(t)}" data-train="${t.number}">${trainTitle(t)}
-    <polygon points="${tail},${y - BOARD.half} ${end},${y - BOARD.half} ${end},${y + BOARD.half} ${tail},${y + BOARD.half}"/>
-    ${back > front ? speed(t, (tail + end) / 2, y) : ""}</g>`;
+    ${arrow(t, tail, end, LANES[t.track].train, false, back > front)}</g>`;
 }
 
 function groupName(g, box) {

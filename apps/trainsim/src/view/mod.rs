@@ -19,7 +19,7 @@ use crate::domain::line::{
 };
 use crate::domain::log::Level;
 use crate::domain::post::{Post, TrafficInterval};
-use crate::domain::rolling_stock::{Grade, MAX_TRAIN_LENGTH, TrainKind};
+use crate::domain::rolling_stock::{Family, Grade, MAX_TRAIN_LENGTH, TrainKind};
 use crate::domain::signals::Aspect;
 use crate::domain::train::{Body, STOP_BEFORE_SIGNAL};
 use crate::domain::train_id::{TrainNumber, label};
@@ -175,6 +175,8 @@ pub struct TrainRow {
     pub number: u32,
     pub label: String,
     pub kind: TrainKind,
+    /// Viajeros o mercancías: la página elige con ella la silueta de la flecha (IMP-17).
+    pub family: Family,
     pub track: Track,
     /// El cantón de su cabeza según el describidor: lo que sabe el CTC.
     pub canton: String,
@@ -810,6 +812,7 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                 number: record.number.0,
                 label: record.label(),
                 kind: record.kind,
+                family: record.kind.family(),
                 track: record.track,
                 canton: t
                     .head_canton
@@ -1110,6 +1113,7 @@ mod tests {
         let train = &p.trains[0];
         assert_eq!(train.label, "IC 101");
         assert_eq!(train.kind, TrainKind::Intercity);
+        assert_eq!(train.family, Family::Passenger);
         assert_eq!(train.canton, "MPA–ARJ C03");
         assert_eq!(train.mass, "604 t");
         let sim_layer = train.sim.as_ref().expect("hay instrumentación");

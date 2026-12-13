@@ -199,6 +199,14 @@ pub enum TrainKind {
     Cars,
 }
 
+/// La familia de un tipo: la página la dibuja con otra silueta. En el JSON, `passenger` o `freight`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Family {
+    Passenger,
+    Freight,
+}
+
 /// Cómo tracciona un tipo.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Traction {
@@ -266,8 +274,12 @@ impl TrainKind {
         TrainKind::Cars,
     ];
 
-    pub fn is_freight(self) -> bool {
-        matches!(self.spec().traction, Traction::Locomotive)
+    /// Viajeros o mercancías, según cómo tracciona.
+    pub fn family(self) -> Family {
+        match self.spec().traction {
+            Traction::Passenger { .. } => Family::Passenger,
+            Traction::Locomotive => Family::Freight,
+        }
     }
 
     /// Los datos de la tabla «Tipos de tren».
@@ -716,7 +728,19 @@ mod tests {
             TrainKind::ALL.map(|k| k.spec().prefix),
             ["IC", "AV", "RE", "CIS", "CON", "CAR", "BOB", "AUT"]
         );
-        assert_eq!(TrainKind::ALL.iter().filter(|k| k.is_freight()).count(), 5);
+        assert_eq!(
+            TrainKind::ALL.map(TrainKind::family),
+            [
+                Family::Passenger,
+                Family::Passenger,
+                Family::Passenger,
+                Family::Freight,
+                Family::Freight,
+                Family::Freight,
+                Family::Freight,
+                Family::Freight,
+            ]
+        );
     }
 
     #[test]
@@ -739,13 +763,25 @@ mod tests {
     }
 
     #[test]
+    fn the_family_serializes_as_its_lowercase_code() {
+        // El contrato del JSON: la página elige la silueta por este texto.
+        [
+            (Family::Passenger, r#""passenger""#),
+            (Family::Freight, r#""freight""#),
+        ]
+        .into_iter()
+        .for_each(|(family, json)| {
+            assert_eq!(serde_json::to_string(&family).expect("serializa"), json);
+        });
+    }
+
+    #[test]
     fn brakes_are_within_the_typical_values_of_real_trains() {
         TrainKind::ALL.into_iter().for_each(|kind| {
             let spec = kind.spec();
-            let (service, emergency) = if kind.is_freight() {
-                (0.25..=0.30, 0.40..=0.50)
-            } else {
-                (0.40..=0.60, 0.60..=1.00)
+            let (service, emergency) = match kind.family() {
+                Family::Freight => (0.25..=0.30, 0.40..=0.50),
+                Family::Passenger => (0.40..=0.60, 0.60..=1.00),
             };
             assert!(service.contains(&spec.service_brake), "{kind:?}");
             assert!(emergency.contains(&spec.emergency_brake), "{kind:?}");

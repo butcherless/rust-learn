@@ -70,9 +70,13 @@ clap sale con 2.
 - **Cuadro de vías**: un dibujo por tramo, Madrid arriba, con el código y el PK de cada estación a
   los lados. Tiene cuatro carriles: la vía 2 (←, sentido Madrid) sobre la vía 1 (→, sentido
   Sevilla), y por fuera sus apartaderos.
-  - Cada **tren** va dentro de su carril: una flecha del color de su tipo con su velocidad en km/h
-    dentro, y detrás su nombre (delante si detrás no cabe). La punta marca por dónde va. La flecha
-    está a escala, pero nunca es más corta que el número. Al pasar de un dibujo al siguiente, la
+  - Cada **tren** va dentro de su carril, con su velocidad en km/h dentro y detrás su nombre
+    (delante si detrás no cabe). La forma dice la familia y el color, el tipo. Los **viajeros** son
+    una flecha de morro afilado con ventanillas (Intercity azul, Alvia violeta, regional turquesa).
+    Las **mercancías** son un rectángulo de testero plano, con la locomotora al frente más oscura
+    y vagones con el dibujo de su carga: cisternas (marrón), contenedores (azul), carbón (hueso),
+    bobinas (lima) y automóviles (malva). El frente marca por dónde va. La flecha está a escala,
+    pero nunca es más corta que el número. Al pasar de un dibujo al siguiente, la
     cola se sigue viendo al final del anterior hasta que sale de él. Al pulsarlo se selecciona. Se
     ve atenuado si no llega su posición desde hace más de 3 s.
   - Un cantón **ocupado** lleva una franja roja del ancho de un tren, que no llega a las señales
