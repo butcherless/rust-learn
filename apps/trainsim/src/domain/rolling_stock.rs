@@ -197,6 +197,24 @@ pub enum TrainKind {
     Coal,
     Coils,
     Cars,
+    /// Avant S-114, de media distancia.
+    Avant,
+    /// AVE S-100, derivado del TGV.
+    Ave100,
+    /// AVE S-102 y Avlo S-112, de Talgo.
+    Ave112,
+    /// AVE S-103, un Velaro E de Siemens.
+    Ave103,
+    /// AVE S-106 y Avlo, un Talgo Avril.
+    Ave106,
+    /// iryo S-109, un Frecciarossa 1000.
+    Iryo,
+    /// Ouigo, un Avelia Euroduplex de Alstom.
+    Ouigo,
+    /// ICE 3, un Velaro D de Siemens (BR 407).
+    Ice3,
+    /// ICE 4 de 12 coches (BR 412).
+    Ice4,
 }
 
 /// La familia de un tipo: la página la dibuja con otra silueta. En el JSON, `passenger` o `freight`.
@@ -263,7 +281,7 @@ pub struct TrainType {
 }
 
 impl TrainKind {
-    pub const ALL: [TrainKind; 8] = [
+    pub const ALL: [TrainKind; 17] = [
         TrainKind::Intercity,
         TrainKind::Alvia,
         TrainKind::Regional,
@@ -272,6 +290,43 @@ impl TrainKind {
         TrainKind::Coal,
         TrainKind::Coils,
         TrainKind::Cars,
+        TrainKind::Avant,
+        TrainKind::Ave100,
+        TrainKind::Ave112,
+        TrainKind::Ave103,
+        TrainKind::Ave106,
+        TrainKind::Iryo,
+        TrainKind::Ouigo,
+        TrainKind::Ice3,
+        TrainKind::Ice4,
+    ];
+
+    /// Los tipos de la línea Madrid – Sevilla: los de la primera versión.
+    pub const CONVENTIONAL_LINE: [TrainKind; 8] = [
+        TrainKind::Intercity,
+        TrainKind::Alvia,
+        TrainKind::Regional,
+        TrainKind::Tanks,
+        TrainKind::Containers,
+        TrainKind::Coal,
+        TrainKind::Coils,
+        TrainKind::Cars,
+    ];
+
+    /// Los tipos de la línea Madrid – Valencia: solo viajeros, de 160 km/h en adelante (TRN-13).
+    pub const HIGH_SPEED_LINE: [TrainKind; 12] = [
+        TrainKind::Regional,
+        TrainKind::Intercity,
+        TrainKind::Alvia,
+        TrainKind::Avant,
+        TrainKind::Ave100,
+        TrainKind::Ave112,
+        TrainKind::Ave103,
+        TrainKind::Ave106,
+        TrainKind::Iryo,
+        TrainKind::Ouigo,
+        TrainKind::Ice3,
+        TrainKind::Ice4,
     ];
 
     /// Viajeros o mercancías, según cómo tracciona.
@@ -294,6 +349,34 @@ impl TrainKind {
             service_brake: b,
             emergency_brake: e,
             body: Body::Wagons(wagon),
+        };
+        // Los de alta velocidad: tracción de viajeros con los datos de TRN-13; las masas rotativas
+        // son un 10 % de la masa, y la deceleración, la de los demás viajeros (0,6 y 1,0 m/s²).
+        let high_speed = |kind,
+                          name,
+                          prefix,
+                          vmax_kmh,
+                          (force_kn, power_kw, mass_t, resistance),
+                          (description, length, axles)| TrainType {
+            kind,
+            name,
+            prefix,
+            vmax_kmh,
+            zugart: Zugart::O,
+            traction: Traction::Passenger {
+                force_kn,
+                power_kw,
+                inertia_t: 1.1 * mass_t,
+                resistance,
+            },
+            service_brake: 0.6,
+            emergency_brake: 1.0,
+            body: Body::Fixed {
+                description,
+                length,
+                mass_t,
+                axles,
+            },
         };
         match self {
             TrainKind::Intercity => TrainType {
@@ -361,6 +444,85 @@ impl TrainKind {
                     axles: 10,
                 },
             },
+            TrainKind::Avant => high_speed(
+                self,
+                "Avant S-114",
+                "AVT",
+                250.0,
+                (140.0, 4_000.0, 225.0, [2.3, 2.0, 4.5]),
+                ("Alstom S-114, 4 coches", 107.9, 16),
+            ),
+            TrainKind::Ave100 => high_speed(
+                self,
+                "AVE S-100",
+                "AVE",
+                300.0,
+                (220.0, 8_800.0, 421.5, [4.2, 3.8, 7.5]),
+                ("Alstom S-100, 2 cabezas + 8 remolques", 200.15, 26),
+            ),
+            TrainKind::Ave112 => high_speed(
+                self,
+                "AVE S-112",
+                "AVE",
+                330.0,
+                (200.0, 8_000.0, 322.0, [3.2, 2.9, 6.5]),
+                ("Talgo S-112, 2 cabezas + 12 coches", 200.0, 21),
+            ),
+            TrainKind::Ave103 => high_speed(
+                self,
+                "AVE S-103",
+                "AVE",
+                350.0,
+                (283.0, 8_800.0, 425.0, [4.3, 3.8, 7.0]),
+                ("Siemens Velaro E S-103, 8 coches", 200.0, 32),
+            ),
+            TrainKind::Ave106 => high_speed(
+                self,
+                "AVE S-106",
+                "AVE",
+                300.0,
+                // El esfuerzo de arranque no consta en ninguna fuente: se supone el que da 0,7 m/s².
+                (230.0, 8_800.0, 325.0, [3.3, 2.9, 6.2]),
+                ("Talgo Avril S-106, 2 cabezas + 12 coches", 201.8, 21),
+            ),
+            TrainKind::Iryo => high_speed(
+                self,
+                "iryo S-109",
+                "IRY",
+                300.0,
+                (370.0, 9_800.0, 500.0, [5.0, 4.5, 6.0]),
+                ("Frecciarossa 1000 S-109, 8 coches", 202.0, 32),
+            ),
+            TrainKind::Ouigo => high_speed(
+                self,
+                "Ouigo Euroduplex",
+                "OUI",
+                320.0,
+                // El esfuerzo de arranque no consta en ninguna fuente: se supone el que da 0,6 m/s².
+                (270.0, 9_280.0, 399.0, [4.0, 3.6, 8.0]),
+                (
+                    "Alstom Avelia Euroduplex, 2 cabezas + 8 remolques",
+                    200.19,
+                    26,
+                ),
+            ),
+            TrainKind::Ice3 => high_speed(
+                self,
+                "ICE 3 (BR 407)",
+                "ICE",
+                320.0,
+                (300.0, 8_000.0, 454.0, [4.5, 4.1, 7.0]),
+                ("Siemens Velaro D, 8 coches", 200.0, 32),
+            ),
+            TrainKind::Ice4 => high_speed(
+                self,
+                "ICE 4 (BR 412)",
+                "ICE",
+                250.0,
+                // El esfuerzo de arranque no consta en ninguna fuente: se supone el que da 0,53 m/s².
+                (480.0, 9_900.0, 820.0, [8.2, 7.4, 11.5]),
+                ("Siemens ICE 4, 12 coches", 346.0, 48),
+            ),
             TrainKind::Tanks => freight(
                 self,
                 "Mercancías cisternas",
@@ -569,10 +731,10 @@ pub fn acceleration(t: &TrainType, consist: &Consist, v: Mps) -> f64 {
     a.max(0.0)
 }
 
-/// El tiempo de 0 a la velocidad máxima efectiva, en s, o `None` si no la alcanza en una hora.
-pub fn time_to_vmax(t: &TrainType, consist: &Consist) -> Option<f64> {
+/// El tiempo de 0 a la velocidad máxima `vmax` (la efectiva de su tipo en la línea), en s, o
+/// `None` si no la alcanza en una hora.
+pub fn time_to_vmax(t: &TrainType, consist: &Consist, vmax: Mps) -> Option<f64> {
     const STEP: f64 = 0.1;
-    let vmax = effective_vmax(t);
     std::iter::successors(Some((0.0_f64, 0.0_f64)), |&(time, v)| {
         Some((
             time + STEP,
@@ -725,7 +887,10 @@ mod tests {
         );
         assert_eq!(
             TrainKind::ALL.map(|k| k.spec().prefix),
-            ["IC", "AV", "RE", "CIS", "CON", "CAR", "BOB", "AUT"]
+            [
+                "IC", "AV", "RE", "CIS", "CON", "CAR", "BOB", "AUT", "AVT", "AVE", "AVE", "AVE",
+                "AVE", "IRY", "OUI", "ICE", "ICE"
+            ]
         );
         assert_eq!(
             TrainKind::ALL.map(TrainKind::family),
@@ -738,6 +903,15 @@ mod tests {
                 Family::Freight,
                 Family::Freight,
                 Family::Freight,
+                Family::Passenger,
+                Family::Passenger,
+                Family::Passenger,
+                Family::Passenger,
+                Family::Passenger,
+                Family::Passenger,
+                Family::Passenger,
+                Family::Passenger,
+                Family::Passenger,
             ]
         );
     }
@@ -812,7 +986,12 @@ mod tests {
         ]
         .into_iter()
         .for_each(|(kind, seconds)| {
-            let t = time_to_vmax(&kind.spec(), &consist(kind, Grade::default()));
+            let spec = kind.spec();
+            let t = time_to_vmax(
+                &spec,
+                &consist(kind, Grade::default()),
+                effective_vmax(&spec),
+            );
             assert!(t.is_some_and(|t| close(t, seconds, 2.0)), "{kind:?}: {t:?}")
         });
         let coal = TrainKind::Coal.spec();
@@ -820,6 +999,6 @@ mod tests {
             mass_t: 100_000.0,
             ..consist(TrainKind::Coal, Grade::default())
         };
-        assert_eq!(time_to_vmax(&coal, &heavy), None);
+        assert_eq!(time_to_vmax(&coal, &heavy, effective_vmax(&coal)), None);
     }
 }

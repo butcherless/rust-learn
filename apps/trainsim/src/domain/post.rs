@@ -266,7 +266,7 @@ impl Post {
         now: Timestamp,
     ) -> (Post, Vec<PostOutput>) {
         let mut out = match input {
-            PostInput::Operator(command) => self.operator(command, now),
+            PostInput::Operator(command) => self.operator(command, line, now),
             PostInput::Registered { number, label } => {
                 self.labels.insert(number, label);
                 Vec::new()
@@ -294,15 +294,35 @@ impl Post {
                 Vec::new()
             }
             PostInput::Relay { number, order } => self.radio(number, order, now),
-            PostInput::Tick => self.tick(now),
+            PostInput::Tick => self.tick(line, now),
         };
         out.extend(self.fresh.drain(..).map(PostOutput::Logged));
         (self, out)
     }
 
-    fn operator(&mut self, command: OperatorCommand, now: Timestamp) -> Vec<PostOutput> {
+    /// Rechaza en el registro un tipo que no circula por la línea (TRN-13).
+    fn served(&mut self, kind: TrainKind, line: &Line, now: Timestamp) -> bool {
+        let served = line.kinds().contains(&kind);
+        if !served {
+            let text = format!("{} no circula por la línea {}", kind.spec().name, line.name);
+            self.record(LogEntry::warning(now, text));
+        }
+        served
+    }
+
+    fn operator(
+        &mut self,
+        command: OperatorCommand,
+        line: &Line,
+        now: Timestamp,
+    ) -> Vec<PostOutput> {
         let grade = self.grade;
         match command {
+            OperatorCommand::Dispatch { kind, .. } | OperatorCommand::Insert { kind, .. }
+                if !self.served(kind, line, now) =>
+            {
+                Vec::new()
+            }
             OperatorCommand::Dispatch { track, kind } => {
                 vec![PostOutput::Interlocking(Command::Dispatch {
                     track,
@@ -412,7 +432,8 @@ impl Post {
             }
             Call::Forced { cause, canton } => {
                 let text = format!(
-                    "{label} llama: Zwangsbremsung por {} en {}",
+                    "{label} llama: {} por {} en {}",
+                    cause.brake(),
                     cause,
                     place(canton)
                 );
@@ -464,7 +485,7 @@ impl Post {
     }
 
     /// Repite las órdenes sin acuse (COM-08) y expide el tráfico automático (TMP-07).
-    fn tick(&mut self, now: Timestamp) -> Vec<PostOutput> {
+    fn tick(&mut self, line: &Line, now: Timestamp) -> Vec<PostOutput> {
         let late: Vec<(u64, Pending)> = self
             .pending
             .iter()
@@ -490,11 +511,11 @@ impl Post {
                 order: p.order,
             },
         });
-        retries.chain(self.traffic(now)).collect()
+        retries.chain(self.traffic(line, now)).collect()
     }
 
     /// Un tren por sentido, de un tipo al azar, si toca el tráfico automático (TMP-07).
-    fn traffic(&mut self, now: Timestamp) -> Vec<PostOutput> {
+    fn traffic(&mut self, line: &Line, now: Timestamp) -> Vec<PostOutput> {
         if !self.traffic.enabled || self.traffic.next_at > now {
             return Vec::new();
         }
@@ -503,11 +524,9 @@ impl Post {
             Track::ALL
                 .into_iter()
                 .fold((self.rng, Vec::new()), |(rng, mut out), track| {
-                    let (rng, index) = rng.below(TrainKind::ALL.len());
-                    out.push(PostOutput::Interlocking(Command::Dispatch {
-                        track,
-                        kind: TrainKind::ALL[index],
-                        grade,
+                    let (rng, index) = rng.below(line.kinds().len());
+                    out.extend(line.kinds().get(index).map(|&kind| {
+                        PostOutput::Interlocking(Command::Dispatch { track, kind, grade })
                     }));
                     (rng, out)
                 });

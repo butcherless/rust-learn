@@ -7,16 +7,20 @@ use std::sync::Arc;
 use anyhow::Context;
 use clap::Parser;
 use jiff::Timestamp;
-use trainsim::domain::line::Line;
+use trainsim::domain::line::LineId;
 use trainsim::domain::train::DriverParams;
 use trainsim::runtime::clock::TimeFactor;
 use trainsim::runtime::{Config, start};
 use trainsim::web;
 
-/// Simulador de puesto de mando de la línea Madrid – Sevilla.
+/// Simulador de puesto de mando de una línea: Madrid – Sevilla o Madrid – Valencia.
 #[derive(Debug, Parser)]
 #[command(version)]
 struct Args {
+    /// La línea: `madrid-sevilla` (convencional, con PZB) o `madrid-valencia` (alta velocidad, con
+    /// ETCS 2).
+    #[arg(long, default_value = "madrid-sevilla")]
+    line: LineId,
     /// Dirección en la que escucha la web.
     #[arg(long, default_value = "127.0.0.1:8080")]
     address: SocketAddr,
@@ -45,7 +49,10 @@ async fn main() -> ExitCode {
 }
 
 async fn run(args: Args) -> anyhow::Result<()> {
-    let line = Line::madrid_sevilla().context("la geometría de la línea no es válida")?;
+    let line = args
+        .line
+        .build()
+        .context("la geometría de la línea no es válida")?;
     let now = Timestamp::now();
     let seed = args.seed.unwrap_or_else(|| now.as_second().unsigned_abs());
     let listener = tokio::net::TcpListener::bind(args.address)

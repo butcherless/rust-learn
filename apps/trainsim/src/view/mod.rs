@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::domain::interlocking::{CtcState, CtcTrack, Siding, SidingStage, TrainRecord};
 use crate::domain::line::{
-    CantonId, Line, SIDING_LENGTH, SIDING_OVERLAP, SIDING_SPAN, Station, Track,
+    CantonId, Line, Protection, SIDING_LENGTH, SIDING_OVERLAP, SIDING_SPAN, Station, Track,
 };
 use crate::domain::log::Level;
 use crate::domain::post::{Post, TrafficInterval};
@@ -790,7 +790,7 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                 let placed = placed(line, t.siding, body);
                 let chaser = follower(ctc, world, body);
                 TrainSim {
-                    eta: arrival(record, body, at)
+                    eta: arrival(line, record, body, at)
                         .and_then(|(eta, _)| madrid_time(eta, "%H:%M"))
                         .unwrap_or_else(|| String::from("—")),
                     follower: chaser.map_or_else(|| String::from("—"), TrainRecord::label),
@@ -858,7 +858,7 @@ pub fn panel(
         .map(|t| (t.record.number.0, label(t.record.kind, t.record.number)))
         .collect();
     let (utc, madrid) = clock_texts(now);
-    let (loads, load_note) = loads(post.grade);
+    let (loads, load_note) = loads(post.grade, line);
     let shown = as_drawn(line, ctc, world);
     let hp0 = Track::ALL
         .into_iter()
@@ -874,11 +874,22 @@ pub fn panel(
         header: Header {
             title: format!("Puesto de mando · {}", line.name),
             summary: format!(
-                "Línea convencional · {} km · {} estaciones · {} tramos · {} cantones por vía · doble vía con circulación a derechas · señales Ks (código alemán) · PZB 90",
+                "{} · {} km · {} estaciones · {} tramos · {} cantones por vía · doble vía con circulación a derechas · {}",
+                match line.protection() {
+                    Protection::Pzb => "Línea convencional",
+                    Protection::Etcs2 => "Línea de alta velocidad",
+                },
                 format_km(line.length()),
                 line.stations().len(),
                 line.sections().len(),
-                line.cantons().len()
+                line.cantons().len(),
+                match line.protection() {
+                    Protection::Pzb => String::from("señales Ks (código alemán) · PZB 90"),
+                    Protection::Etcs2 => format!(
+                        "señales Ks (código alemán) · ETCS nivel 2 a {:.0} km/h",
+                        line.vmax_kmh()
+                    ),
+                }
             ),
             utc,
             madrid,
@@ -903,7 +914,7 @@ pub fn panel(
         rows: rows(line, &shown, &labels),
         trains: trains(line, ctc, world, now),
         sections: sections(line),
-        types: types(post.grade),
+        types: types(post.grade, line),
         loads,
         load_note,
         settings: Settings {
@@ -919,9 +930,10 @@ pub fn panel(
             minutes: post.traffic.interval,
             intervals: TrafficInterval::ALL.to_vec(),
             factors: TimeFactor::ALL.to_vec(),
-            kinds: TrainKind::ALL
-                .into_iter()
-                .map(|k| KindRef {
+            kinds: line
+                .kinds()
+                .iter()
+                .map(|&k| KindRef {
                     code: k,
                     name: k.spec().name,
                 })
@@ -1270,7 +1282,7 @@ mod tests {
         [
             (
                 serde_json::to_value(TrainKind::ALL),
-                r#"["intercity","alvia","regional","tanks","containers","coal","coils","cars"]"#,
+                r#"["intercity","alvia","regional","tanks","containers","coal","coils","cars","avant","ave100","ave112","ave103","ave106","iryo","ouigo","ice3","ice4"]"#,
             ),
             (
                 serde_json::to_value([Aspect::Hp0, Aspect::Ks2, Aspect::Ks1]),

@@ -46,6 +46,39 @@ pub enum ForcedCause {
     Befehl,
     /// Superó la velocidad máxima de su Zugart (PZB-09).
     MaxSpeed,
+    /// Superó la curva de frenado de urgencia del ETCS 2 (ETC-04).
+    EtcsSpeed,
+    /// Rebasó el final de su autorización de movimiento (ETC-05).
+    EtcsAuthority,
+}
+
+impl ForcedCause {
+    /// Si solo se libera con una orden escrita, tras detenerse: rebasar un Hp 0 (PZB-05) o el
+    /// final de la autorización (ETC-05).
+    pub fn needs_order(self) -> bool {
+        match self {
+            ForcedCause::Magnet2000 | ForcedCause::EtcsAuthority => true,
+            ForcedCause::Curve1000
+            | ForcedCause::Curve500
+            | ForcedCause::Vigilance
+            | ForcedCause::Befehl
+            | ForcedCause::MaxSpeed
+            | ForcedCause::EtcsSpeed => false,
+        }
+    }
+
+    /// Cómo se llama el frenado: `Zwangsbremsung` en la PZB, el ETCS lo llama de urgencia.
+    pub fn brake(self) -> &'static str {
+        match self {
+            ForcedCause::EtcsSpeed | ForcedCause::EtcsAuthority => "Frenado de emergencia",
+            ForcedCause::Curve1000
+            | ForcedCause::Curve500
+            | ForcedCause::Magnet2000
+            | ForcedCause::Vigilance
+            | ForcedCause::Befehl
+            | ForcedCause::MaxSpeed => "Zwangsbremsung",
+        }
+    }
 }
 
 /// La causa como se anota: `1000 Hz`, `falta de vigilancia`…
@@ -58,6 +91,8 @@ impl fmt::Display for ForcedCause {
             ForcedCause::Vigilance => "falta de vigilancia",
             ForcedCause::Befehl => "tecla de orden",
             ForcedCause::MaxSpeed => "velocidad máxima",
+            ForcedCause::EtcsSpeed => "ETCS, exceso de velocidad",
+            ForcedCause::EtcsAuthority => "ETCS, final de autorización rebasado",
         })
     }
 }
@@ -176,8 +211,7 @@ impl Pzb {
 
     /// Espera una orden escrita tras rebasar un Hp 0 (PZB-05).
     pub fn awaiting_order(&self) -> bool {
-        self.forced
-            .is_some_and(|f| f.cause == ForcedCause::Magnet2000)
+        self.forced.is_some_and(|f| f.cause.needs_order())
     }
 
     /// Imán de 1000 Hz activo: empieza una vigilancia nueva (PZB-01).
@@ -229,6 +263,12 @@ impl Pzb {
     /// Imán de 2000 Hz activo sin tecla de orden: Zwangsbremsung e inmovilización (PZB-05).
     pub fn influence_2000(self, v: Mps) -> (Pzb, PzbEvent) {
         self.force(ForcedCause::Magnet2000, v, 0.0)
+    }
+
+    /// El ETCS 2 frena de urgencia: por exceso de velocidad se libera detenido 10 s, y por rebasar
+    /// el final de la autorización pide una orden escrita (ETC-04, ETC-05).
+    pub fn etcs_trip(self, cause: ForcedCause, v: Mps) -> (Pzb, PzbEvent) {
+        self.force(cause, v, 0.0)
     }
 
     /// La orden escrita quita la inmovilización de 2000 Hz.
@@ -305,33 +345,7 @@ impl Pzb {
             ..self
         };
         match next.forced {
-            Some(forced) => {
-                let stopped_for = if v == 0.0 {
-                    forced.stopped_for + dt
-                } else {
-                    0.0
-                };
-                if forced.cause != ForcedCause::Magnet2000 && stopped_for >= RELEASE_S {
-                    (
-                        Pzb {
-                            forced: None,
-                            ..next
-                        },
-                        Some(PzbEvent::Released),
-                    )
-                } else {
-                    (
-                        Pzb {
-                            forced: Some(Forced {
-                                stopped_for,
-                                ..forced
-                            }),
-                            ..next
-                        },
-                        None,
-                    )
-                }
-            }
+            Some(_) => next.hold(v, dt),
             None if next
                 .m1000
                 .is_some_and(|m| !m.acknowledged && m.elapsed > VIGILANCE_KEY_S) =>
@@ -351,6 +365,39 @@ impl Pzb {
         }
     }
 
+    /// Mantiene o libera una Zwangsbremsung o un frenado de emergencia: se libera tras `RELEASE_S`
+    /// segundos detenido, salvo si pide una orden escrita. El ETCS 2 solo usa esto de la PZB.
+    pub fn hold(self, v: Mps, dt: f64) -> (Pzb, Option<PzbEvent>) {
+        let Some(forced) = self.forced else {
+            return (self, None);
+        };
+        let stopped_for = if v == 0.0 {
+            forced.stopped_for + dt
+        } else {
+            0.0
+        };
+        if !forced.cause.needs_order() && stopped_for >= RELEASE_S {
+            (
+                Pzb {
+                    forced: None,
+                    ..self
+                },
+                Some(PzbEvent::Released),
+            )
+        } else {
+            (
+                Pzb {
+                    forced: Some(Forced {
+                        stopped_for,
+                        ..forced
+                    }),
+                    ..self
+                },
+                None,
+            )
+        }
+    }
+
     /// Lo que se ve en la tabla de trenes: la Zugart y la vigilancia que manda con su límite, o
     /// «ZB» durante una Zwangsbremsung.
     pub fn summary(&self) -> String {
@@ -362,9 +409,14 @@ impl Pzb {
             (limit, ForcedCause::Curve1000) => format!("{letter} 1000 Hz {limit:.0}"),
             (limit, ForcedCause::Curve500) => format!("{letter} 500 Hz {limit:.0}"),
             (limit, ForcedCause::Befehl) => format!("{letter} Befehl {limit:.0}"),
-            (_, ForcedCause::MaxSpeed | ForcedCause::Magnet2000 | ForcedCause::Vigilance) => {
-                letter.to_string()
-            }
+            (
+                _,
+                ForcedCause::MaxSpeed
+                | ForcedCause::Magnet2000
+                | ForcedCause::Vigilance
+                | ForcedCause::EtcsSpeed
+                | ForcedCause::EtcsAuthority,
+            ) => letter.to_string(),
         }
     }
 }

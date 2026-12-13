@@ -4,10 +4,10 @@
 use serde::Serialize;
 
 use super::meters;
-use crate::domain::line::{Line, STANDARD_CANTON};
+use crate::domain::line::{Line, Protection};
 use crate::domain::rolling_stock::{
-    Body, Grade, MAX_TRAIN_LENGTH, TrainKind, VECTRON_FORCE_N, VECTRON_MASS_T, VECTRON_POWER_W,
-    WagonLimit, acceleration, consist, time_to_vmax, trailing_load, wagon_count,
+    Body, Grade, MAX_TRAIN_LENGTH, VECTRON_FORCE_N, VECTRON_MASS_T, VECTRON_POWER_W, WagonLimit,
+    acceleration, consist, time_to_vmax, trailing_load, wagon_count,
 };
 use crate::domain::units::format_km;
 
@@ -61,7 +61,9 @@ pub(super) fn sections(line: &Line) -> Vec<SectionRow> {
                 name: format!("{} → {}", from.code, to.code),
                 km: format_km(km),
                 cantons: cantons.len(),
-                standard: format_km(STANDARD_CANTON),
+                standard: cantons
+                    .first()
+                    .map_or_else(String::new, |c| format_km(c.length())),
                 last: cantons
                     .last()
                     .map_or_else(String::new, |c| format_km(c.length())),
@@ -76,28 +78,34 @@ pub(super) fn sections(line: &Line) -> Vec<SectionRow> {
         .collect()
 }
 
-pub(super) fn types(grade: Grade) -> Vec<TypeRow> {
-    TrainKind::ALL
-        .into_iter()
-        .map(|kind| {
+pub(super) fn types(grade: Grade, line: &Line) -> Vec<TypeRow> {
+    line.kinds()
+        .iter()
+        .map(|&kind| {
             let spec = kind.spec();
             let c = consist(kind, grade);
             TypeRow {
                 name: spec.name,
-                zugart: spec.zugart.to_string(),
+                zugart: match line.protection() {
+                    Protection::Pzb => spec.zugart.to_string(),
+                    Protection::Etcs2 => String::from("—"),
+                },
                 length: meters(c.length),
                 start: decimals(acceleration(&spec, &c, 0.0)),
                 brake: decimals(spec.service_brake),
-                to_vmax: time_to_vmax(&spec, &c).map_or_else(|| String::from("—"), duration),
+                to_vmax: time_to_vmax(&spec, &c, line.vmax(&spec))
+                    .map_or_else(|| String::from("—"), duration),
             }
         })
         .collect()
 }
 
-pub(super) fn loads(grade: Grade) -> (Vec<LoadRow>, String) {
+pub(super) fn loads(grade: Grade, line: &Line) -> (Vec<LoadRow>, String) {
     let load = trailing_load(grade);
-    let rows = TrainKind::ALL
-        .into_iter()
+    let rows = line
+        .kinds()
+        .iter()
+        .copied()
         .filter_map(|kind| match kind.spec().body {
             Body::Wagons(wagon) => Some((kind, wagon)),
             Body::Fixed { .. } => None,
@@ -140,7 +148,7 @@ mod tests {
 
     #[test]
     fn on_a_flat_grade_the_start_limits_the_load() {
-        let (rows, note) = loads(Grade::Flat);
+        let (rows, note) = loads(Grade::Flat, &crate::fixtures::line());
         assert!(rows.iter().any(|r| r.limit == "arrancar"), "{rows:?}");
         assert!(note.contains("en 0 ‰"));
     }

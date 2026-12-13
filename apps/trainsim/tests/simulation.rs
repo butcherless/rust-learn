@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use jiff::Timestamp;
 use trainsim::domain::interlocking::SidingStage;
-use trainsim::domain::line::{CantonId, Line, Track};
+use trainsim::domain::line::{CantonId, CantonRule, ETCS_BRAKING_CANTON, Line, Protection, Track};
 use trainsim::domain::post::{OperatorCommand, TrafficInterval};
 use trainsim::domain::radio::Order;
 use trainsim::domain::rolling_stock::TrainKind;
@@ -67,7 +67,7 @@ fn trn_08_the_trip_follows_a_train_from_its_dispatch_to_its_arrival() {
 #[test]
 fn com_05_on_a_clear_line_a_departing_train_never_slows_down() {
     let number = TrainNumber(101);
-    TrainKind::ALL.into_iter().for_each(|kind| {
+    TrainKind::CONVENTIONAL_LINE.into_iter().for_each(|kind| {
         let start = dispatch(sim(short_line(), Options::default()), kind);
         // La velocidad cada segundo en los primeros 3 minutos, que pasan de la primera señal.
         let speeds: Vec<f64> = std::iter::successors(Some(start), |s| Some(s.clone().run(1.0)))
@@ -81,7 +81,7 @@ fn com_05_on_a_clear_line_a_departing_train_never_slows_down() {
 
 #[test]
 fn trn_09_on_a_clear_line_the_eta_matches_the_arrival() {
-    TrainKind::ALL.into_iter().for_each(|kind| {
+    TrainKind::CONVENTIONAL_LINE.into_iter().for_each(|kind| {
         let line = short_line();
         let sim = sim(Arc::clone(&line), Options::default()).operator(OperatorCommand::Dispatch {
             track: Track::V1,
@@ -103,7 +103,7 @@ fn trn_09_on_a_clear_line_the_eta_matches_the_arrival() {
 fn pzb_01_every_type_stops_at_a_red_signal_without_a_zwangsbremsung() {
     let line = short_line();
     let blocked = CantonId(6);
-    TrainKind::ALL.into_iter().for_each(|kind| {
+    TrainKind::CONVENTIONAL_LINE.into_iter().for_each(|kind| {
         let start =
             sim(Arc::clone(&line), Options::default()).operator(OperatorCommand::ToggleBlock {
                 track: Track::V1,
@@ -126,7 +126,7 @@ fn pzb_01_every_type_stops_at_a_red_signal_without_a_zwangsbremsung() {
 #[test]
 fn trn_10_every_type_goes_in_and_out_of_a_siding_without_a_zwangsbremsung() {
     let number = TrainNumber(101);
-    TrainKind::ALL.into_iter().for_each(|kind| {
+    TrainKind::CONVENTIONAL_LINE.into_iter().for_each(|kind| {
         // El apartadero está junto al cantón 19, que termina en el PK 51,2.
         let start = sim(short_line(), Options::default())
             .operator(OperatorCommand::Insert {
@@ -608,4 +608,233 @@ fn trn_02_a_held_dispatch_is_logged_and_the_line_runs_end_to_end() {
         (210.0..240.0).contains(&minutes),
         "571 km en {minutes:.0} min"
     );
+}
+
+/// Madrid – Villarrubia de Santiago: 77,3 km y 12 cantones de 6,4 km de la línea de alta
+/// velocidad, para que las propiedades del ETCS 2 corran rápido.
+fn hs_line() -> Arc<Line> {
+    let full = Line::madrid_valencia().expect("la línea de alta velocidad es válida");
+    let stations = full.stations()[..3].to_vec();
+    Arc::new(
+        Line::build(
+            "Madrid – Villarrubia",
+            stations,
+            CantonRule::Braking(ETCS_BRAKING_CANTON),
+        )
+        .expect("línea válida")
+        .with_service(
+            Protection::Etcs2,
+            full.vmax_kmh(),
+            &TrainKind::HIGH_SPEED_LINE,
+        ),
+    )
+}
+
+#[test]
+fn geo_10_every_canton_of_the_high_speed_line_is_long_enough_to_brake_from_300() {
+    let line = Line::madrid_valencia().expect("la línea de alta velocidad es válida");
+    let braking = |kmh: f64, b: f64| (kmh / 3.6).powi(2) / (2.0 * b);
+    assert!(braking(300.0, 0.6) < ETCS_BRAKING_CANTON);
+    assert_eq!(line.cantons().len(), 59);
+    assert!(
+        line.cantons()
+            .iter()
+            .all(|c| c.length() >= ETCS_BRAKING_CANTON),
+        "{:?}",
+        line.cantons()
+            .iter()
+            .find(|c| c.length() < ETCS_BRAKING_CANTON)
+    );
+    assert!(TrainKind::HIGH_SPEED_LINE.into_iter().all(|kind| {
+        let spec = kind.spec();
+        braking(kmh(line.vmax(&spec)), spec.service_brake) < ETCS_BRAKING_CANTON
+    }));
+}
+
+#[test]
+fn etc_02_every_type_reaches_its_speed_on_a_clear_high_speed_line_and_never_exceeds_300() {
+    let number = TrainNumber(101);
+    let line = hs_line();
+    TrainKind::HIGH_SPEED_LINE.into_iter().for_each(|kind| {
+        let expected = kmh(line.vmax(&kind.spec()));
+        let start = dispatch(sim(Arc::clone(&line), Options::default()), kind);
+        let top = std::iter::successors(Some(start), |s| Some(s.clone().run(5.0)))
+            .take(150)
+            .filter_map(|s| s.train(number).map(|t| kmh(t.v)))
+            .fold(0.0_f64, f64::max);
+        assert!(top <= 300.0 + 1e-6, "{kind:?}: {top}");
+        // Los de menos potencia no llegan a la máxima en 12 minutos y 77 km, pero casi.
+        assert!(
+            top > 0.9 * expected.min(300.0),
+            "{kind:?}: {top} de {expected}"
+        );
+    });
+}
+
+#[test]
+fn etc_03_every_type_stops_before_a_blocked_canton_without_an_emergency_brake() {
+    let line = hs_line();
+    let blocked = CantonId(7);
+    TrainKind::HIGH_SPEED_LINE.into_iter().for_each(|kind| {
+        let start =
+            sim(Arc::clone(&line), Options::default()).operator(OperatorCommand::ToggleBlock {
+                track: Track::V1,
+                canton: blocked,
+            });
+        let sim = dispatch(start, kind).run(1_800.0);
+        let train = sim.train(TrainNumber(101)).expect("sigue en la línea");
+        assert_eq!(train.v, 0.0, "{kind:?}");
+        assert!(train.head < line.cantons()[blocked.0].start, "{kind:?}");
+        assert!(
+            !logged(&sim, "emergencia") && !logged(&sim, "Zwangsbremsung"),
+            "{kind:?}: {:?}",
+            texts(&sim)
+        );
+        assert_eq!(sim.overruns(), 0, "{kind:?}");
+    });
+}
+
+#[test]
+fn etc_03_a_train_at_300_starts_braking_for_a_stop_far_beyond_the_sight_of_a_signal() {
+    let number = TrainNumber(101);
+    let line = hs_line();
+    let start = sim(Arc::clone(&line), Options::default()).operator(OperatorCommand::ToggleBlock {
+        track: Track::V1,
+        canton: CantonId(10),
+    });
+    // Lo más rápido llega a 300 km/h; el cantón bloqueado está a más de 60 km.
+    let sim = dispatch(start, TrainKind::Iryo);
+    let slowed_at = std::iter::successors(Some(sim), |s| Some(s.clone().run(1.0)))
+        .take(1_800)
+        .map(|s| s.train(number).map(|t| (kmh(t.v), t.head)))
+        .collect::<Vec<_>>();
+    let peak = slowed_at
+        .iter()
+        .flatten()
+        .map(|&(v, _)| v)
+        .fold(0.0_f64, f64::max);
+    let braking_from = slowed_at
+        .iter()
+        .flatten()
+        .position(|&(v, _)| v < peak - 5.0 && v > 0.0);
+    let head = braking_from.and_then(|i| slowed_at[i].map(|(_, head)| head));
+    // Con la PZB solo vería la señal a 1 km; con el ETCS 2 empieza a frenar a unos 5 km.
+    let stop = line.cantons()[10].start;
+    assert!(
+        head.is_some_and(|h| stop - h > 3_000.0),
+        "frena a {head:?}, el bloqueo está en {stop}"
+    );
+}
+
+#[test]
+fn etc_05_a_train_that_runs_past_its_authority_brakes_at_emergency_and_waits_for_an_order() {
+    let number = TrainNumber(101);
+    let line = hs_line();
+    let sim = dispatch(sim(Arc::clone(&line), Options::default()), TrainKind::Iryo).run(600.0);
+    let train = sim.train(number).expect("en marcha");
+    assert!(kmh(train.v) > 280.0, "{}", kmh(train.v));
+    let ahead = line
+        .canton_at(Track::V1, train.head)
+        .and_then(|c| line.next(Track::V1, c))
+        .expect("hay cantón delante");
+    let signal = line.cantons()[ahead.0].start;
+    // Espera a estar a 500 m de la señal y bloquea el cantón que protege: a 300 km/h no frena.
+    let wait = ((signal - train.head - 500.0) / train.v / 0.2).floor() * 0.2;
+    let sim = sim
+        .run(wait)
+        .operator(OperatorCommand::ToggleBlock {
+            track: Track::V1,
+            canton: ahead,
+        })
+        .run(300.0);
+    let train = sim.train(number).expect("sigue en la línea");
+    assert_eq!(train.v, 0.0, "{:?}", texts(&sim));
+    assert!(
+        logged(&sim, "IRY 101 llama: Frenado de emergencia"),
+        "{:?}",
+        texts(&sim)
+    );
+    assert!(
+        logged(&sim, "IRY 101 pide una orden escrita"),
+        "{:?}",
+        texts(&sim)
+    );
+    assert!(
+        logged(&sim, "rebasa el final de su autorización"),
+        "{:?}",
+        texts(&sim)
+    );
+    assert_eq!(
+        train.status.text(true),
+        "Frenado de emergencia ETCS, final de autorización rebasado · espera orden"
+    );
+    let sim = sim
+        .operator(OperatorCommand::ToggleBlock {
+            track: Track::V1,
+            canton: ahead,
+        })
+        .operator(OperatorCommand::Radio {
+            number,
+            order: Order::WrittenOrder,
+        })
+        .run(300.0);
+    let train = sim.train(number).expect("sigue en la línea");
+    assert!(train.v > 0.0);
+    assert!(logged(&sim, "IRY 101 repite: orden escrita"));
+}
+
+#[test]
+fn etc_06_safety_properties_hold_with_automatic_traffic_on_the_high_speed_line() {
+    [1, 2, 3].into_iter().for_each(|seed| {
+        let sim = sim(
+            hs_line(),
+            Options {
+                seed,
+                traffic: true,
+                loss: 0.3,
+                ..Options::default()
+            },
+        )
+        .operator(OperatorCommand::SetTraffic {
+            enabled: true,
+            interval: TrafficInterval::Ten,
+        })
+        .run(2.0 * 3_600.0)
+        .operator(OperatorCommand::SetTraffic {
+            enabled: false,
+            interval: TrafficInterval::Ten,
+        });
+        let dispatched = sim
+            .history()
+            .iter()
+            .filter(|e| e.text.contains(" expedido en "))
+            .count();
+        let sim = sim.run_until_empty(4.0 * 3_600.0);
+        let errors: Vec<&str> = sim.errors().map(|e| e.text.as_str()).collect();
+        assert!(errors.is_empty(), "semilla {seed}: {errors:?}");
+        assert!(!logged(&sim, COLLISION), "semilla {seed}");
+        assert!(
+            !logged(&sim, "no circula por la línea"),
+            "semilla {seed}: un tipo que no es de la línea"
+        );
+        assert_eq!(sim.overruns(), 0, "semilla {seed}");
+        assert!(dispatched >= 10, "semilla {seed}: {dispatched} expedidos");
+        assert!(all_free(&sim), "semilla {seed}: queda ocupación");
+        let arrived = sim
+            .history()
+            .iter()
+            .filter(|e| e.text.contains(" ha llegado a "))
+            .count();
+        assert_eq!(arrived, dispatched, "semilla {seed}: todos llegan");
+    });
+}
+
+#[test]
+fn trn_13_a_type_that_does_not_run_on_the_line_is_refused() {
+    let sim = dispatch(sim(hs_line(), Options::default()), TrainKind::Coal).run(10.0);
+    assert!(sim.train(TrainNumber(101)).is_none());
+    assert!(logged(
+        &sim,
+        "Mercancías carbón no circula por la línea Madrid – Villarrubia"
+    ));
 }

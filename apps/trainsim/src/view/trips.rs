@@ -63,12 +63,15 @@ fn cantons(line: &Line, ids: &[CantonId]) -> Vec<CantonRef> {
 /// La hora estimada de llegada (TRN-09) de un tren cuya instrumentación es de `at`, y los
 /// segundos que faltan desde entonces. `None` si no puede moverse.
 pub(super) fn arrival(
+    line: &Line,
     record: &TrainRecord,
     body: &Body,
     at: Timestamp,
 ) -> Option<(Timestamp, f64)> {
     let remaining = body.itinerary.remaining(body.head);
-    let seconds = free_running_seconds(&record.kind.spec(), &record.consist, body.v, remaining)?;
+    let spec = record.kind.spec();
+    let seconds =
+        free_running_seconds(&spec, &record.consist, body.v, remaining, line.vmax(&spec))?;
     let eta = at
         .checked_add(SignedDuration::try_from_secs_f64(seconds).ok()?)
         .ok()?;
@@ -77,7 +80,7 @@ pub(super) fn arrival(
 
 fn trip(line: &Line, record: &TrainRecord, body: &Body, at: Timestamp, now: Timestamp) -> Trip {
     let remaining = body.itinerary.remaining(body.head);
-    let arrival = arrival(record, body, at);
+    let arrival = arrival(line, record, body, at);
     let visited = cantons(line, body.itinerary.visited());
     Trip {
         number: record.number,

@@ -1,4 +1,4 @@
-//! Simulador de puesto de mando de la línea Madrid – Sevilla. La fuente de verdad es
+//! Simulador de puesto de mando de las líneas Madrid – Sevilla (PZB 90) y Madrid – Valencia (ETCS 2). La fuente de verdad es
 //! `docs/especificacion-ctc.html`; cada módulo cita las reglas que cumple.
 
 pub mod domain;

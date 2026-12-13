@@ -17,13 +17,13 @@
 
 use super::interlocking::{AxlePulse, Passage, TrainSpec};
 use super::itinerary::Itinerary;
-use super::line::{CantonId, Line, SIDING_SWITCH, Signal, Track};
+use super::line::{CantonId, Line, Protection, SIDING_SWITCH, Signal, Track};
 use super::pzb::{CURVE_500, ForcedCause, MAGNET_500, Pzb, PzbEvent};
 use super::radio::{Call, Order, OrderMessage};
-use super::rolling_stock::{Consist, TrainKind, TrainType, acceleration, effective_vmax};
+use super::rolling_stock::{Consist, TrainKind, TrainType, acceleration};
 use super::signals::{Announcement, Aspect, SignalState, Trackside};
 use super::train_id::{TrainNumber, label};
-use super::units::{Meters, Mps, kmh, mps};
+use super::units::{Meters, Mps, format_km, kmh, mps};
 
 /// El maquinista conduce 5 km/h por debajo de las curvas de la PZB.
 pub const DRIVER_MARGIN_KMH: f64 = 5.0;
@@ -41,6 +41,9 @@ pub const SIGHT_GAP: Meters = 200.0;
 pub const EMERGENCY_EXCESS_KMH: f64 = 10.0;
 /// Por debajo de esto, con objetivo 0, el tren se detiene.
 pub const STOP_SPEED: Mps = 0.3;
+/// El ETCS 2 frena de urgencia si la velocidad pasa de su curva de urgencia en más de esto
+/// (ETC-04).
+pub const ETCS_EMERGENCY_MARGIN_KMH: f64 = 3.0;
 
 /// Lo que el maquinista y la física necesitan saber del simulador.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -76,6 +79,10 @@ pub enum DrivingStatus {
     /// Apartado, o camino del apartadero sin nada que lo frene antes (TRN-10).
     Siding,
     Sight,
+    /// ETCS 2: frena para detenerse en el final de su autorización de movimiento (ETC-03).
+    MovementAuthorityEnd,
+    /// ETCS 2: marcha con la autorización de movimiento libre más allá de lo que ve (ETC-03).
+    MovementAuthority,
     Hp0,
     Ks2,
     Ks1,
@@ -88,12 +95,22 @@ impl DrivingStatus {
             (DrivingStatus::AwaitingOrder, _) => {
                 String::from("Zwangsbremsung 2000 Hz · espera orden")
             }
-            (DrivingStatus::Forced(cause), _) => format!("Zwangsbremsung {}", cause),
+            (DrivingStatus::Forced(cause), _) if cause.needs_order() => {
+                format!("{} {} · espera orden", cause.brake(), cause)
+            }
+            (DrivingStatus::Forced(cause), _) => format!("{} {}", cause.brake(), cause),
             (DrivingStatus::StopOrder, true) => String::from("Parado por orden"),
             (DrivingStatus::StopOrder, false) => String::from("Parando por orden"),
             (DrivingStatus::Siding, true) => String::from("Apartado"),
             (DrivingStatus::Siding, false) => String::from("Hacia el apartadero"),
             (DrivingStatus::Sight, _) => String::from("Marcha a la vista"),
+            (DrivingStatus::MovementAuthorityEnd, true) => {
+                String::from("ETCS 2 · detenido en el final de la autorización")
+            }
+            (DrivingStatus::MovementAuthorityEnd, false) => {
+                String::from("ETCS 2 · frenando hasta el final de la autorización")
+            }
+            (DrivingStatus::MovementAuthority, _) => String::from("ETCS 2 · autorización libre"),
             (DrivingStatus::Hp0, true) => String::from("Detenido ante Hp 0"),
             (DrivingStatus::Hp0, false) => String::from("Frenando ante Hp 0"),
             (DrivingStatus::Ks2, _) => String::from("Halt erwarten"),
@@ -161,6 +178,10 @@ pub struct Train {
     /// Su viaje, con lo que ya ha visitado (TRN-08).
     pub itinerary: Itinerary,
     announced: Announcement,
+    /// Va por una línea con ETCS 2 (ETC-01), no con PZB.
+    etcs: bool,
+    /// Lo que le queda hasta el final de su autorización de movimiento, si lo hay (ETC-03).
+    ma: Option<Meters>,
     /// Pasó un Ks 2 y aún no ha visto la siguiente fuera de Hp 0: no acelera.
     after_ks2: bool,
     /// El cantón autorizado en marcha a la vista.
@@ -172,6 +193,21 @@ pub struct Train {
     waiting_for: f64,
     called_waiting: bool,
     pub finished: bool,
+}
+
+/// Lo que el maquinista tiene delante al fijar la velocidad objetivo.
+#[derive(Clone, Copy, Debug)]
+struct Lookahead {
+    ahead: Option<Ahead>,
+    seen: Option<SignalState>,
+    gap: Option<Meters>,
+    /// La distancia al desvío de entrada y la parada de su apartadero (TRN-10).
+    siding: Option<(Meters, Meters)>,
+    /// El final de la autorización de movimiento del ETCS 2 y el estado de su señal (ETC-03).
+    etcs_end: Option<(Meters, SignalState)>,
+    /// La velocidad máxima efectiva de su tipo en la línea.
+    vmax: Mps,
+    ceiling: Mps,
 }
 
 /// La siguiente señal y la distancia hasta ella.
@@ -196,6 +232,8 @@ impl Train {
             status: DrivingStatus::Hp0,
             itinerary: spec.itinerary.clone(),
             announced: spec.announced,
+            etcs: false,
+            ma: None,
             after_ks2: false,
             sight: None,
             stop_order: false,
@@ -225,11 +263,50 @@ impl Train {
             tail: self.tail(),
             v: self.v,
             status: self.status,
-            pzb: self.pzb.summary(),
+            pzb: self.protection_summary(),
             itinerary: self.itinerary.clone(),
             aside: self.berth == Berth::Aside,
             siding_track: self.siding_track,
         }
+    }
+
+    /// Lo que se ve en la tabla de trenes: la PZB, o la autorización de movimiento del ETCS 2.
+    fn protection_summary(&self) -> String {
+        if !self.etcs {
+            return self.pzb.summary();
+        }
+        match (self.pzb.forced, self.ma) {
+            (Some(_), _) => String::from("EB"),
+            (None, Some(d)) => format!("ETCS 2 · AM {} km", format_km(d)),
+            (None, None) => String::from("ETCS 2 · AM libre"),
+        }
+    }
+
+    /// El final de la autorización de movimiento: la primera señal en Hp 0 por delante, sin el
+    /// límite de visibilidad, porque el ETCS 2 la recibe por radio (ETC-03).
+    fn authority(
+        &self,
+        line: &Line,
+        signal_of: &impl Fn(CantonId) -> SignalState,
+    ) -> Option<(Meters, SignalState)> {
+        let first = line.canton_at(self.track, self.head)?;
+        let own = self.ahead(line)?;
+        let dir = self.track.direction();
+        std::iter::successors(Some(first), |&c| line.next(self.track, c))
+            .filter_map(|c| {
+                if c == first {
+                    Some(own)
+                } else {
+                    line.exit_signal(self.track, c).map(|signal| Ahead {
+                        signal,
+                        distance: (signal.position - self.head) * dir,
+                    })
+                }
+            })
+            .find_map(|a| {
+                let state = signal_of(a.signal.protects);
+                (state.aspect == Aspect::Hp0).then_some((a.distance, state))
+            })
     }
 
     /// Si ha tomado un apartadero y aún no ha pasado entero su desvío de salida, que empieza
@@ -329,6 +406,7 @@ impl Train {
         }
         let spec = train.kind.spec();
         let dir = train.track.direction();
+        train.etcs = line.protection() == Protection::Etcs2;
 
         // Lo que falta hasta el desvío de entrada y la señal del apartadero asignado (TRN-10).
         let berth = |train: &Train| match train.berth {
@@ -374,6 +452,12 @@ impl Train {
         let gap = tail_ahead
             .map(|tail| ((tail - train.head) * dir).max(0.0))
             .filter(|&gap| gap <= params.obstacle_sighting);
+        // Con ETCS 2, el final de la autorización de movimiento, sin límite de visibilidad.
+        let etcs_end = train
+            .etcs
+            .then(|| train.authority(line, &signal_of))
+            .flatten();
+        train.ma = etcs_end.map(|(distance, _)| distance);
 
         // Conducir.
         let terminus = line.terminus(train.track).map_or(line.end(), |s| s.pk);
@@ -385,7 +469,18 @@ impl Train {
         } else {
             arrival
         };
-        let target = train.target(&spec, ahead, seen, gap, siding, ceiling);
+        let target = train.target(
+            &spec,
+            &Lookahead {
+                ahead,
+                seen,
+                gap,
+                siding,
+                etcs_end,
+                vmax: line.vmax(&spec),
+                ceiling,
+            },
+        );
         let excess = train.v > target + mps(EMERGENCY_EXCESS_KMH);
         let deceleration = if train.pzb.forced.is_some() || excess {
             spec.emergency_brake
@@ -415,7 +510,10 @@ impl Train {
         // Imanes (COM-06, PZB-01, PZB-04, PZB-05, PZB-08).
         if let Some(a) = ahead {
             let actual = signal_of(a.signal.protects);
-            if crossed(a.signal.position - dir * MAGNET_500) && actual.aspect == Aspect::Hp0 {
+            if !train.etcs
+                && crossed(a.signal.position - dir * MAGNET_500)
+                && actual.aspect == Aspect::Hp0
+            {
                 train.pzb = train.pzb.influence_500();
             }
             if crossed(a.signal.position) {
@@ -467,10 +565,30 @@ impl Train {
             .ahead(line)
             .filter(|a| a.distance <= params.signal_sighting)
             .is_some_and(|a| signal_of(a.signal.protects).aspect != Aspect::Hp0);
-        let (pzb, event) =
+        let (pzb, event) = if train.etcs {
+            // El ETCS 2 solo mantiene o libera el frenado de emergencia y vigila su curva de
+            // urgencia hasta el final de la autorización (ETC-04).
+            let (pzb, event) = train.pzb.hold(v, dt);
+            let remaining = etcs_end
+                .filter(|(_, state)| !state.zs1)
+                .map(|(d, _)| d - (head - before).abs());
+            let overspeed = pzb.forced.is_none()
+                && remaining.is_some_and(|d| {
+                    kmh(v)
+                        > kmh((2.0 * spec.emergency_brake * d.max(0.0)).sqrt())
+                            + ETCS_EMERGENCY_MARGIN_KMH
+                });
+            if overspeed {
+                let (pzb, event) = pzb.etcs_trip(ForcedCause::EtcsSpeed, v);
+                (pzb, Some(event))
+            } else {
+                (pzb, event)
+            }
+        } else {
             train
                 .pzb
-                .supervise(v, dt, (head - before).abs(), next_clear, params.reaction);
+                .supervise(v, dt, (head - before).abs(), next_clear, params.reaction)
+        };
         train.pzb = pzb;
         let canton = line.canton_at(train.track, train.head);
         // Al llegar al desvío de entrada lo toma (GEO-07).
@@ -489,12 +607,13 @@ impl Train {
                 limit_kmh,
             }) => {
                 step.calls.push(Call::Forced { cause, canton });
-                if cause == ForcedCause::Magnet2000 {
+                if cause.needs_order() {
                     step.calls.push(Call::RequestWrittenOrder { canton });
                 }
                 step.notes.push(format!(
-                    "{}: Zwangsbremsung por {} a {v_kmh:.0} km/h (límite {limit_kmh:.0})",
+                    "{}: {} por {} a {v_kmh:.0} km/h (límite {limit_kmh:.0})",
                     train.label(),
+                    cause.brake(),
                     cause
                 ));
             }
@@ -541,7 +660,10 @@ impl Train {
                 .push(format!("{} {verb} la marcha en {name}", train.label()));
         }
         let waiting = v == 0.0
-            && train.status == DrivingStatus::Hp0
+            && matches!(
+                train.status,
+                DrivingStatus::Hp0 | DrivingStatus::MovementAuthorityEnd
+            )
             && train
                 .ahead(line)
                 .is_some_and(|a| a.distance <= params.signal_sighting);
@@ -580,6 +702,9 @@ impl Train {
         step: &mut Step,
     ) -> Train {
         self.pzb = self.pzb.signal_passed();
+        if self.etcs {
+            return self.pass_signal_etcs(actual, protects, line, step);
+        }
         match actual.aspect {
             Aspect::Ks1 => {
                 self.announced = Announcement::NotHp0;
@@ -620,6 +745,45 @@ impl Train {
         self
     }
 
+    /// Pasa una señal con ETCS 2: no hay imanes ni anuncios. Con Zs 1 sigue a la vista; en Hp 0
+    /// sin ella ha rebasado el final de su autorización y frena de emergencia (ETC-05).
+    fn pass_signal_etcs(
+        mut self,
+        actual: SignalState,
+        protects: CantonId,
+        line: &Line,
+        step: &mut Step,
+    ) -> Train {
+        match (actual.aspect, actual.zs1) {
+            (Aspect::Ks1 | Aspect::Ks2, _) => {}
+            (Aspect::Hp0, true) => {
+                self.sight = Some(protects);
+                step.notes.push(format!(
+                    "{} rebasa con Zs 1 la señal de {}: marcha a la vista",
+                    self.label(),
+                    line.canton_name(protects)
+                ));
+            }
+            (Aspect::Hp0, false) => {
+                let (pzb, event) = self.pzb.etcs_trip(ForcedCause::EtcsAuthority, self.v);
+                self.pzb = pzb;
+                let PzbEvent::Forced { cause, v_kmh, .. } = event else {
+                    return self;
+                };
+                let canton = Some(protects);
+                step.calls.push(Call::Forced { cause, canton });
+                step.calls.push(Call::RequestWrittenOrder { canton });
+                step.notes.push(format!(
+                    "{} rebasa el final de su autorización en la señal de {} a {v_kmh:.0} km/h: {} ETCS",
+                    self.label(),
+                    line.canton_name(protects),
+                    cause.brake().to_lowercase()
+                ));
+            }
+        }
+        self
+    }
+
     /// El aspecto con el que conduce: el que ve o, si no lo ve, el anunciado; tras un Ks 1, como
     /// ante un Ks 2 (COM-05).
     fn expected(&self, seen: Option<SignalState>) -> SignalState {
@@ -634,7 +798,13 @@ impl Train {
 
     fn status_for(&self, seen: Option<SignalState>, has_signal: bool) -> DrivingStatus {
         match (self.driving_status(seen, has_signal), self.berth) {
-            (DrivingStatus::Ks1 | DrivingStatus::Ks2, Berth::Heading(_)) => DrivingStatus::Siding,
+            (
+                DrivingStatus::Ks1
+                | DrivingStatus::Ks2
+                | DrivingStatus::MovementAuthority
+                | DrivingStatus::MovementAuthorityEnd,
+                Berth::Heading(_),
+            ) => DrivingStatus::Siding,
             (status, _) => status,
         }
     }
@@ -642,7 +812,11 @@ impl Train {
     /// El estado sin contar que vaya camino del apartadero.
     fn driving_status(&self, seen: Option<SignalState>, has_signal: bool) -> DrivingStatus {
         let expected = self.expected(seen);
-        if self.pzb.awaiting_order() {
+        if self
+            .pzb
+            .forced
+            .is_some_and(|f| f.cause == ForcedCause::Magnet2000)
+        {
             DrivingStatus::AwaitingOrder
         } else if let Some(forced) = self.pzb.forced {
             DrivingStatus::Forced(forced.cause)
@@ -652,6 +826,8 @@ impl Train {
             DrivingStatus::Siding
         } else if self.sight.is_some() || (expected.aspect == Aspect::Hp0 && expected.zs1) {
             DrivingStatus::Sight
+        } else if self.etcs {
+            self.etcs_status()
         } else if !has_signal {
             DrivingStatus::Ks1
         } else {
@@ -663,16 +839,30 @@ impl Train {
         }
     }
 
+    /// El estado con ETCS 2: frena hasta el final de su autorización cuando ya está a la
+    /// distancia en que tendría que empezar a frenar (con un 20 % y 100 m de holgura), y si no,
+    /// va con la autorización libre (ETC-03).
+    fn etcs_status(&self) -> DrivingStatus {
+        let braking = self.v * self.v / (2.0 * self.kind.spec().service_brake);
+        match self.ma {
+            Some(d) if d <= 1.2 * braking + STOP_BEFORE_SIGNAL + 100.0 => {
+                DrivingStatus::MovementAuthorityEnd
+            }
+            Some(_) | None => DrivingStatus::MovementAuthority,
+        }
+    }
+
     /// La velocidad objetivo: el mínimo de todas las restricciones (especificación, c).
-    fn target(
-        &self,
-        spec: &TrainType,
-        ahead: Option<Ahead>,
-        seen: Option<SignalState>,
-        gap: Option<Meters>,
-        siding: Option<(Meters, Meters)>,
-        ceiling: Mps,
-    ) -> Mps {
+    fn target(&self, spec: &TrainType, look: &Lookahead) -> Mps {
+        let Lookahead {
+            ahead,
+            seen,
+            gap,
+            siding,
+            etcs_end,
+            vmax,
+            ceiling,
+        } = *look;
         if self.pzb.forced.is_some() || self.stop_order || self.berth == Berth::Aside {
             return 0.0;
         }
@@ -684,7 +874,15 @@ impl Train {
         let c1000 = spec.zugart.curve_1000();
         let c500 = spec.zugart.curve_500();
         let expected = self.expected(seen);
-        let signal = ahead.map(|a| {
+        // Con ETCS 2 solo cuenta el final de la autorización; con PZB, la señal que ve.
+        let etcs_signal = etcs_end.map(|(d, state)| {
+            if state.zs1 {
+                curve(SIGHT_KMH, d)
+            } else {
+                curve(0.0, d - STOP_BEFORE_SIGNAL)
+            }
+        });
+        let signal = ahead.filter(|_| !self.etcs).map(|a| {
             let d = a.distance;
             let approach_500 = if d > MAGNET_500 {
                 curve(c500.from - margin, d - MAGNET_500)
@@ -738,7 +936,8 @@ impl Train {
         let siding =
             siding.map(|(entry, stop)| curve(SIDING_KMH - margin, entry).min(curve(0.0, stop)));
         let target = [
-            Some(effective_vmax(spec)),
+            Some(vmax),
+            etcs_signal,
             signal,
             m1000,
             m500,
@@ -1136,7 +1335,7 @@ mod tests {
         let params = DriverParams::default();
         TrainKind::ALL.into_iter().for_each(|kind| {
             let spec = kind.spec();
-            let vmax = kmh(effective_vmax(&spec));
+            let vmax = kmh(line.vmax(&spec));
             let start = train_at(kind, Track::V2, 5_000.0, vmax);
             // La velocidad antes de cada iteración, hasta que llega.
             let speeds: Vec<Mps> = std::iter::successors(Some(start), |train| {

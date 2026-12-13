@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use super::line::{CantonId, Line, Track};
-use super::rolling_stock::{Consist, TrainType, acceleration, effective_vmax};
+use super::rolling_stock::{Consist, TrainType, acceleration};
 use super::units::{Meters, Mps};
 
 /// El paso con el que se calcula la aceleración de la ETA, en s.
@@ -95,17 +95,18 @@ impl Itinerary {
 
 /// Los segundos que tarda un tren a `v` en cubrir `distance` y detenerse al final con la vía
 /// libre: acelera con su tracción hasta su velocidad máxima efectiva, la mantiene y frena con su
-/// deceleración de servicio (TRN-09). `None` si no puede moverse.
+/// deceleración de servicio (TRN-09). `vmax` es la velocidad máxima efectiva de su tipo en la
+/// línea. `None` si no puede moverse.
 pub fn free_running_seconds(
     spec: &TrainType,
     consist: &Consist,
     v: Mps,
     distance: Meters,
+    vmax: Mps,
 ) -> Option<f64> {
     if distance <= 0.0 {
         return Some(0.0);
     }
-    let vmax = effective_vmax(spec);
     let braking = |v: Mps| v * v / (2.0 * spec.service_brake);
     let v = v.clamp(0.0, vmax);
     // Ya está encima: solo le queda frenar hasta el final.
@@ -198,10 +199,10 @@ mod tests {
     fn trn_09_the_free_running_time_includes_the_acceleration_and_the_braking() {
         let spec = TrainKind::Intercity.spec();
         let consist = consist(TrainKind::Intercity, Grade::default());
-        let vmax = effective_vmax(&spec);
+        let vmax = crate::fixtures::line().vmax(&spec);
         let b = spec.service_brake;
         let time = |v, distance| {
-            free_running_seconds(&spec, &consist, v, distance).expect("puede moverse")
+            free_running_seconds(&spec, &consist, v, distance, vmax).expect("puede moverse")
         };
         // A la velocidad máxima, distancia entre velocidad y la mitad de lo que dura la frenada.
         let far = time(vmax, 100.0 * vmax);

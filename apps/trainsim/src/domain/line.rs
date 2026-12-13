@@ -13,8 +13,8 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::rolling_stock::MAX_TRAIN_LENGTH;
-use super::units::Meters;
+use super::rolling_stock::{LINE_VMAX_KMH, MAX_TRAIN_LENGTH, TrainKind, TrainType};
+use super::units::{Meters, Mps, mps};
 
 /// La longitud estándar de un cantón (GEO-02).
 pub const STANDARD_CANTON: Meters = 2_500.0;
@@ -159,9 +159,66 @@ pub enum LineError {
     NotIncreasing(&'static str),
 }
 
+/// Qué sistema protege la marcha de los trenes en una línea (GEO-08).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Protection {
+    /// PZB 90 con imanes, limitada a 160 km/h (PZB-09).
+    Pzb,
+    /// ETCS nivel 2: autorización de movimiento continua por radio y curvas de frenado a bordo
+    /// (ETC-01).
+    Etcs2,
+}
+
+/// Las líneas que el simulador sabe construir; en la opción `--line`, su código.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LineId {
+    #[default]
+    MadridSevilla,
+    MadridValencia,
+}
+
+/// Un código de línea que no existe.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+#[error("la línea «{0}» no existe: use madrid-sevilla o madrid-valencia")]
+pub struct UnknownLine(pub String);
+
+impl LineId {
+    pub const ALL: [LineId; 2] = [LineId::MadridSevilla, LineId::MadridValencia];
+
+    pub fn code(self) -> &'static str {
+        match self {
+            LineId::MadridSevilla => "madrid-sevilla",
+            LineId::MadridValencia => "madrid-valencia",
+        }
+    }
+
+    /// Construye la geometría de la línea.
+    pub fn build(self) -> Result<Line, LineError> {
+        match self {
+            LineId::MadridSevilla => Line::madrid_sevilla(),
+            LineId::MadridValencia => Line::madrid_valencia(),
+        }
+    }
+}
+
+impl std::str::FromStr for LineId {
+    type Err = UnknownLine;
+
+    fn from_str(code: &str) -> Result<LineId, UnknownLine> {
+        LineId::ALL
+            .into_iter()
+            .find(|id| id.code() == code)
+            .ok_or_else(|| UnknownLine(code.to_string()))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line {
     pub name: &'static str,
+    protection: Protection,
+    vmax_kmh: f64,
+    kinds: &'static [TrainKind],
     stations: Vec<Station>,
     cantons: Vec<Canton>,
     sections: Vec<Section>,
@@ -189,6 +246,31 @@ const MADRID_SEVILLA: [(&str, &str, Meters); 18] = [
     ("SSJ", "Sevilla-Santa Justa", 571_100.0),
 ];
 
+/// La velocidad máxima de la línea Madrid – Valencia (ETC-02).
+pub const ETCS_LINE_VMAX_KMH: f64 = 300.0;
+
+/// La longitud mínima de un cantón de Madrid – Valencia: lo que frena un tren a 300 km/h con
+/// 0,6 m/s², `83,3² / (2 · 0,6) = 5,8 km`, redondeado hacia arriba (GEO-10).
+pub const ETCS_BRAKING_CANTON: Meters = 6_000.0;
+
+/// Las 12 estaciones y puntos de la línea Madrid – Valencia, con códigos propios del simulador.
+/// Los PK salen del diagrama de Wikipedia (km desde Chamartín menos los 7,3 de Atocha): no están
+/// contrastados con Adif (GEO-09).
+const MADRID_VALENCIA: [(&str, &str, Meters); 12] = [
+    ("MPA", "Madrid-Puerta de Atocha", 0.0),
+    ("TDV", "Torrejón de Velasco", 20_700.0),
+    ("VSA", "Villarrubia de Santiago", 77_300.0),
+    ("TRC", "Tarancón", 111_300.0),
+    ("HCJ", "Horcajada", 157_500.0),
+    ("CNC", "Cuenca-Fernando Zóbel", 187_800.0),
+    ("MSL", "Monteagudo de las Salinas", 217_400.0),
+    ("MDP", "Motilla del Palancar", 244_300.0),
+    ("INI", "Iniesta", 259_700.0),
+    ("CDT", "Caudete de las Fuentes", 303_200.0),
+    ("REQ", "Requena-Utiel", 320_200.0),
+    ("VLC", "Valencia-Joaquín Sorolla", 390_300.0),
+];
+
 /// El reparto de `n` cantones en grupos de pantalla lo más iguales posible: `min(5, n)` grupos,
 /// y los `n mod g` primeros con uno más (GEO-03).
 pub fn group_sizes(n: usize) -> Vec<usize> {
@@ -205,9 +287,62 @@ pub fn canton_count(distance: Meters) -> usize {
     ((distance / STANDARD_CANTON).round() as usize).max(1)
 }
 
+/// Cómo se divide un tramo en cantones.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CantonRule {
+    /// Cantones de 2,5 km y el último con la diferencia (GEO-02).
+    Standard,
+    /// Cantones iguales, ninguno menor que esta longitud, para que un tren pueda frenar a la
+    /// velocidad máxima dentro de uno (GEO-10).
+    Braking(Meters),
+}
+
+impl CantonRule {
+    /// Las longitudes de los cantones de un tramo de `distance` metros.
+    fn lengths(self, distance: Meters) -> Vec<Meters> {
+        match self {
+            CantonRule::Standard => {
+                let n = canton_count(distance);
+                (0..n)
+                    .map(|k| {
+                        if k + 1 == n {
+                            distance - (n - 1) as f64 * STANDARD_CANTON
+                        } else {
+                            STANDARD_CANTON
+                        }
+                    })
+                    .collect()
+            }
+            CantonRule::Braking(minimum) => {
+                // Una distancia positiva entre dos estaciones: el cociente cabe de sobra en usize.
+                let n = ((distance / minimum).floor() as usize).max(1);
+                vec![distance / n as f64; n]
+            }
+        }
+    }
+
+    /// La longitud mínima que garantiza la regla, si garantiza alguna.
+    pub fn minimum(self) -> Meters {
+        match self {
+            CantonRule::Standard => STANDARD_CANTON / 2.0,
+            CantonRule::Braking(minimum) => minimum,
+        }
+    }
+}
+
 impl Line {
-    /// Construye la línea a partir de sus estaciones en orden de PK (GEO-01, GEO-02, GEO-03).
+    /// Construye la línea a partir de sus estaciones en orden de PK, con cantones estándar
+    /// (GEO-01, GEO-02, GEO-03).
     pub fn new(name: &'static str, stations: Vec<Station>) -> Result<Line, LineError> {
+        Line::build(name, stations, CantonRule::Standard)
+    }
+
+    /// Construye la línea con la regla de cantones dada (GEO-02, GEO-10).
+    pub fn build(
+        name: &'static str,
+        stations: Vec<Station>,
+        rule: CantonRule,
+    ) -> Result<Line, LineError> {
         if stations.len() < 2 {
             return Err(LineError::TooFewStations);
         }
@@ -218,21 +353,24 @@ impl Line {
             (Vec::new(), Vec::new()),
             |(mut cantons, mut sections), (section, pair)| {
                 let first = cantons.len();
-                let n = canton_count(pair[1].pk - pair[0].pk);
-                cantons.extend((0..n).map(|k| {
-                    let start = pair[0].pk + k as f64 * STANDARD_CANTON;
-                    Canton {
-                        id: CantonId(first + k),
-                        section,
-                        number: k + 1,
-                        start,
-                        // El último absorbe la diferencia (GEO-02).
-                        end: if k + 1 == n {
-                            pair[1].pk
-                        } else {
-                            start + STANDARD_CANTON
-                        },
-                    }
+                let lengths = rule.lengths(pair[1].pk - pair[0].pk);
+                let n = lengths.len();
+                let starts = lengths.iter().scan(pair[0].pk, |start, length| {
+                    let from = *start;
+                    *start += length;
+                    Some(from)
+                });
+                cantons.extend(starts.enumerate().map(|(k, start)| Canton {
+                    id: CantonId(first + k),
+                    section,
+                    number: k + 1,
+                    start,
+                    // El último llega justo a la estación, sin error de redondeo (GEO-02).
+                    end: if k + 1 == n {
+                        pair[1].pk
+                    } else {
+                        start + lengths[k]
+                    },
                 }));
                 let groups = group_sizes(n)
                     .into_iter()
@@ -252,6 +390,9 @@ impl Line {
         );
         Ok(Line {
             name,
+            protection: Protection::Pzb,
+            vmax_kmh: LINE_VMAX_KMH,
+            kinds: &TrainKind::CONVENTIONAL_LINE,
             stations,
             cantons,
             sections,
@@ -267,6 +408,65 @@ impl Line {
                 .map(|&(code, name, pk)| Station { code, name, pk })
                 .collect(),
         )
+    }
+
+    /// Cambia cómo se protege la línea, su velocidad máxima y los tipos de tren que la sirven
+    /// (GEO-08).
+    pub fn with_service(
+        self,
+        protection: Protection,
+        vmax_kmh: f64,
+        kinds: &'static [TrainKind],
+    ) -> Line {
+        Line {
+            protection,
+            vmax_kmh,
+            kinds,
+            ..self
+        }
+    }
+
+    /// La línea Madrid – Valencia de alta velocidad: 390,3 km, 12 puntos, 156 cantones, con ETCS 2
+    /// a 300 km/h y solo trenes de viajeros (GEO-08, GEO-09).
+    pub fn madrid_valencia() -> Result<Line, LineError> {
+        Line::build(
+            "Madrid – Valencia",
+            MADRID_VALENCIA
+                .iter()
+                .map(|&(code, name, pk)| Station { code, name, pk })
+                .collect(),
+            CantonRule::Braking(ETCS_BRAKING_CANTON),
+        )
+        .map(|line| {
+            line.with_service(
+                Protection::Etcs2,
+                ETCS_LINE_VMAX_KMH,
+                &TrainKind::HIGH_SPEED_LINE,
+            )
+        })
+    }
+
+    pub fn protection(&self) -> Protection {
+        self.protection
+    }
+
+    /// La velocidad máxima de la línea, en km/h.
+    pub fn vmax_kmh(&self) -> f64 {
+        self.vmax_kmh
+    }
+
+    /// Los tipos de tren que circulan por la línea.
+    pub fn kinds(&self) -> &'static [TrainKind] {
+        self.kinds
+    }
+
+    /// La velocidad máxima efectiva de un tipo en esta línea: con PZB, `min(vtipo, vZugart,
+    /// línea)` (PZB-09); con ETCS 2, `min(vtipo, línea)` (ETC-02).
+    pub fn vmax(&self, spec: &TrainType) -> Mps {
+        match self.protection {
+            Protection::Pzb => mps(spec.vmax_kmh.min(spec.zugart.vmax_kmh()).min(self.vmax_kmh)),
+            Protection::Etcs2 => mps(spec.vmax_kmh.min(self.vmax_kmh)),
+        }
     }
 
     pub fn stations(&self) -> &[Station] {
@@ -299,7 +499,7 @@ impl Line {
         self.end() - self.start()
     }
 
-    /// La estación de destino de una vía: Sevilla en vía 1, Madrid en vía 2.
+    /// La estación de destino de una vía: la última en vía 1, la primera en vía 2.
     pub fn terminus(&self, track: Track) -> Option<&Station> {
         match track {
             Track::V1 => self.stations.last(),
