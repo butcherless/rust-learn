@@ -4,7 +4,7 @@ Estudio previo para una segunda línea de trainsim, equivalente a la tabla `MADR
 
 ## Qué línea es
 
-La línea de alta velocidad Madrid–Levante en su ramal a Valencia: doble vía, 391 km según Wikipedia. Los 28 primeros km son los de la línea de alta velocidad a Sevilla, hasta la bifurcación de Torrejón de Velasco. No es la línea convencional Aranjuez–Cuenca–Utiel–Valencia (línea 310), que es de vía única y tiene clausurado el tramo Tarancón–Utiel (Acuerdo del Consejo de Ministros de 21-02-2023, publicado en el BOE el 23-02-2023, según la Declaración sobre la Red 2027 de Adif; Wikipedia da el cierre de la circulación el 20-07-2022).
+La línea de alta velocidad Madrid–Levante en su ramal a Valencia: doble vía, 391 km según Wikipedia. Los 27 primeros km son los de la línea de alta velocidad a Sevilla, hasta la bifurcación de Torrejón de Velasco. No es la línea convencional Aranjuez–Cuenca–Utiel–Valencia (línea 310), que es de vía única y tiene clausurado el tramo Tarancón–Utiel (Acuerdo del Consejo de Ministros de 21-02-2023, publicado en el BOE el 23-02-2023, según la Declaración sobre la Red 2027 de Adif; Wikipedia da el cierre de la circulación el 20-07-2022).
 
 Madrid–Sevilla en trainsim sí es la línea convencional (pasa por Linares-Baeza, Córdoba…), pero la de Valencia solo se puede modelar con doble vía por la alta velocidad.
 
@@ -15,19 +15,19 @@ PK desde Madrid-Puerta de Atocha, a la medida de `MADRID_SEVILLA` (MPA = 0). Los
 | # | Código | Punto | Tipo | PK (km) | Tramo (km) | Cantones |
 |--:|:--|:--|:--|--:|--:|--:|
 | 1 | MPA | Madrid-Puerta de Atocha | estación | 0,0 | | |
-| 2 | TDV | Torrejón de Velasco | bifurcación | 20,7 | 20,7 | 8 |
-| 3 | VSA | Villarrubia de Santiago | puesto | 77,3 | 56,6 | 23 |
-| 4 | TRC | Tarancón | puesto | 111,3 | 34,0 | 14 |
-| 5 | HCJ | Horcajada | puesto | 157,5 | 46,2 | 18 |
-| 6 | CNC | Cuenca-Fernando Zóbel | estación | 187,8 | 30,3 | 12 |
-| 7 | MSL | Monteagudo de las Salinas | puesto | 217,4 | 29,6 | 12 |
-| 8 | MDP | Motilla del Palancar | bifurcación | 244,3 | 26,9 | 11 |
-| 9 | INI | Iniesta | puesto | 259,7 | 15,4 | 6 |
-| 10 | CDT | Caudete de las Fuentes | puesto | 303,2 | 43,5 | 17 |
-| 11 | REQ | Requena-Utiel | estación | 320,2 | 17,0 | 7 |
-| 12 | VLC | Valencia-Joaquín Sorolla | estación | 390,3 | 70,1 | 28 |
+| 2 | TDV | Torrejón de Velasco | bifurcación | 27,4 | 27,4 | 4 |
+| 3 | VSA | Villarrubia de Santiago | puesto | 77,3 | 49,9 | 8 |
+| 4 | TRC | Tarancón | puesto | 111,3 | 34,0 | 5 |
+| 5 | HCJ | Horcajada | puesto | 157,5 | 46,2 | 7 |
+| 6 | CNC | Cuenca-Fernando Zóbel | estación | 187,8 | 30,3 | 5 |
+| 7 | MSL | Monteagudo de las Salinas | puesto | 217,4 | 29,6 | 4 |
+| 8 | MDP | Motilla del Palancar | bifurcación | 244,3 | 26,9 | 4 |
+| 9 | INI | Iniesta | puesto | 259,7 | 15,4 | 2 |
+| 10 | CDT | Caudete de las Fuentes | puesto | 303,2 | 43,5 | 7 |
+| 11 | REQ | Requena-Utiel | estación | 320,2 | 17,0 | 2 |
+| 12 | VLC | Valencia-Joaquín Sorolla | estación | 390,3 | 70,1 | 11 |
 
-12 puntos, 11 tramos, 156 cantones por vía (regla GEO-02: `max(1, round(d / 2,5 km))`) y 11 apartaderos por vía (GEO-07).
+12 puntos, 11 tramos, 59 cantones por vía (regla GEO-10: `max(1, ⌊d / 6 km⌋)` cantones iguales, para poder frenar desde 300 km/h) y 11 apartaderos por vía (GEO-07).
 
 Solo cuatro son estaciones con parada (MPA, CNC, REQ, VLC). Los demás son bifurcaciones y puestos de adelantamiento y banalización, que es lo que de verdad separa los tramos de esta línea.
 
@@ -35,15 +35,19 @@ Solo cuatro son estaciones con parada (MPA, CNC, REQ, VLC). Los demás son bifur
 
 Los kilómetros salen del diagrama de la línea de [Wikipedia (en), Madrid–Levante high-speed rail network](https://en.wikipedia.org/wiki/Madrid%E2%80%93Levante_high-speed_rail_network) (plantilla `Madrid-Levante high-speed rail network`). Ahí el origen es Madrid-Chamartín (0,0) y Atocha está en el 7,3, así que cada PK de arriba es el kilómetro del diagrama menos 7,3.
 
-Diagrama (km desde Chamartín): Atocha 7,3 · Torrejón de Velasco 28,0 · Villarrubia de Santiago 84,6 · Tarancón 118,6 · Horcajada 164,8 · Cuenca-Fernando Zóbel 195,1 · Monteagudo de las Salinas 224,7 · Motilla del Palancar 251,6 · Iniesta 267,0 · Caudete de las Fuentes 310,5 · Requena-Utiel 327,5 · Valencia-Joaquín Sorolla 397,6.
+Diagrama (km desde Chamartín): Atocha 7,3 · Torrejón de Velasco 28,0 (corregido, ver más abajo) · Villarrubia de Santiago 84,6 · Tarancón 118,6 · Horcajada 164,8 · Cuenca-Fernando Zóbel 195,1 · Monteagudo de las Salinas 224,7 · Motilla del Palancar 251,6 · Iniesta 267,0 · Caudete de las Fuentes 310,5 · Requena-Utiel 327,5 · Valencia-Joaquín Sorolla 397,6.
 
 ## Dudas
 
-- **El origen de los km no está escrito.** Es una deducción: con el origen en Chamartín, Valencia queda a 390,3 km de Atocha, que cuadra con los 391 km oficiales. Si en realidad fuera Atocha, todos los PK subirían 7,3 km.
-- **Pozorrubielos de la Mancha** (262,4 en el diagrama) no se ha incluido: está después de Iniesta (267,0) pero con un km menor, así que uno de los dos es erróneo. Iniesta es coherente con el orden y se ha dejado.
-- **La velocidad** de la línea no consta en la fuente (la línea es de 350 km/h de proyecto). trainsim limita Madrid–Sevilla a 160 km/h; habría que decidir si esta usa lo mismo o más.
-- **No hay una fuente oficial** (Adif) con PK por punto; hay que contrastarlos antes de ponerlos en la especificación.
-- **Tramos largos.** Requena–Valencia (70,1 km) y Torrejón–Villarrubia (56,6 km) son largos: con 28 y 23 cantones, el cuadro de mando tendrá filas muy cargadas, aunque el de Madrid–Sevilla ya tiene un tramo de 89,8 km (Valdepeñas–Linares-Baeza).
+- **El origen de los km.** La [página en español](https://es.wikipedia.org/wiki/L%C3%ADnea_de_alta_velocidad_Madrid-Levante) lo confirma: sus tablas empiezan en 0,000 en Madrid-Chamartín AV y dan entre paréntesis Valencia-Joaquín Sorolla en 397,550 desde Chamartín y en 390,250 desde Atocha, así que la resta de 7,300 es la de la fuente (antes era una deducción). Valencia queda a 390,3 km, que cuadra con los 391 km de la misma fuente.
+- **Torrejón de Velasco, corregido.** La página en inglés lo pone en el 28,0 desde Chamartín (20,7 desde Atocha) y la española en el 34,698 (27,4). Se usa 27,4, de la página española: las dos coinciden en el resto de puntos (Villarrubia, Tarancón, Horcajada, Cuenca, Monteagudo, Iniesta, Caudete, Requena y Valencia, con diferencias de 0,05 km como mucho), así que la del diagrama inglés era la que fallaba. Que desde Chamartín el camino hasta Torrejón no tenga por qué pasar por Atocha es una hipótesis para la diferencia, no un dato.
+- **Motilla del Palancar** (244,3) viene solo del diagrama en inglés: la página española no la lista y da en su lugar las bifurcaciones de Gabaldón (245,710 desde Chamartín, 238,4 desde Atocha) y de Albacete (248,100, 240,8). Se deja el PK, sin contrastar, y su nombre es el del diagrama inglés.
+- **Pozorrubielos de la Mancha** (262,400 en la página española, 262,4 en la inglesa) no se ha incluido: sale en la lista del ramal de Albacete, con su propio origen de PK, y por eso su número no encaja con el orden de Iniesta (267,05) en la línea de Valencia.
+- **La velocidad.** La línea es de 350 km/h de proyecto y la actual es de 300 (página española). Hay limitaciones por tramo: 200 km/h entre los PK 34 y 38 desde Chamartín, 285 y 300 en tramos intermedios, 300 entre el 63,147 y el 290,083 y entre el 295,909 y el 389,958, y bajadas de 245 a 30 km/h en la entrada a Valencia. trainsim aplica 300 en todo el trazado (GEO-08); los límites por tramo no están modelados.
+- **ETCS.** Según la página española: nivel 1 entre Chamartín y Torrejón de Velasco, y niveles 1 y 2 entre Torrejón y Valencia. trainsim usa nivel 2 en toda la línea (ETC-01), una simplificación.
+- **Desnivel.** Ninguna de las dos páginas trae rampas ni altitudes: trainsim no tiene perfil de pendientes (el selector de pendiente solo calcula la carga remolcada de mercancías).
+- **No hay una fuente oficial** (Adif) con PK por punto; hay que contrastarlos antes de darlos por buenos.
+- **Tramos largos.** Requena–Valencia (70,1 km) y Torrejón–Villarrubia (49,9 km) son largos, pero con cantones de 6 km o más (GEO-10) salen 11 y 8 cantones, y las filas del cuadro no se cargan.
 
 ## Material rodante candidato (solo viajeros)
 

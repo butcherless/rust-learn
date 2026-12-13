@@ -254,11 +254,11 @@ pub const ETCS_LINE_VMAX_KMH: f64 = 300.0;
 pub const ETCS_BRAKING_CANTON: Meters = 6_000.0;
 
 /// Las 12 estaciones y puntos de la línea Madrid – Valencia, con códigos propios del simulador.
-/// Los PK salen del diagrama de Wikipedia (km desde Chamartín menos los 7,3 de Atocha): no están
-/// contrastados con Adif (GEO-09).
+/// Los PK salen de Wikipedia (km desde Chamartín menos los 7,3 de Atocha; el de Torrejón, de la
+/// página en español): no están contrastados con Adif (GEO-09).
 const MADRID_VALENCIA: [(&str, &str, Meters); 12] = [
     ("MPA", "Madrid-Puerta de Atocha", 0.0),
-    ("TDV", "Torrejón de Velasco", 20_700.0),
+    ("TDV", "Torrejón de Velasco", 27_400.0),
     ("VSA", "Villarrubia de Santiago", 77_300.0),
     ("TRC", "Tarancón", 111_300.0),
     ("HCJ", "Horcajada", 157_500.0),
