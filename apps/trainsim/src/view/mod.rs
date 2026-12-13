@@ -835,10 +835,7 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                 }),
                 composition: record.consist.description.clone(),
                 length: meters(record.consist.length),
-                mass: record
-                    .consist
-                    .mass_t
-                    .map_or_else(|| String::from("—"), |m| format!("{m:.0} t")),
+                mass: format!("{:.0} t", record.consist.mass_t),
                 sim,
             }
         })
@@ -1229,7 +1226,7 @@ mod tests {
             true,
         );
         let train = &p.trains[0];
-        assert_eq!(train.mass, "—");
+        assert_eq!(train.mass, "150 t");
         assert!(train.sim.as_ref().is_some_and(|s| s.stale));
         assert!(p.header.paused);
         let sim = sim.operator(OperatorCommand::Radio {

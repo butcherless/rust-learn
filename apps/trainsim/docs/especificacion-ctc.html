@@ -582,7 +582,7 @@ pub async fn train_actor(
     <tbody>
       <tr><td>Intercity</td><td>IC</td><td>BR 101 (19,10 m) + 11 coches de 26,40 m</td><td class="n">309,5 m</td><td class="n">604 t</td><td class="n">200 → 160</td><td>O</td><td>viajeros</td><td class="n">0,5</td><td class="n">0,9</td></tr>
       <tr><td>Alvia S-130</td><td>AV</td><td>2 cabezas de 20,75 m + 11 coches Talgo VII</td><td class="n">184,2 m</td><td class="n">312 t</td><td class="n">250 → 160</td><td>O</td><td>viajeros</td><td class="n">0,5</td><td class="n">1,0</td></tr>
-      <tr><td>Regional FLIRT 160</td><td>RE</td><td>Stadler FLIRT 160, 4 coches</td><td class="n">80,7 m</td><td class="n">—</td><td class="n">160</td><td>O</td><td>viajeros</td><td class="n">0,6</td><td class="n">1,0</td></tr>
+      <tr><td>Regional FLIRT 160</td><td>RE</td><td>Stadler FLIRT 160, 4 coches</td><td class="n">80,7 m</td><td class="n">150 t</td><td class="n">160</td><td>O</td><td>viajeros</td><td class="n">0,6</td><td class="n">1,0</td></tr>
       <tr><td>Cisternas</td><td>CIS</td><td>Vectron AC + N × Zacns 95 m³ (16,88 m, 90 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td>Vectron</td><td class="n">0,3</td><td class="n">0,5</td></tr>
       <tr><td>Contenedores</td><td>CON</td><td>Vectron AC + N × Sgns 60′ (19,64 m, 60 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>M</td><td>Vectron</td><td class="n">0,3</td><td class="n">0,5</td></tr>
       <tr><td>Carbón</td><td>CAR</td><td>Vectron AC + N × tolva Falns (12,54 m, 90 t)</td><td class="n">según N</td><td class="n">según N</td><td class="n">100</td><td>U</td><td>Vectron</td><td class="n">0,3</td><td class="n">0,5</td></tr>
@@ -601,7 +601,7 @@ pub async fn train_actor(
       <tr><td>Regional FLIRT 160</td><td class="n">200 kN</td><td class="n">2.600 kW</td><td class="n">165 t</td><td class="n">2,4</td><td class="n">0</td><td class="n">4,9</td><td class="n">1,20 m/s²</td><td class="n">1 min 17 s</td></tr>
     </tbody>
   </table></div>
-  <p class="meta"><i>m*</i> del Intercity y del Alvia es su masa por 1,1; la del FLIRT es la que da el arranque de 1,2 m/s² de Stadler. La resistencia del Intercity es la medida a un tren de locomotora y 13 coches; la del Alvia, a un Talgo VII de 11 coches; la del FLIRT, la de un tren regional de unas 155 t (fuentes abajo).</p>
+  <p class="meta"><i>m*</i> del Intercity y del Alvia es su masa por 1,1; la del FLIRT es la que da el arranque de 1,2 m/s² de Stadler, y su masa, 150 t, es esa m* entre 1,1: una estimación, porque la ficha de Stadler no la da (solo se muestra, la dinámica usa m*). La resistencia del Intercity es la medida a un tren de locomotora y 13 coches; la del Alvia, a un Talgo VII de 11 coches; la del FLIRT, la de un tren regional de unas 155 t (fuentes abajo).</p>
 
   <h3>PZB 90 por Zugart</h3>
   <div class="scroll"><table>
@@ -675,6 +675,7 @@ pub async fn train_actor(
       <tr><td>Averías</td><td>No se simulan.</td><td>PZB averiada (50 km/h), fallo de contador de ejes, señal apagada (Zs 1 de forma habitual).</td></tr>
       <tr><td>Códigos de estación</td><td>Inventados.</td><td>Sustituir por los oficiales si se consiguen.</td></tr>
       <tr><td>Masa de vagones</td><td>Estimada.</td><td>Cargado, vacío o carga media por tren.</td></tr>
+      <tr><td>Masa del FLIRT</td><td>Estimada.</td><td>150 t: su m* de 165 t entre 1,1. La ficha de Stadler no la da; solo se muestra en la tabla de trenes.</td></tr>
       <tr><td>Puesto de mando en Rust</td><td><b>Decidido (IMP-11):</b> web con axum y Server-Sent Events.</td><td>Interfaz web servida por el propio proceso (axum + WebSocket que reenvía el <code>broadcast</code>), o escritorio/terminal con egui o ratatui.</td></tr>
       <tr><td>Persistencia</td><td>Ninguna: el registro está solo en memoria (IMP-07).</td><td>Guardar todos los mensajes (event sourcing): sirven de registro, de auditoría y para reproducir una sesión.</td></tr>
     </tbody>

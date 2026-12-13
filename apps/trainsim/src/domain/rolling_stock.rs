@@ -240,7 +240,7 @@ pub enum Body {
     Fixed {
         description: &'static str,
         length: Meters,
-        mass_t: Option<f64>,
+        mass_t: f64,
         axles: u32,
     },
     Wagons(Wagon),
@@ -313,7 +313,7 @@ impl TrainKind {
                 body: Body::Fixed {
                     description: "BR 101 (19,10 m) + 11 coches de 26,40 m",
                     length: 309.5,
-                    mass_t: Some(604.0),
+                    mass_t: 604.0,
                     axles: 48,
                 },
             },
@@ -334,7 +334,7 @@ impl TrainKind {
                 body: Body::Fixed {
                     description: "2 cabezas tractoras de 20,75 m + 11 coches Talgo VII",
                     length: 184.2,
-                    mass_t: Some(312.0),
+                    mass_t: 312.0,
                     axles: 20,
                 },
             },
@@ -355,7 +355,9 @@ impl TrainKind {
                 body: Body::Fixed {
                     description: "Stadler FLIRT 160, 4 coches",
                     length: 80.7,
-                    mass_t: None,
+                    // Estimada: su m* (165 t) entre 1,1, como en los otros viajeros; la ficha de Stadler
+                    // no da la masa.
+                    mass_t: 150.0,
                     axles: 10,
                 },
             },
@@ -499,8 +501,8 @@ pub struct Consist {
     pub description: String,
     pub wagons: u32,
     pub length: Meters,
-    /// La masa total, en t; el FLIRT no la tiene en la especificación.
-    pub mass_t: Option<f64>,
+    /// La masa total, en t.
+    pub mass_t: f64,
     pub axles: u32,
 }
 
@@ -508,10 +510,7 @@ impl Consist {
     /// La composición para el registro: «Vectron AC + 25 tolvas Falns, 332,5 m, 2337 t».
     pub fn summary(&self) -> String {
         let length = format!("{} m", format_km(self.length * 1000.0));
-        match self.mass_t {
-            Some(mass) => format!("{}, {length}, {mass:.0} t", self.description),
-            None => format!("{}, {length}", self.description),
-        }
+        format!("{}, {length}, {:.0} t", self.description, self.mass_t)
     }
 }
 
@@ -536,7 +535,7 @@ pub fn consist(kind: TrainKind, grade: Grade) -> Consist {
                 description: format!("Vectron AC + {n} {}", wagon.plural),
                 wagons: n,
                 length: VECTRON_LENGTH + f64::from(n) * wagon.length,
-                mass_t: Some(VECTRON_MASS_T + f64::from(n) * wagon.mass_t),
+                mass_t: VECTRON_MASS_T + f64::from(n) * wagon.mass_t,
                 axles: VECTRON_AXLES + n * wagon.axles,
             }
         }
@@ -563,7 +562,7 @@ pub fn acceleration(t: &TrainType, consist: &Consist, v: Mps) -> f64 {
             (force_kn.min(power_kw / v) - resistance_kn) / inertia_t
         }
         Traction::Locomotive => {
-            let mass_kg = consist.mass_t.unwrap_or(VECTRON_MASS_T) * 1000.0;
+            let mass_kg = consist.mass_t * 1000.0;
             vectron_force(v) / (mass_kg * ROTATING_MASS) - running_resistance(kmh(v)) * G / 1000.0
         }
     };
@@ -653,7 +652,7 @@ mod tests {
             let c = consist(kind, Grade::default());
             assert_eq!(c.wagons, wagons, "{kind:?}");
             assert!(close(c.length, length, 0.05), "{kind:?}: {}", c.length);
-            assert_eq!(c.mass_t, Some(mass), "{kind:?}");
+            assert_eq!(c.mass_t, mass, "{kind:?}");
             assert_eq!(c.axles, 4 + 4 * wagons, "{kind:?}");
         });
     }
@@ -681,7 +680,7 @@ mod tests {
         );
         assert_eq!(ic.axles, 48);
         let re = consist(TrainKind::Regional, Grade::Fifteen);
-        assert_eq!(re.summary(), "Stadler FLIRT 160, 4 coches, 80,7 m");
+        assert_eq!(re.summary(), "Stadler FLIRT 160, 4 coches, 80,7 m, 150 t");
         assert_eq!(
             consist(TrainKind::Coal, Grade::default()).summary(),
             "Vectron AC + 25 tolvas Falns, 332,5 m, 2337 t"
@@ -796,7 +795,7 @@ mod tests {
         assert!(close(start, 0.11, 0.01), "{start}");
         assert!(acceleration(&coal, &c, mps(100.0)) < start);
         let heavy = Consist {
-            mass_t: Some(100_000.0),
+            mass_t: 100_000.0,
             ..c
         };
         assert_eq!(acceleration(&coal, &heavy, mps(100.0)), 0.0);
@@ -818,7 +817,7 @@ mod tests {
         });
         let coal = TrainKind::Coal.spec();
         let heavy = Consist {
-            mass_t: Some(100_000.0),
+            mass_t: 100_000.0,
             ..consist(TrainKind::Coal, Grade::default())
         };
         assert_eq!(time_to_vmax(&coal, &heavy), None);
