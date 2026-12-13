@@ -2,7 +2,7 @@
 
 Este fichero orienta a Claude Code cuando trabaja en el proyecto `trainsim` de este workspace. Los comandos comunes, la CI y las convenciones están en el `CLAUDE.md` raíz (en inglés).
 
-Simulador del puesto de mando de la línea Madrid – Sevilla, con una web servida por el propio proceso.
+Simulador del puesto de mando de dos líneas, Madrid – Sevilla (convencional, con PZB) y Madrid – Valencia (alta velocidad, con ETCS 2), con una web servida por el propio proceso. La línea se elige con `--line`; la segunda está en la sección «g)» de la especificación (GEO-08 a GEO-10, ETC-01 a ETC-06, TRN-13, IMP-18) y sus datos, sin contrastar con Adif, en `docs/trazado-madrid-valencia.md`.
 - `README.md` es la guía de uso: opciones, el panel y la API de órdenes.
 - La fuente de verdad es `docs/especificacion-ctc.html`. Cada regla tiene un identificador (GEO-, BLQ-, SEN-, PZB-, TRN-, TMP-, COM-, IMP-…) y cada parámetro su fuente. Cada cambio de comportamiento o de valor se anota allí primero; lo que no tiene fuente pública se dice explícitamente como decisión del simulador. La sección «f) Versión 4» tiene los canales de comunicación (COM-) y la implementación (IMP-).
 
@@ -14,6 +14,7 @@ Desde la raíz del workspace:
 
 ```bash
 cargo ctc --traffic --factor 10               # arranca la web en http://127.0.0.1:8080
+cargo ctc --line madrid-valencia --traffic    # la línea de alta velocidad
 cargo test -p trainsim                        # unitarios, actores con el reloj de tokio en pausa y tests/simulation.rs
 cargo test -p trainsim --test simulation      # los escenarios y las propiedades de seguridad, unos 10 s
 cargo llvm-cov -p trainsim                    # cobertura; --open para el HTML
@@ -26,9 +27,9 @@ Tras tocar `view/`, `web.rs` o `web/index.html`, arranca la web y mírala: los t
 Actores con estado propio que solo se comunican por mensajes, y cuyo comportamiento es una función pura (IMP-06). Cada módulo explica en su `//!` qué hace y qué reglas cumple.
 
 - **`domain`**, puro y síncrono, sin tokio. Cada actor es un valor con una transición `handle`/`tick` que recibe el estado y un mensaje y devuelve el estado nuevo y lo que envía:
-  - `line` (geometría, cantones, grupos de pantalla, señales, apartaderos), `rolling_stock` (tipos, composición, tracción y carga), `units`, `train_id`, `log`, `rng` (SplitMix64 propio, para no depender de `rand`), `jitter` (la dispersión de los temporizadores, TMP-10).
+  - `line` (geometría, cantones con su regla `CantonRule`, grupos de pantalla, señales, apartaderos, y por línea su `Protection`, su velocidad máxima y sus tipos de tren; `LineId` las construye), `rolling_stock` (tipos, composición, tracción y carga), `units`, `train_id`, `log`, `rng` (SplitMix64 propio, para no depender de `rand`), `jitter` (la dispersión de los temporizadores, TMP-10).
   - `interlocking`: contadores de ejes, describidor, aspectos de las señales, bloqueos, Zs 1, expedición e inserción, apartaderos (TRN-10, TRN-11; su señal en el panel, TRN-12). Publica `Trackside` (lo que ve el tren en la vía) y `CtcState` (lo que ve el puesto).
-  - `train`: el tren con su maquinista y su `pzb`. Solo sabe lo que ve (señales a 1000 m, la cola de delante a 500 m), lo que le dicen los imanes y lo que recibe por radio.
+  - `train`: el tren con su maquinista y su `pzb`. Solo sabe lo que ve (señales a 1000 m, la cola de delante a 500 m), lo que le dicen los imanes y lo que recibe por radio. Con ETCS 2 (`Line::protection`) no hay imanes: `Train::authority` da el final de la autorización (la primera señal en Hp 0 por delante, sin límite de visibilidad) y la `pzb` solo guarda el frenado de emergencia (`Pzb::hold`, `etcs_trip`).
   - `itinerary`: el viaje de cada tren, con los cantones visitados y por visitar (TRN-08), las distancias y el tiempo con vía libre de la ETA (TRN-09).
   - `radio`: GSM-R con latencia, acuse con repetición, reintentos y números de secuencia.
   - `post`: el puesto de mando: órdenes del operador, llamadas de los trenes, reintentos de radio, tráfico automático y el registro.
@@ -41,6 +42,7 @@ Actores con estado propio que solo se comunican por mensajes, y cuyo comportamie
 - **`fixtures`**, solo en los tests unitarios: la hora de arranque y la línea de la especificación, que no se repiten en cada módulo.
 
 Reglas propias:
+- La velocidad máxima de un tipo sale siempre de `Line::vmax`, nunca de `effective_vmax` (que es solo la de PZB de Madrid – Sevilla), y los tipos que sirve una línea, de `Line::kinds`: nada recorre `TrainKind::ALL` fuera de los tests.
 - Las dos ejecuciones comparten el dominio: un cambio de comportamiento va al dominio, nunca a `simulation` o `runtime`, que solo entregan mensajes. Si una regla necesita un mensaje nuevo, añádelo a los dos ejecutores.
 - El puesto nunca lee `World` ni la posición de un tren: solo contadores, describidor y radio (COM-01). Lo que el CTC no sabría va en la capa de simulador de la vista.
 - Nada de tiempo real en el dominio: recibe `now` y `dt`. Los periodos están en tiempo simulado.

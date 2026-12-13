@@ -1,8 +1,11 @@
 # trainsim
 
-Simulador del puesto de mando (CTC) de una línea convencional Madrid – Sevilla de 571,1 km y doble
-vía: 18 estaciones, 228 cantones por vía con contadores de ejes, señales Ks (código alemán) y PZB 90
-en los trenes. Cada tren tiene su propio ciclo de vida con su maquinista; el puesto solo sabe lo que
+Simulador del puesto de mando (CTC) de dos líneas de doble vía, que se eligen con `--line`: la
+convencional **Madrid – Sevilla** de 571,1 km (18 estaciones, 228 cantones por vía, PZB 90 en los
+trenes, que van a 160 km/h como mucho) y la de alta velocidad **Madrid – Valencia** de 390,3 km
+(12 puntos, 59 cantones por vía de entre 6 y 12 km, ETCS nivel 2 a 300 km/h y solo trenes de
+viajeros: AVE, Avlo, iryo, Ouigo, ICE…). Los contadores de ejes y las señales Ks (código alemán) son
+los mismos. Cada tren tiene su propio ciclo de vida con su maquinista; el puesto solo sabe lo que
 le llega por los contadores de ejes, el describidor de trenes y la radio GSM-R, como en un CTC real.
 La línea, los trenes y sus números son ficticios, aunque se basan en datos públicos.
 
@@ -29,6 +32,7 @@ Otras formas de arrancarlo:
 cargo ctc                                   # tiempo real y sin tráfico: la línea vacía
 cargo ctc --address 127.0.0.1:8081        # en otro puerto, por ejemplo si escrutinio-servicio usa el 8080
 cargo ctc --traffic --seed 7             # el mismo tráfico cada vez que se arranca con la semilla 7
+cargo ctc --line madrid-valencia --traffic --factor 10   # la línea de alta velocidad, con ETCS 2
 cargo build --release -p trainsim           # el binario optimizado, sin cargo para ejecutarlo:
 ./target/release/trainsim --traffic --factor 10
 ```
@@ -46,6 +50,7 @@ Para ver algo enseguida:
 
 | Opción | Por omisión | Qué hace |
 |---|---|---|
+| `--line` | `madrid-sevilla` | La línea: `madrid-sevilla` o `madrid-valencia`. |
 | `--address` | `127.0.0.1:8080` | Dónde escucha la web. |
 | `--factor` | `1` | Factor de tiempo inicial: 1, 2, 5, 10 o 50. Se cambia luego en la página. |
 | `--seed` | la hora de arranque | Semilla del tráfico automático: con la misma, el mismo tráfico. |
@@ -151,8 +156,10 @@ curl -X POST localhost:8080/orders -H 'content-type: application/json' \
 | `leave_siding` | `train`: anula el apartamiento o lo devuelve a la vía cuando esté libre |
 
 Los tipos son `intercity`, `alvia`, `regional`, `tanks`, `containers`, `coal`, `coils` y `cars`
-(portacoches). El puesto
-anota en el registro las órdenes que no puede cumplir, como insertar en un cantón ocupado.
+(portacoches), en Madrid – Sevilla; y en Madrid – Valencia, `regional`, `intercity`, `alvia`, `avant`,
+`ave100`, `ave112`, `ave103`, `ave106`, `iryo`, `ouigo`, `ice3` e `ice4`. El puesto anota en el
+registro las órdenes que no puede cumplir, como insertar en un cantón ocupado o pedir un tipo que no
+circula por la línea.
 
 ### Seguir un tren
 
