@@ -19,6 +19,7 @@ use super::log::LogEntry;
 use super::radio::{Call, Order, OrderMessage};
 use super::rng::SplitMix64;
 use super::rolling_stock::{Grade, TrainKind};
+use super::slope::Slope;
 use super::train_id::{TrainNumber, remember_departed};
 use super::units::format_km;
 
@@ -116,6 +117,11 @@ pub enum OperatorCommand {
     },
     SetGrade {
         grade: Grade,
+    },
+    /// La rampa de un tramo, de escenario y solo con ETCS 2 (ETC-07).
+    SetSlope {
+        section: usize,
+        slope: Slope,
     },
     SetTraffic {
         enabled: bool,
@@ -350,6 +356,12 @@ impl Post {
                 vec![PostOutput::Interlocking(Command::ToggleZs1 {
                     track,
                     protects,
+                })]
+            }
+            OperatorCommand::SetSlope { section, slope } => {
+                vec![PostOutput::Interlocking(Command::SetSlope {
+                    section,
+                    slope,
                 })]
             }
             OperatorCommand::Radio { number, order } => self.radio(number, order, now),

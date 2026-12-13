@@ -8,6 +8,7 @@ use trainsim::domain::line::{CantonId, CantonRule, ETCS_BRAKING_CANTON, Line, Pr
 use trainsim::domain::post::{OperatorCommand, TrafficInterval};
 use trainsim::domain::radio::Order;
 use trainsim::domain::rolling_stock::TrainKind;
+use trainsim::domain::slope::Slope;
 use trainsim::domain::train::DrivingStatus;
 use trainsim::domain::train_id::TrainNumber;
 use trainsim::domain::units::kmh;
@@ -785,25 +786,39 @@ fn etc_05_a_train_that_runs_past_its_authority_brakes_at_emergency_and_waits_for
 
 #[test]
 fn etc_06_safety_properties_hold_with_automatic_traffic_on_the_high_speed_line() {
+    safety_properties_on_the_high_speed_line(&[]);
+}
+
+#[test]
+fn etc_07_safety_properties_hold_with_automatic_traffic_on_slopes() {
+    safety_properties_on_the_high_speed_line(&[(0, 25), (1, -30)]);
+}
+
+fn safety_properties_on_the_high_speed_line(slopes: &[(usize, i8)]) {
     [1, 2, 3].into_iter().for_each(|seed| {
-        let sim = sim(
-            hs_line(),
-            Options {
-                seed,
-                traffic: true,
-                loss: 0.3,
-                ..Options::default()
-            },
-        )
-        .operator(OperatorCommand::SetTraffic {
-            enabled: true,
-            interval: TrafficInterval::Ten,
-        })
-        .run(2.0 * 3_600.0)
-        .operator(OperatorCommand::SetTraffic {
-            enabled: false,
-            interval: TrafficInterval::Ten,
-        });
+        let sim = slopes
+            .iter()
+            .fold(
+                sim(
+                    hs_line(),
+                    Options {
+                        seed,
+                        traffic: true,
+                        loss: 0.3,
+                        ..Options::default()
+                    },
+                ),
+                |sim, &(section, per_mille)| sim.operator(slope(section, per_mille)),
+            )
+            .operator(OperatorCommand::SetTraffic {
+                enabled: true,
+                interval: TrafficInterval::Ten,
+            })
+            .run(2.0 * 3_600.0)
+            .operator(OperatorCommand::SetTraffic {
+                enabled: false,
+                interval: TrafficInterval::Ten,
+            });
         let dispatched = sim
             .history()
             .iter()
@@ -837,4 +852,119 @@ fn trn_13_a_type_that_does_not_run_on_the_line_is_refused() {
         &sim,
         "Mercancías carbón no circula por la línea Madrid – Villarrubia"
     ));
+}
+
+/// La rampa en ‰ de un tramo de la línea de alta velocidad de los tests.
+fn slope(section: usize, per_mille: i8) -> OperatorCommand {
+    OperatorCommand::SetSlope {
+        section,
+        slope: Slope::try_from(per_mille).expect("una rampa que se puede elegir"),
+    }
+}
+
+/// La velocidad máxima, en km/h, que alcanza el primer tren de la vía 1 en `seconds`.
+fn peak_speed(sim: Simulation, seconds: usize) -> f64 {
+    peak_speed_of(sim, TrainNumber::first(Track::V1), seconds)
+}
+
+fn peak_speed_of(sim: Simulation, number: TrainNumber, seconds: usize) -> f64 {
+    std::iter::successors(Some(sim), |s| Some(s.clone().run(10.0)))
+        .take(seconds / 10)
+        .filter_map(|s| s.train(number).map(|t| kmh(t.v)))
+        .fold(0.0_f64, f64::max)
+}
+
+#[test]
+fn etc_07_a_climb_slows_a_train_and_a_descent_does_not_let_it_pass_the_line_speed() {
+    let flat = peak_speed(
+        dispatch(sim(hs_line(), Options::default()), TrainKind::Ave103),
+        1_200,
+    );
+    let climbing = peak_speed(
+        dispatch(
+            sim(hs_line(), Options::default())
+                .operator(slope(0, 25))
+                .operator(slope(1, 25)),
+            TrainKind::Ave103,
+        ),
+        1_200,
+    );
+    let descending = peak_speed(
+        dispatch(
+            sim(hs_line(), Options::default())
+                .operator(slope(0, -25))
+                .operator(slope(1, -25)),
+            TrainKind::Ave103,
+        ),
+        1_200,
+    );
+    assert!(flat > 299.0, "llano: {flat}");
+    assert!(climbing < flat - 30.0, "subida: {climbing} contra {flat}");
+    assert!(descending <= 300.0 + 1e-9, "bajada: {descending}");
+}
+
+#[test]
+fn etc_07_the_other_track_has_the_opposite_slope() {
+    let on = |track: Track| {
+        let start = sim(hs_line(), Options::default())
+            .operator(slope(0, 25))
+            .operator(slope(1, 25))
+            .operator(OperatorCommand::Dispatch {
+                track,
+                kind: TrainKind::Ave103,
+            });
+        peak_speed_of(start, TrainNumber::first(track), 1_200)
+    };
+    let (up, down) = (on(Track::V1), on(Track::V2));
+    assert!(
+        up < down - 30.0,
+        "sube la vía 1: {up}; baja la vía 2: {down}"
+    );
+}
+
+#[test]
+fn etc_07_every_type_stops_before_a_blocked_canton_at_the_foot_of_a_steep_descent() {
+    let line = hs_line();
+    // Del tramo llano al de 30 ‰ de bajada: la curva de frenado tiene que contar con la bajada
+    // antes de entrar en ella.
+    let blocked = CantonId(line.cantons().len() - 1);
+    TrainKind::HIGH_SPEED_LINE.into_iter().for_each(|kind| {
+        let start = sim(Arc::clone(&line), Options::default())
+            .operator(slope(1, -30))
+            .operator(OperatorCommand::ToggleBlock {
+                track: Track::V1,
+                canton: blocked,
+            });
+        let sim = dispatch(start, kind).run(2_400.0);
+        let train = sim.train(TrainNumber(101)).expect("sigue en la línea");
+        assert_eq!(train.v, 0.0, "{kind:?}");
+        assert!(train.head < line.cantons()[blocked.0].start, "{kind:?}");
+        assert!(
+            !logged(&sim, "emergencia") && !logged(&sim, "Zwangsbremsung"),
+            "{kind:?}: {:?}",
+            texts(&sim)
+        );
+        assert_eq!(sim.overruns(), 0, "{kind:?}");
+    });
+}
+
+#[test]
+fn etc_07_a_slope_is_refused_on_a_line_with_pzb() {
+    let sim = sim(short_line(), Options::default()).operator(slope(0, 25));
+    assert!(logged(&sim, "no admite rampas"), "{:?}", texts(&sim));
+    assert_eq!(sim.ctc().slopes.get(0), Slope::FLAT);
+}
+
+#[test]
+fn etc_07_a_slope_is_logged_and_published_for_the_panel() {
+    let sim = sim(hs_line(), Options::default()).operator(slope(1, -15));
+    assert!(logged(
+        &sim,
+        "Tramo TDV–VSA: rampa de 15 ‰, sube hacia Torrejón de Velasco"
+    ));
+    assert_eq!(sim.ctc().slopes.get(1).per_mille(), -15);
+    let sim = sim.operator(slope(1, 0)).operator(slope(7, 5));
+    assert!(logged(&sim, "Tramo TDV–VSA: vía llana"));
+    assert!(logged(&sim, "Rampa rechazada: el tramo 7 no existe"));
+    assert_eq!(sim.ctc().slopes.get(1), Slope::FLAT);
 }

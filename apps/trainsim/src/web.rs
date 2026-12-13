@@ -26,6 +26,7 @@ use crate::domain::log::LogEntry;
 use crate::domain::post::{OperatorCommand, TrafficInterval};
 use crate::domain::radio::Order;
 use crate::domain::rolling_stock::{Grade, TrainKind};
+use crate::domain::slope::Slope;
 use crate::domain::train_id::TrainNumber;
 use crate::runtime::clock::TimeFactor;
 use crate::runtime::{Handles, Stopped};
@@ -67,6 +68,10 @@ pub enum WebOrder {
     },
     Grade {
         value: Grade,
+    },
+    Slope {
+        section: usize,
+        value: Slope,
     },
     Traffic {
         enabled: bool,
@@ -138,6 +143,10 @@ pub fn target(order: WebOrder) -> Target {
             order: message,
         }),
         WebOrder::Grade { value } => Target::Post(OperatorCommand::SetGrade { grade: value }),
+        WebOrder::Slope { section, value } => Target::Post(OperatorCommand::SetSlope {
+            section,
+            slope: value,
+        }),
         WebOrder::Traffic { enabled, minutes } => Target::Post(OperatorCommand::SetTraffic {
             enabled,
             interval: minutes,
@@ -414,6 +423,13 @@ mod tests {
                 }),
             ),
             (
+                r#"{"order":"slope","section":3,"value":-25}"#,
+                Target::Post(OperatorCommand::SetSlope {
+                    section: 3,
+                    slope: Slope::try_from(-25).expect("una rampa que se puede elegir"),
+                }),
+            ),
+            (
                 r#"{"order":"traffic","enabled":true,"minutes":10}"#,
                 Target::Post(OperatorCommand::SetTraffic {
                     enabled: true,
@@ -461,6 +477,10 @@ mod tests {
             (
                 r#"{"order":"grade","value":7}"#,
                 "la pendiente de 7 ‰ no está entre las que se pueden elegir",
+            ),
+            (
+                r#"{"order":"slope","section":0,"value":26}"#,
+                "la rampa de 26 ‰ no está entre las que se pueden elegir",
             ),
             (
                 r#"{"order":"traffic","enabled":true,"minutes":15}"#,

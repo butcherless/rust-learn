@@ -21,6 +21,7 @@ use crate::domain::log::Level;
 use crate::domain::post::{Post, TrafficInterval};
 use crate::domain::rolling_stock::{Family, Grade, MAX_TRAIN_LENGTH, TrainKind};
 use crate::domain::signals::Aspect;
+use crate::domain::slope::Slope;
 use crate::domain::train::{Body, STOP_BEFORE_SIGNAL};
 use crate::domain::train_id::{TrainNumber, label};
 use crate::domain::units::{format_distance, format_km, kmh};
@@ -84,6 +85,8 @@ pub struct Row {
     pub to: StationRef,
     pub start: f64,
     pub end: f64,
+    /// Su rampa de escenario, en ‰ (ETC-07): positiva si sube la vía 1; 0 si es llano.
+    pub slope: Slope,
     pub groups: Vec<Group>,
 }
 
@@ -228,6 +231,9 @@ pub struct KindRef {
 pub struct Settings {
     pub grade: Grade,
     pub grades: Vec<GradeRef>,
+    /// Si la línea admite rampas de escenario: solo con ETCS 2 (ETC-07).
+    pub slopes_enabled: bool,
+    pub slopes: Vec<SlopeRef>,
     pub traffic: bool,
     pub minutes: TrafficInterval,
     pub intervals: Vec<TrafficInterval>,
@@ -239,6 +245,21 @@ pub struct Settings {
 pub struct GradeRef {
     pub value: Grade,
     pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SlopeRef {
+    pub value: Slope,
+    pub text: String,
+}
+
+/// El texto de una rampa que se puede elegir, con la vía que sube.
+fn slope_text(slope: Slope) -> String {
+    match slope.per_mille().cmp(&0) {
+        std::cmp::Ordering::Equal => String::from("Llana"),
+        std::cmp::Ordering::Greater => format!("{slope}: sube la vía 1, baja la 2"),
+        std::cmp::Ordering::Less => format!("{slope}: sube la vía 2, baja la 1"),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -700,6 +721,7 @@ fn rows(line: &Line, ctc: &CtcState, labels: &BTreeMap<u32, String>) -> Vec<Row>
                 to: station_ref(to),
                 start,
                 end,
+                slope: ctc.slopes.get(section.from),
                 groups: section
                     .groups
                     .iter()
@@ -926,6 +948,13 @@ pub fn panel(
                     text: g.to_string(),
                 })
                 .collect(),
+            slopes_enabled: line.protection() == Protection::Etcs2,
+            slopes: Slope::all()
+                .map(|s| SlopeRef {
+                    value: s,
+                    text: slope_text(s),
+                })
+                .collect(),
             traffic: post.traffic.enabled,
             minutes: post.traffic.interval,
             intervals: TrafficInterval::ALL.to_vec(),
@@ -955,6 +984,7 @@ mod tests {
     use super::*;
     use crate::domain::post::OperatorCommand;
     use crate::domain::radio::Order;
+    use crate::domain::slope::Slope;
     use crate::domain::train_id::TrainNumber;
     use crate::fixtures::{shared_line, start};
     use crate::simulation::{Options, Simulation};
@@ -970,6 +1000,38 @@ mod tests {
             TimeFactor::One,
             false,
         )
+    }
+
+    #[test]
+    fn etc_07_the_panel_offers_slopes_only_with_etcs_and_shows_the_chosen_one() {
+        let pzb = shared_line();
+        let sim = Simulation::new(Arc::clone(&pzb), start(), Options::default());
+        assert!(!view(&sim, &pzb).settings.slopes_enabled);
+
+        let line = Arc::new(Line::madrid_valencia().expect("línea válida"));
+        let sim = Simulation::new(Arc::clone(&line), start(), Options::default()).operator(
+            OperatorCommand::SetSlope {
+                section: 2,
+                slope: Slope::try_from(-25).expect("una rampa que se puede elegir"),
+            },
+        );
+        let p = view(&sim, &line);
+        assert!(p.settings.slopes_enabled);
+        assert_eq!(
+            p.rows
+                .iter()
+                .map(|r| r.slope.per_mille())
+                .collect::<Vec<_>>(),
+            [0, 0, -25, 0, 0, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(p.settings.slopes.len(), 13);
+        assert_eq!(p.settings.slopes[0].text, "30 ‰: sube la vía 2, baja la 1");
+        assert_eq!(p.settings.slopes[6].text, "Llana");
+        assert_eq!(p.settings.slopes[12].text, "30 ‰: sube la vía 1, baja la 2");
+        assert_eq!(
+            serde_json::to_value(&p.rows[2]).expect("serializa")["slope"],
+            -25
+        );
     }
 
     #[test]

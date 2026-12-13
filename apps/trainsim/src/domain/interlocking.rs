@@ -19,11 +19,12 @@ use std::sync::Arc;
 use jiff::Timestamp;
 
 use super::itinerary::Itinerary;
-use super::line::{CantonId, JunctionId, Line, Track};
+use super::line::{CantonId, JunctionId, Line, Protection, Track};
 use super::log::LogEntry;
 use super::radio::Order;
 use super::rolling_stock::{Consist, Grade, TrainKind, consist};
 use super::signals::{Announcement, Aspect, SignalState, Trackside};
+use super::slope::{Slope, Slopes};
 use super::train_id::{TrainNumber, label};
 use super::units::{Meters, format_km};
 
@@ -100,6 +101,11 @@ pub enum Command {
     },
     ResetCounters {
         number: TrainNumber,
+    },
+    /// El operador fija la rampa de un tramo, solo en las líneas con ETCS 2 (ETC-07).
+    SetSlope {
+        section: usize,
+        slope: Slope,
     },
     TakeSiding {
         number: TrainNumber,
@@ -226,6 +232,8 @@ pub struct CtcTrain {
 pub struct CtcState {
     pub tracks: [CtcTrack; 2],
     pub trains: Vec<CtcTrain>,
+    /// Las rampas que ha elegido el operador (ETC-07): las fija él, no las mide el puesto.
+    pub slopes: Slopes,
 }
 
 #[derive(Clone, Debug)]
@@ -234,6 +242,7 @@ pub struct Interlocking {
     tracks: [TrackState; 2],
     trains: BTreeMap<TrainNumber, TrainRecord>,
     sidings: BTreeMap<TrainNumber, Siding>,
+    slopes: Slopes,
     next: [TrainNumber; 2],
     version: u64,
 }
@@ -246,6 +255,7 @@ impl Interlocking {
             tracks: [TrackState::new(n), TrackState::new(n)],
             trains: BTreeMap::new(),
             sidings: BTreeMap::new(),
+            slopes: Slopes::default(),
             next: [TrainNumber::first(Track::V1), TrainNumber::first(Track::V2)],
             version: 1,
         }
@@ -274,7 +284,7 @@ impl Interlocking {
         (next, out)
     }
 
-    /// Las señales que se escriben en la vía (COM-04).
+    /// Las señales que se escriben en la vía (COM-04) y las rampas del escenario (ETC-07).
     pub fn trackside(&self) -> Trackside {
         Trackside::new(self.tracks.clone().map(|t| {
             t.aspects
@@ -283,6 +293,7 @@ impl Interlocking {
                 .map(|(&aspect, &zs1)| SignalState { aspect, zs1 })
                 .collect()
         }))
+        .with_slopes(self.slopes.clone())
     }
 
     /// Lo que se indica al puesto de mando.
@@ -317,7 +328,11 @@ impl Interlocking {
                 siding: self.sidings.get(&record.number).copied(),
             })
             .collect();
-        CtcState { tracks, trains }
+        CtcState {
+            tracks,
+            trains,
+            slopes: self.slopes.clone(),
+        }
     }
 
     pub fn train(&self, number: TrainNumber) -> Option<&TrainRecord> {
@@ -456,6 +471,7 @@ impl Interlocking {
             Command::ToggleBlock { track, canton } => self.toggle_block(track, canton, now),
             Command::ToggleZs1 { track, protects } => self.toggle_zs1(track, protects, now),
             Command::ResetCounters { number } => self.reset_counters(number, now),
+            Command::SetSlope { section, slope } => self.set_slope(section, slope, now),
             Command::TakeSiding { number } => self.take_siding(number, now),
             Command::OccupySiding { number } => self.occupy_siding(number, now),
             Command::LeaveSiding { number } => self.leave_siding(number, now),
@@ -587,6 +603,41 @@ impl Interlocking {
 
     /// Enciende la Zs 1 si la señal existe y está en Hp 0; si ya estaba encendida, la retira
     /// (SEN-04).
+    /// Fija la rampa de un tramo (ETC-07): el enclavamiento la escribe en la vía y los trenes
+    /// la leen de ahí. Se rechaza en una línea con PZB, cuyas curvas son las de una vía llana.
+    fn set_slope(
+        mut self,
+        section: usize,
+        slope: Slope,
+        now: Timestamp,
+    ) -> (Interlocking, Vec<Output>) {
+        let text = match (self.line.protection(), self.line.section_stations(section)) {
+            (Protection::Etcs2, Some((from, to))) => {
+                self.slopes = std::mem::take(&mut self.slopes).with(section, slope);
+                self.version += 1;
+                match slope.per_mille().cmp(&0) {
+                    std::cmp::Ordering::Equal => {
+                        format!("Tramo {}–{}: vía llana", from.code, to.code)
+                    }
+                    std::cmp::Ordering::Greater => format!(
+                        "Tramo {}–{}: rampa de {slope}, sube hacia {}",
+                        from.code, to.code, to.name
+                    ),
+                    std::cmp::Ordering::Less => format!(
+                        "Tramo {}–{}: rampa de {slope}, sube hacia {}",
+                        from.code, to.code, from.name
+                    ),
+                }
+            }
+            (Protection::Etcs2, None) => format!("Rampa rechazada: el tramo {section} no existe"),
+            (Protection::Pzb, _) => format!(
+                "Rampa rechazada: la línea {} no admite rampas, solo la de ETCS 2",
+                self.line.name
+            ),
+        };
+        (self, vec![Output::Log(LogEntry::warning(now, text))])
+    }
+
     fn toggle_zs1(
         mut self,
         track: Track,

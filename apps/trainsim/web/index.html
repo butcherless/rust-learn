@@ -41,6 +41,8 @@
   .board .group { cursor: pointer; }
   .board .hit { fill: transparent; }
   .board .name { fill: var(--muted); font-size: 10px; }
+  .board .slope { fill: var(--blocked); font-size: 10px; text-anchor: middle; }
+  .board svg.sloped .rail { stroke: var(--blocked); }
   .board .group.selected .name { fill: var(--accent); }
   .board .rail { stroke: var(--rail); stroke-width: 1.5; }
   .board .canton { opacity: .38; shape-rendering: crispEdges; }
@@ -137,6 +139,7 @@
       <button data-dispatch="1">Expedir por vía 1</button>
       <button data-dispatch="2">Expedir por vía 2</button>
       <label>Pendiente determinante <select id="grade"></select></label>
+      <label id="slope-box" class="hidden">Rampa en <select id="slope-section"></select> <select id="slope"></select></label>
       <label><input type="checkbox" id="traffic"> Tráfico automático cada</label>
       <select id="minutes"></select> min
     </div>
@@ -223,6 +226,9 @@ function buildControls(p) {
   options($("factor"), s.factors, (f) => f, (f) => `×${f}`);
   options($("kind"), s.kinds, (k) => k.code, (k) => k.name);
   options($("grade"), s.grades, (g) => g.value, (g) => g.text);
+  $("slope-box").classList.toggle("hidden", !s.slopes_enabled);
+  options($("slope-section"), p.rows.map((r, i) => [i, `${r.from.code}–${r.to.code}`]), ([i]) => i, ([, t]) => t);
+  options($("slope"), s.slopes, (v) => v.value, (v) => v.text);
   options($("minutes"), s.intervals, (m) => m, (m) => m);
   $("sections").innerHTML = p.sections.map((r) =>
     `<tr><td>${esc(r.name)}</td><td class="num">${esc(r.km)}</td><td class="num">${r.cantons}</td><td class="num">${esc(r.standard)}</td><td class="num">${esc(r.last)}</td><td>${esc(r.groups)}</td></tr>`).join("");
@@ -249,6 +255,7 @@ function paintHeader(p) {
   ].map(([k, v]) => `<span class="chip">${k}<b>${v}</b></span>`).join("");
   const s = p.settings;
   setIfIdle($("grade"), s.grade);
+  setIfIdle($("slope"), p.rows[Number($("slope-section").value)]?.slope ?? 0);
   setIfIdle($("minutes"), s.minutes);
   if (document.activeElement !== $("traffic")) $("traffic").checked = s.traffic;
 }
@@ -437,6 +444,13 @@ function groupName(g, box) {
   return `<g>${title(`${g.name} · ${g.cantons} cantones · ${g.length} km`)}${rect("hit", x, y - 9, 6.5 * g.name.length, 12)}<text class="name" x="${x}" y="${y}">${esc(g.name)}</text></g>`;
 }
 
+// La rampa de escenario de un tramo (especificación, ETC-07), si no es llano.
+function slopeTag(row, total) {
+  if (!row.slope) return "";
+  const [up, down] = row.slope > 0 ? [1, 2] : [2, 1];
+  return `<text class="slope" x="${total / 2}" y="9">Rampa de ${Math.abs(row.slope)} ‰: sube la vía ${up}, baja la ${down}</text>`;
+}
+
 function station(s, x) {
   const top = LANES[2].top;
   return `<g class="station">${title(s.name)}<rect x="${x}" y="${top}" width="50" height="${2 * BOARD.lane}" rx="3"/>
@@ -459,7 +473,7 @@ function paintRows(p) {
     const running = p.trains.filter((t) => t.sim);
     const trains = running.filter((t) => t.sim.row === r).map((t) => train(t, p.rows, boxes, width)).join("")
       + running.filter((t) => t.sim.row === r + LANES[t.track].dir).map((t) => leftBehind(t, p.rows, width)).join("");
-    return `<svg width="${total}" height="${BOARD.height}">${groups}${station(row.from, 4)}${station(row.to, total - 54)}${trains}</svg>`;
+    return `<svg class="${row.slope ? "sloped" : ""}" width="${total}" height="${BOARD.height}">${groups}${station(row.from, 4)}${station(row.to, total - 54)}${slopeTag(row, total)}${trains}</svg>`;
   }).join("");
 }
 
@@ -542,6 +556,8 @@ document.addEventListener("click", (event) => {
 $("pause").addEventListener("click", () => send({ order: "pause", paused: !(panel && panel.header.paused) }));
 $("factor").addEventListener("change", (e) => send({ order: "factor", value: Number(e.target.value) }));
 $("grade").addEventListener("change", (e) => send({ order: "grade", value: Number(e.target.value) }));
+$("slope").addEventListener("change", (e) => send({ order: "slope", section: Number($("slope-section").value), value: Number(e.target.value) }));
+$("slope-section").addEventListener("change", () => panel && setIfIdle($("slope"), panel.rows[Number($("slope-section").value)]?.slope ?? 0));
 const traffic = () => send({ order: "traffic", enabled: $("traffic").checked, minutes: Number($("minutes").value) });
 $("traffic").addEventListener("change", traffic);
 $("minutes").addEventListener("change", traffic);

@@ -6,6 +6,7 @@ use std::fmt;
 use serde::Serialize;
 
 use super::line::{CantonId, Track};
+use super::slope::{Slope, Slopes};
 
 /// El aspecto de una señal Ks; en el JSON, `hp0`, `ks2` o `ks1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
@@ -66,18 +67,30 @@ pub const DARK: SignalState = SignalState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Trackside {
     tracks: [Vec<SignalState>; 2],
+    slopes: Slopes,
 }
 
 impl Trackside {
     pub fn new(tracks: [Vec<SignalState>; 2]) -> Trackside {
-        Trackside { tracks }
+        Trackside {
+            tracks,
+            slopes: Slopes::default(),
+        }
+    }
+
+    /// La misma vía con las rampas que ha elegido el operador (ETC-07).
+    pub fn with_slopes(self, slopes: Slopes) -> Trackside {
+        Trackside { slopes, ..self }
+    }
+
+    /// La rampa del tramo `section`.
+    pub fn slope(&self, section: usize) -> Slope {
+        self.slopes.get(section)
     }
 
     /// La vía sin enclavamiento: todas las señales apagadas.
     pub fn dark() -> Trackside {
-        Trackside {
-            tracks: [Vec::new(), Vec::new()],
-        }
+        Trackside::new([Vec::new(), Vec::new()])
     }
 
     /// Lo que muestra la señal que protege `protects`; apagada si el enclavamiento no la escribe.

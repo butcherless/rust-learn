@@ -20,8 +20,9 @@ use super::itinerary::Itinerary;
 use super::line::{CantonId, Line, Protection, SIDING_SWITCH, Signal, Track};
 use super::pzb::{CURVE_500, ForcedCause, MAGNET_500, Pzb, PzbEvent};
 use super::radio::{Call, Order, OrderMessage};
-use super::rolling_stock::{Consist, TrainKind, TrainType, acceleration};
+use super::rolling_stock::{Consist, TrainKind, TrainType, acceleration_on};
 use super::signals::{Announcement, Aspect, SignalState, Trackside};
+use super::slope::STEEPEST;
 use super::train_id::{TrainNumber, label};
 use super::units::{Meters, Mps, format_km, kmh, mps};
 
@@ -407,6 +408,17 @@ impl Train {
         let spec = train.kind.spec();
         let dir = train.track.direction();
         train.etcs = line.protection() == Protection::Etcs2;
+        // La rampa del escenario (ETC-07): el tren frena con la gravedad de donde está, y calcula
+        // sus curvas con la peor que le queda por delante hasta donde puede necesitar pararse.
+        let slope = slope_at(line, trackside, train.track, train.head);
+        let local = spec.on_slope(slope);
+        let planned = spec.on_slope(worst_slope_ahead(
+            line,
+            trackside,
+            train.track,
+            train.head,
+            braking_window(&spec, train.v),
+        ));
 
         // Lo que falta hasta el desvío de entrada y la señal del apartadero asignado (TRN-10).
         let berth = |train: &Train| match train.berth {
@@ -461,7 +473,7 @@ impl Train {
 
         // Conducir.
         let terminus = line.terminus(train.track).map_or(line.end(), |s| s.pk);
-        let arrival = arrival_speed((terminus - train.head) * dir, spec.service_brake, dt);
+        let arrival = arrival_speed((terminus - train.head) * dir, planned.service_brake, dt);
         // Los topes que no dependen de las señales: parar en la estación final y no correr por el
         // desvío de salida de un apartadero.
         let ceiling = if train.leaving_siding(line) {
@@ -470,7 +482,7 @@ impl Train {
             arrival
         };
         let target = train.target(
-            &spec,
+            &planned,
             &Lookahead {
                 ahead,
                 seen,
@@ -483,12 +495,13 @@ impl Train {
         );
         let excess = train.v > target + mps(EMERGENCY_EXCESS_KMH);
         let deceleration = if train.pzb.forced.is_some() || excess {
-            spec.emergency_brake
+            local.emergency_brake
         } else {
-            spec.service_brake
+            local.service_brake
         };
         let v = if train.v < target {
-            (train.v + acceleration(&spec, &train.consist, train.v) * dt).min(target)
+            (train.v + acceleration_on(&spec, &train.consist, train.v, slope) * dt)
+                .clamp(0.0, target)
         } else {
             (train.v - deceleration * dt).max(target)
         };
@@ -575,7 +588,7 @@ impl Train {
             let overspeed = pzb.forced.is_none()
                 && remaining.is_some_and(|d| {
                     kmh(v)
-                        > kmh((2.0 * spec.emergency_brake * d.max(0.0)).sqrt())
+                        > kmh((2.0 * planned.emergency_brake * d.max(0.0)).sqrt())
                             + ETCS_EMERGENCY_MARGIN_KMH
                 });
             if overspeed {
@@ -956,6 +969,45 @@ impl Train {
             target
         }
     }
+}
+
+/// Lo que se añade a la distancia de frenado en la bajada más fuerte al mirar la rampa de
+/// delante: lo que se recorre en un paso y la parada 40 m antes de la señal, con holgura.
+const SLOPE_WINDOW_MARGIN: Meters = 1_000.0;
+
+/// La rampa del tramo en que está `p`, en el sentido de la marcha y en tanto por uno (ETC-07).
+fn slope_at(line: &Line, trackside: &Trackside, track: Track, p: Meters) -> f64 {
+    line.canton_at(track, p)
+        .and_then(|c| line.canton(c))
+        .map_or(0.0, |c| trackside.slope(c.section).along(track))
+}
+
+/// Hasta dónde puede necesitar frenar un tren a `v`: su distancia de frenado en la bajada más
+/// fuerte que se puede elegir, con un margen.
+fn braking_window(spec: &TrainType, v: Mps) -> Meters {
+    let worst = spec.on_slope(-STEEPEST).service_brake;
+    v * v / (2.0 * worst) + SLOPE_WINDOW_MARGIN
+}
+
+/// La peor rampa para frenar, la menor en el sentido de la marcha, entre `from` y `window`
+/// metros por delante (ETC-07): con ella se calculan las curvas, que así valen en todo el
+/// camino que puede hacer falta. Sin rampas, es 0.
+fn worst_slope_ahead(
+    line: &Line,
+    trackside: &Trackside,
+    track: Track,
+    from: Meters,
+    window: Meters,
+) -> f64 {
+    let to = from + track.direction() * window;
+    let (low, high) = (from.min(to), from.max(to));
+    line.stations()
+        .windows(2)
+        .enumerate()
+        .filter(|(_, ends)| ends[0].pk < high && ends[1].pk > low)
+        .map(|(section, _)| trackside.slope(section).along(track))
+        .reduce(f64::min)
+        .unwrap_or(0.0)
 }
 
 /// La velocidad con la que, frenando a `b` en pasos de `dt`, se detiene justo a `d` metros

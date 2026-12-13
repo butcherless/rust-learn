@@ -280,6 +280,22 @@ pub struct TrainType {
     pub body: Body,
 }
 
+/// Lo mínimo que frena un tren en una bajada, en m/s²: el freno nunca llega a anularse.
+pub const MIN_BRAKE: f64 = 0.1;
+
+impl TrainType {
+    /// El tipo con las deceleraciones que tiene en una pendiente `slope` en el sentido de la
+    /// marcha (tanto por uno, positiva si sube): la gravedad ayuda a frenar al subir y lo
+    /// dificulta al bajar (ETC-07).
+    pub fn on_slope(self, slope: f64) -> TrainType {
+        TrainType {
+            service_brake: (self.service_brake + G * slope).max(MIN_BRAKE),
+            emergency_brake: (self.emergency_brake + G * slope).max(MIN_BRAKE),
+            ..self
+        }
+    }
+}
+
 impl TrainKind {
     pub const ALL: [TrainKind; 17] = [
         TrainKind::Intercity,
@@ -712,7 +728,14 @@ pub fn effective_vmax(t: &TrainType) -> Mps {
 /// La aceleración a la velocidad `v`: la tracción menos la resistencia al avance, nunca
 /// negativa; el perfil es llano.
 pub fn acceleration(t: &TrainType, consist: &Consist, v: Mps) -> f64 {
-    let a = match t.traction {
+    acceleration_on(t, consist, v, 0.0)
+}
+
+/// La aceleración a la velocidad `v` en una pendiente `slope` en el sentido de la marcha, en
+/// tanto por uno y positiva si sube (ETC-07): la de la vía llana, nunca negativa, menos lo que
+/// frena la gravedad. En una rampa larga puede ser negativa: el tren pierde velocidad.
+pub fn acceleration_on(t: &TrainType, consist: &Consist, v: Mps, slope: f64) -> f64 {
+    let (flat, gravity_share) = match t.traction {
         Traction::Passenger {
             force_kn,
             power_kw,
@@ -721,14 +744,21 @@ pub fn acceleration(t: &TrainType, consist: &Consist, v: Mps) -> f64 {
         } => {
             let hundreds = kmh(v) / 100.0;
             let resistance_kn = a + b * hundreds + c * hundreds * hundreds;
-            (force_kn.min(power_kw / v) - resistance_kn) / inertia_t
+            (
+                (force_kn.min(power_kw / v) - resistance_kn) / inertia_t,
+                consist.mass_t / inertia_t,
+            )
         }
         Traction::Locomotive => {
             let mass_kg = consist.mass_t * 1000.0;
-            vectron_force(v) / (mass_kg * ROTATING_MASS) - running_resistance(kmh(v)) * G / 1000.0
+            (
+                vectron_force(v) / (mass_kg * ROTATING_MASS)
+                    - running_resistance(kmh(v)) * G / 1000.0,
+                1.0 / ROTATING_MASS,
+            )
         }
     };
-    a.max(0.0)
+    flat.max(0.0) - G * slope * gravity_share
 }
 
 /// El tiempo de 0 a la velocidad máxima `vmax` (la efectiva de su tipo en la línea), en s, o
@@ -752,6 +782,35 @@ mod tests {
 
     fn close(a: f64, b: f64, tolerance: f64) -> bool {
         (a - b).abs() <= tolerance
+    }
+
+    #[test]
+    fn etc_07_a_slope_takes_traction_away_on_a_climb_and_gives_it_on_a_descent() {
+        let t = TrainKind::Ave103.spec();
+        let c = consist(TrainKind::Ave103, Grade::default());
+        let v = mps(300.0);
+        let flat = acceleration(&t, &c, v);
+        assert_eq!(acceleration_on(&t, &c, v, 0.0), flat);
+        // A 25 ‰ el S-103 no mantiene los 300 km/h: pierde velocidad.
+        assert!(acceleration_on(&t, &c, v, 0.025) < 0.0);
+        assert!(acceleration_on(&t, &c, v, -0.025) > flat + 0.15);
+        // La rampa pesa lo mismo con la masa completa que con la de inercia.
+        let drop = flat - acceleration_on(&t, &c, v, 0.01);
+        assert!(close(drop, G * 0.01 * 425.0 / 467.5, 1e-9), "{drop}");
+    }
+
+    #[test]
+    fn etc_07_the_brakes_gain_with_a_climb_and_lose_with_a_descent_but_never_vanish() {
+        let t = TrainKind::Ave103.spec();
+        assert!(close(t.on_slope(0.03).service_brake, 0.6 + G * 0.03, 1e-9));
+        assert!(close(t.on_slope(-0.03).service_brake, 0.6 - G * 0.03, 1e-9));
+        assert!(close(
+            t.on_slope(-0.03).emergency_brake,
+            1.0 - G * 0.03,
+            1e-9
+        ));
+        assert_eq!(t.on_slope(-0.2).service_brake, MIN_BRAKE);
+        assert_eq!(t.on_slope(0.0), t);
     }
 
     #[test]

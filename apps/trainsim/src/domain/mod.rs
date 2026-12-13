@@ -12,6 +12,7 @@ pub mod radio;
 pub mod rng;
 pub mod rolling_stock;
 pub mod signals;
+pub mod slope;
 pub mod train;
 pub mod train_id;
 pub mod units;

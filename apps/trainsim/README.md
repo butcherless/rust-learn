@@ -70,8 +70,10 @@ clap sale con 2.
   sin confirmar.
 - **Mando**: el tipo de tren, expedir por vía 1 (sentido Sevilla) o vía 2 (sentido Madrid) desde la
   estación de origen (el tren arranca parado y frena hasta detenerse en la estación final), la
-  pendiente determinante (cambia la composición de los mercancías), y el tráfico automático y su
-  intervalo.
+  pendiente determinante (cambia la composición de los mercancías), en Madrid – Valencia la
+  **rampa** de un tramo (una subida para una vía y una bajada para la otra, de 0 a 30 ‰: un
+  escenario para ver cómo aceleran y frenan los trenes, no un dato de la línea; el tramo se dibuja
+  con los carriles en ámbar), y el tráfico automático y su intervalo.
 - **Cuadro de vías**: un dibujo por tramo, Madrid arriba, con el código y el PK de cada estación a
   los lados. Tiene cuatro carriles: la vía 2 (←, sentido Madrid) sobre la vía 1 (→, sentido
   Sevilla), y por fuera sus apartaderos.
@@ -149,6 +151,7 @@ curl -X POST localhost:8080/orders -H 'content-type: application/json' \
 | `zs1` | `track`, `canton`: el cantón que protege la señal; enciende o apaga su Zs 1 |
 | `radio` | `train` (número), `message`: `stop` (parar), `proceed` (continuar), `written_order` (orden escrita) o `withdraw` (retirar) |
 | `grade` | `value`: la pendiente, 0, 2.5, 5, 10, 12.5 o 15 ‰ |
+| `slope` | `section` (índice del tramo desde 0), `value`: la rampa de escenario en ‰, de −30 a 30 en saltos de 5; positiva sube la vía 1 y baja la 2. Solo en Madrid – Valencia (ETCS 2) |
 | `traffic` | `enabled`, `minutes`: 10, 20, 30 o 60 |
 | `factor` | `value`: 1, 2, 5, 10 o 50 |
 | `pause` | `paused` |
