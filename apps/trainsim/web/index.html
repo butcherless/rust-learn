@@ -72,9 +72,12 @@
   .board .station .pk { fill: var(--muted); font-size: 10px; font-weight: 400; }
   /* El color dice el tipo. Ninguno se parece a los del cuadro (rojo de Hp 0 y de lo ocupado, ámbar,
      verde de Ks 1, cian de la selección, azul de los apartaderos, gris de los raíles): a una
-     distancia CIELAB de 21 como mínimo, y de 30 entre dos tipos (especificación, IMP-17). */
+     distancia CIELAB de 21 como mínimo, y de 30 entre dos tipos (especificación, IMP-17). Los de alta
+     velocidad se eligieron con la misma regla frente a todos los demás y entre sí. */
   .k-intercity { --c: #7a86ff; } .k-alvia { --c: #d36bff; } .k-regional { --c: #3ddbc0; }
   .k-tanks { --c: #b08a62; } .k-containers { --c: #5f9bd1; } .k-coal { --c: #d9d2bb; } .k-coils { --c: #a6c94a; } .k-cars { --c: #c78db0; }
+  .k-avant { --c: #f49af4; } .k-ave100 { --c: #f9d91f; } .k-ave112 { --c: #1ff91f; } .k-ave103 { --c: #fb6aa4; } .k-ave106 { --c: #f9761f; }
+  .k-iryo { --c: #c3f91f; } .k-ouigo { --c: #f08275; } .k-ice3 { --c: #fce792; } .k-ice4 { --c: #9af49f; }
   tr.picked td { background: #12333b; }
   tr[data-train] { cursor: pointer; }
   .hidden { display: none !important; }
@@ -99,6 +102,15 @@
 <pattern id="p-intercity" width="10" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1.5" y="3" width="7" height="3.2" rx=".8"/></pattern>
 <pattern id="p-alvia" width="6" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1" y="3.4" width="4" height="2.6" rx=".6"/></pattern>
 <pattern id="p-regional" width="16" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1" y="3" width="8" height="3.2" rx=".8"/><rect class="glass" x="11" y="2" width="3" height="8" rx=".6"/></pattern>
+<pattern id="p-avant" width="14" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1" y="3" width="6" height="3.2" rx=".8"/><rect class="glass" x="9" y="2" width="3" height="8" rx=".6"/></pattern>
+<pattern id="p-ave100" width="8" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1" y="3.6" width="5" height="2.4" rx=".6"/></pattern>
+<pattern id="p-ave112" width="5" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x=".8" y="3.4" width="3" height="2.6" rx=".6"/></pattern>
+<pattern id="p-ave103" width="9" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1" y="3" width="7" height="3.4" rx="1"/></pattern>
+<pattern id="p-ave106" width="6" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1" y="3" width="4" height="3.4" rx=".4"/></pattern>
+<pattern id="p-iryo" width="12" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="0" y="3.6" width="10" height="2.4" rx="1.2"/></pattern>
+<pattern id="p-ouigo" width="8" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1" y="1.6" width="5" height="2.2" rx=".5"/><rect class="glass" x="1" y="6" width="5" height="2.2" rx=".5"/></pattern>
+<pattern id="p-ice3" width="10" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1" y="3" width="8" height="3.4" rx=".4"/></pattern>
+<pattern id="p-ice4" width="12" height="12" patternUnits="userSpaceOnUse"><rect class="glass" x="1" y="3.2" width="6.4" height="3" rx=".8"/><path class="mark" d="M9.6 1.8V9.4"/></pattern>
 <pattern id="p-tanks" width="12" height="12" patternUnits="userSpaceOnUse"><path class="mark" d="M.5 0V12"/><rect class="mark" x="2" y="3" width="8" height="6" rx="3"/></pattern>
 <pattern id="p-containers" width="12" height="12" patternUnits="userSpaceOnUse"><path class="mark" d="M.5 0V12"/><rect class="mark" x="2" y="1.5" width="8" height="4"/><rect class="mark" x="2" y="6.5" width="8" height="4"/></pattern>
 <pattern id="p-coal" width="12" height="12" patternUnits="userSpaceOnUse"><path class="mark" d="M.5 0V12"/><path class="mark" d="M2 3H10L8.5 9H3.5Z"/></pattern>
@@ -146,7 +158,7 @@
     <table>
       <thead><tr>
         <th>Tren</th><th>ETA (Madrid)</th><th>Vía</th><th>Cantón (describidor)</th><th>Composición</th><th>Longitud</th><th>Masa</th>
-        <th>PK</th><th>km/h</th><th>PZB</th><th>Estado</th><th>Edad</th>
+        <th>PK</th><th>km/h</th><th>PZB / ETCS</th><th>Estado</th><th>Edad</th>
         <th>Radio</th><th>Adelantamiento</th><th>Anterior</th><th>Distancia</th>
       </tr></thead>
       <tbody id="trains"></tbody>
@@ -167,7 +179,7 @@
     <section>
       <h2>Tipos de tren</h2>
       <table>
-        <thead><tr><th>Tipo</th><th>Zugart</th><th>Longitud</th><th>Arranque m/s²</th><th>Freno m/s²</th><th>Hasta vmax</th></tr></thead>
+        <thead><tr><th>Tipo</th><th>Zugart (PZB)</th><th>Longitud</th><th>Arranque m/s²</th><th>Freno m/s²</th><th>Hasta vmax</th></tr></thead>
         <tbody id="types"></tbody>
       </table>
       <h2 style="margin-top:12px">Mercancías</h2>
