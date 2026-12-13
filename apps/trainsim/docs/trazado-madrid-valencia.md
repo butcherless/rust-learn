@@ -100,3 +100,16 @@ Leída entera (15.387 líneas de texto). **No trae la línea de alta velocidad M
 - Los datos agregados de la red (57,1 km de alta velocidad de ancho estándar puro, 384,4 km con ERTMS) son de la red titularidad de Adif, no de Adif Alta Velocidad.
 
 Falta, por tanto, el libro de **Adif Alta Velocidad** de la misma edición (en el nombre, `ADIF_AV`).
+
+### Declaración sobre la Red 2026 de Adif Alta Velocidad (`20260126_01 DR ADIF AV_LIBRO_2026`, edición 26-01-2026)
+
+Leída entera (16.168 líneas de texto, fuente oficial). La línea es la **040, Madrid-Chamartín Clara Campoamor – Valencia-Joaquín Sorolla**, del eje 13 «A.V. Madrid Chamartín – Levante»:
+
+- **Longitud 397,7 km**, ancho estándar de 1.435 mm, electrificación de 25 kV CA y categoría A (anexos de líneas y de tarifas). La longitud confirma el recorrido de Wikipedia: 397,550 km desde Chamartín (página española), que son 390,25 desde Atocha con los 7,3 de diferencia; con la longitud oficial, Valencia queda a 390,4 km de Atocha, y el simulador usa 390,3.
+- Es una de las **líneas especializadas** para trenes de viajeros de tipo 300 km/h o más y recorridos de más de 380 km (apartado 2.4.1).
+- Hay capacidad de 181 surcos y un tráfico de 89 (49 % de saturación, datos de septiembre de 2025).
+- Línea 042, Bif. Albacete – Alacant Terminal: 237,8 km. Línea 024, Yeles – Bif. Los Blancales: 5,7 km.
+- **ERTMS:** en servicio la versión 2.3.0d. Entre las actuaciones, «Línea 040: LTVs a PK y ERTMS Nivel 2» (pruebas en 2025, solicitud de puesta en servicio en 2026), lo que apunta a ERTMS 2 en esta línea, aunque el libro no dice por tramos dónde hay nivel 1 y dónde nivel 2.
+- Los códigos de los extremos (Chamartín 17000, Valencia-Joaquín Sorolla 03216) son los del libro; los de tres letras de trainsim siguen siendo propios.
+
+**No trae:** los PK de las estaciones, puestos y bifurcaciones intermedios, las velocidades máximas por tramo, las rampas, la longitud máxima de los trenes ni la de los bloques. El propio libro (apartados 2.3.6 a 2.3.8) los remite a los **Mapas**, un documento anexo aparte, y al «Cuadro de Velocidades Máximas e Informaciones Permanentes». Las velocidades solo se resumen así: «300 km/h o superiores» en la red de alta velocidad. Ese anexo de mapas es lo que habría que conseguir.
