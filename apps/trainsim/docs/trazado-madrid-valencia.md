@@ -25,7 +25,7 @@ PK desde Madrid-Puerta de Atocha, a la medida de `MADRID_SEVILLA` (MPA = 0). Los
 | 9 | INI | Iniesta | puesto | 259,7 | 15,4 | 2 |
 | 10 | CDT | Caudete de las Fuentes | puesto | 303,2 | 43,5 | 7 |
 | 11 | REQ | Requena-Utiel | estación | 320,2 | 17,0 | 2 |
-| 12 | VLC | Valencia-Joaquín Sorolla | estación | 390,3 | 70,1 | 11 |
+| 12 | VLC | Valencia-Joaquín Sorolla | estación | 390,4 | 70,2 | 11 |
 
 12 puntos, 11 tramos, 59 cantones por vía (regla GEO-10: `max(1, ⌊d / 6 km⌋)` cantones iguales, para poder frenar desde 300 km/h) y 11 apartaderos por vía (GEO-07).
 
@@ -47,7 +47,7 @@ Diagrama (km desde Chamartín): Atocha 7,3 · Torrejón de Velasco 28,0 (corregi
 - **ETCS.** Según la página española: nivel 1 entre Chamartín y Torrejón de Velasco, y niveles 1 y 2 entre Torrejón y Valencia. trainsim usa nivel 2 en toda la línea (ETC-01), una simplificación.
 - **Desnivel.** Ninguna de las dos páginas trae rampas ni altitudes: trainsim no tiene perfil de pendientes (el selector de pendiente solo calcula la carga remolcada de mercancías).
 - **No hay una fuente oficial** (Adif) con PK por punto; hay que contrastarlos antes de darlos por buenos.
-- **Tramos largos.** Requena–Valencia (70,1 km) y Torrejón–Villarrubia (49,9 km) son largos, pero con cantones de 6 km o más (GEO-10) salen 11 y 8 cantones, y las filas del cuadro no se cargan.
+- **Tramos largos.** Requena–Valencia (70,2 km) y Torrejón–Villarrubia (49,9 km) son largos, pero con cantones de 6 km o más (GEO-10) salen 11 y 8 cantones, y las filas del cuadro no se cargan.
 
 ## Material rodante candidato (solo viajeros)
 
@@ -105,7 +105,7 @@ Falta, por tanto, el libro de **Adif Alta Velocidad** de la misma edición (en e
 
 Leída entera (16.168 líneas de texto, fuente oficial). La línea es la **040, Madrid-Chamartín Clara Campoamor – Valencia-Joaquín Sorolla**, del eje 13 «A.V. Madrid Chamartín – Levante»:
 
-- **Longitud 397,7 km**, ancho estándar de 1.435 mm, electrificación de 25 kV CA y categoría A (anexos de líneas y de tarifas). La longitud confirma el recorrido de Wikipedia: 397,550 km desde Chamartín (página española), que son 390,25 desde Atocha con los 7,3 de diferencia; con la longitud oficial, Valencia queda a 390,4 km de Atocha, y el simulador usa 390,3.
+- **Longitud 397,7 km**, ancho estándar de 1.435 mm, electrificación de 25 kV CA y categoría A (anexos de líneas y de tarifas). La longitud confirma el recorrido de Wikipedia: 397,550 km desde Chamartín (página española), que son 390,25 desde Atocha con los 7,3 de diferencia; con la longitud oficial, Valencia queda a 390,4 km de Atocha, que es lo que usa el simulador.
 - Es una de las **líneas especializadas** para trenes de viajeros de tipo 300 km/h o más y recorridos de más de 380 km (apartado 2.4.1).
 - Hay capacidad de 181 surcos y un tráfico de 89 (49 % de saturación, datos de septiembre de 2025).
 - Línea 042, Bif. Albacete – Alacant Terminal: 237,8 km. Línea 024, Yeles – Bif. Los Blancales: 5,7 km.

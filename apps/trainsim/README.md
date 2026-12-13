@@ -2,7 +2,7 @@
 
 Simulador del puesto de mando (CTC) de dos líneas de doble vía, que se eligen con `--line`: la
 convencional **Madrid – Sevilla** de 571,1 km (18 estaciones, 228 cantones por vía, PZB 90 en los
-trenes, que van a 160 km/h como mucho) y la de alta velocidad **Madrid – Valencia** de 390,3 km
+trenes, que van a 160 km/h como mucho) y la de alta velocidad **Madrid – Valencia** de 390,4 km
 (12 puntos, 59 cantones por vía de entre 6 y 12 km, ETCS nivel 2 a 300 km/h y solo trenes de
 viajeros: AVE, Avlo, iryo, Ouigo, ICE…). Los contadores de ejes y las señales Ks (código alemán) son
 los mismos. Cada tren tiene su propio ciclo de vida con su maquinista; el puesto solo sabe lo que

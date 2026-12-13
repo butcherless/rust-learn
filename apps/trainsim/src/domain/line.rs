@@ -255,7 +255,7 @@ pub const ETCS_BRAKING_CANTON: Meters = 6_000.0;
 
 /// Las 12 estaciones y puntos de la línea Madrid – Valencia, con códigos propios del simulador.
 /// Los PK salen de Wikipedia (km desde Chamartín menos los 7,3 de Atocha; el de Torrejón, de la
-/// página en español): no están contrastados con Adif (GEO-09).
+/// página en español; el de Valencia, la longitud de la línea 040 de Adif): no están contrastados con Adif (GEO-09).
 const MADRID_VALENCIA: [(&str, &str, Meters); 12] = [
     ("MPA", "Madrid-Puerta de Atocha", 0.0),
     ("TDV", "Torrejón de Velasco", 27_400.0),
@@ -268,7 +268,7 @@ const MADRID_VALENCIA: [(&str, &str, Meters); 12] = [
     ("INI", "Iniesta", 259_700.0),
     ("CDT", "Caudete de las Fuentes", 303_200.0),
     ("REQ", "Requena-Utiel", 320_200.0),
-    ("VLC", "Valencia-Joaquín Sorolla", 390_300.0),
+    ("VLC", "Valencia-Joaquín Sorolla", 390_400.0),
 ];
 
 /// El reparto de `n` cantones en grupos de pantalla lo más iguales posible: `min(5, n)` grupos,
@@ -426,7 +426,7 @@ impl Line {
         }
     }
 
-    /// La línea Madrid – Valencia de alta velocidad: 390,3 km, 12 puntos, 156 cantones, con ETCS 2
+    /// La línea Madrid – Valencia de alta velocidad: 390,4 km, 12 puntos, 59 cantones, con ETCS 2
     /// a 300 km/h y solo trenes de viajeros (GEO-08, GEO-09).
     pub fn madrid_valencia() -> Result<Line, LineError> {
         Line::build(
