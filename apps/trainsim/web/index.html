@@ -298,6 +298,9 @@ const trainClass = (t) => ["train", `k-${t.kind}`, t.number === picked ? "picked
 const trainTitle = (t) => title(`${t.label} · ${t.sim.kmh} km/h · ${t.sim.status}`);
 const speed = (t, x, y) => `<text class="speed" x="${x}" y="${y + 3.5}">${t.sim.kmh}</text>`;
 
+// Dónde empieza y dónde acaba la vía de una fila, según su sentido.
+const ends = (lane, width) => lane.dir === 1 ? [BOARD.left, BOARD.left + width] : [BOARD.left + width, BOARD.left];
+
 // Un tren que está pasando de una fila a la siguiente: dónde empieza la vía en la nueva y acaba en
 // la anterior, hasta dónde llega allí la cola y cuántos píxeles se ven en cada una. Null si va
 // entero en su fila o sale de la estación de origen, que no tiene fila anterior.
@@ -307,7 +310,7 @@ function across(t, rows, width) {
   if (!before) return null;
   const row = rows[t.sim.row];
   const boxes = layout(row.groups, width);
-  const [start, end] = lane.dir === 1 ? [BOARD.left, BOARD.left + width] : [BOARD.left + width, BOARD.left];
+  const [start, end] = ends(lane, width);
   const front = lane.dir * (headOf(t, row, boxes) - start);
   // Lo que aún no ha salido, en las unidades de la vía: cada fila tiene su escala.
   const rest = t.sim.drawn - front / boxes[0].scale;
@@ -326,7 +329,10 @@ function train(t, rows, boxes, width) {
   const y = aside ? lane.siding : lane.train;
   // Al pasar de fila, la cola que aún no ha entrado se dibuja solo en la anterior.
   const split = across(t, rows, width);
-  const tail = split ? split.start : head - lane.dir * t.sim.drawn * box.scale;
+  // Al salir de la estación de origen no hay fila anterior: lo que aún no ha salido no se dibuja.
+  const [start] = ends(lane, width);
+  const whole = head - lane.dir * t.sim.drawn * box.scale;
+  const tail = split ? split.start : aside || lane.dir * (whole - start) >= 0 ? whole : start;
   const nose = lane.dir * (head - tail) > BOARD.tip ? head - lane.dir * BOARD.tip : tail;
   // La etiqueta va pegada a la cola, o a la cabeza si detrás no cabe. En la vía el hueco acaba en
   // la estación; el apartadero va por fuera de ella y llega hasta el borde del cuadro.
