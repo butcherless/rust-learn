@@ -42,9 +42,10 @@
       (`axum` pins `=0.8.4`) and `generic-array` (`crypto-common` pins `=0.14.7`).
     - Also hold back an update that brings a second version of a crate, which `cargo deny check`
       rejects: apply it with `cargo update -p <crate> --precise <version>`, one at a time, to find
-      it. Today: `anstyle-query` 1.1.6, `anstyle-wincon` 3.0.12, `hyper-util` 0.1.22, `mio` 1.2.6,
-      `schannel` 0.1.31, `socket2` 0.6.6 and `tokio-postgres` 0.7.19, each of which adds a second `windows-sys` (and some,
-      `windows-link`).
+      it. Today: `anstyle-query` 1.1.6 and `anstyle-wincon` 3.0.12 (each adds a second `windows-sys`)
+      and `hyper-util` 0.1.22 (its `windows-registry` 0.101 adds a second `windows-sys` and
+      `windows-link`). Holding `hyper-util` back also keeps `system-configuration` at 0.7, so
+      `core-foundation` 0.9 stays and its skip in `deny.toml` is still needed.
     - A major bump, or a minor one of a 0.x crate, can break the API: it goes to Pending issues
       (DEP-n), not in the same commit.
 - Avoid deprecated crates, APIs and attributes: the build must have no `deprecated` warnings.
