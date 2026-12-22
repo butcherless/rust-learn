@@ -45,7 +45,8 @@
       it. Today: `anstyle-query` 1.1.6 and `anstyle-wincon` 3.0.12 (each adds a second `windows-sys`)
       and `hyper-util` 0.1.22 (its `windows-registry` 0.101 adds a second `windows-sys` and
       `windows-link`). Holding `hyper-util` back also keeps `system-configuration` at 0.7, so
-      `core-foundation` 0.9 stays and its skip in `deny.toml` is still needed.
+      `core-foundation` 0.9 stays and its skip in `deny.toml` is still needed. Also `tokio` 1.55.0
+      and `jni` 0.22.5 (with `jni-macros`): each adds a second `windows-link` and `windows-sys`.
     - A major bump, or a minor one of a 0.x crate, can break the API: it goes to Pending issues
       (DEP-n), not in the same commit.
 - Avoid deprecated crates, APIs and attributes: the build must have no `deprecated` warnings.
