@@ -8,7 +8,8 @@ version = "0.2.0"
 edition = "2024"
 publish = false
 
-# Versions shared by more than one member, which use `dep.workspace = true`.
+# Versions shared by more than one member, which use `dep.workspace = true`. A member that needs
+# another version declares its own.
 [workspace.dependencies]
 # Only in main.rs (root CLAUDE.md, Conventions).
 anyhow = "1.0.105"
@@ -26,8 +27,8 @@ rdkafka = { version = "0.40.0", default-features = false, features = ["libz"] }
 reqwest = { version = "0.13.5", features = ["json"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
-thiserror = "2.0.21"
-tokio = "1.54.1"
+thiserror = "2.0.24"
+tokio = "1.55.0"
 # Tests of the axum routers with `oneshot` (feature `util`).
 tower = "0.5.3"
 # The OpenAPI document of escrutinio-servicio; its response types are in escrutinio-contrato.

@@ -80,7 +80,7 @@ cargo test -p <project>                               # one project
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all                                       # --check only reports
 cargo llvm-cov -p <project> --open                    # one project's tests, HTML coverage report
-cargo deny check                                      # advisories, licenses, duplicates, sources
+cargo deny check                                      # advisories, licenses, wildcards, sources
 ```
 
 CI runs on pushes to `main` and on pull requests: fmt and clippy, `cargo deny` (also every Monday),

@@ -51,7 +51,7 @@ jobs:
           ${{ runner.os }}-cargo-lint-
     - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  # Security advisories, licenses, duplicate versions and sources of the dependencies (deny.toml).
+  # Security advisories, licenses, wildcards and sources of the dependencies (deny.toml).
   deny:
     runs-on: ubuntu-26.04
     timeout-minutes: 10

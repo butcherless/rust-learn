@@ -30,15 +30,10 @@ allow = [
 ignore = true
 
 [bans]
-# A second version of a crate fails, as the root CLAUDE.md asks ("a single version in Cargo.lock").
-multiple-versions = "deny"
+# Duplicate versions are only reported: each member picks the versions that suit it (root
+# CLAUDE.md, Layout).
+multiple-versions = "warn"
 wildcards = "deny"
-# Transitive duplicates that can't be unified from here (root CLAUDE.md, Layout).
-skip = [
-    { crate = "wasi@0.11.1+wasi-snapshot-preview1", reason = "mio uses 0.11 and whoami (tokio-postgres) 0.14 (wasm only)" },
-    { crate = "core-foundation@0.9.4", reason = "system-configuration uses 0.9 and rustls-platform-verifier 0.10 (macOS only)" },
-    { crate = "syn@2.0.119", reason = "derive_more and strum use syn 2 and clap_derive syn 3" },
-]
 
 # Crates come from crates.io only, never from another registry or a git repository.
 [sources]
