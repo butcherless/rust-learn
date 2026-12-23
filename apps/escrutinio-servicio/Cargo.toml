@@ -1,24 +1,27 @@
 [package]
 name = "escrutinio-servicio"
-version.workspace = true
-edition.workspace = true
-publish.workspace = true
+version = "0.2.0"
+edition = "2024"
+publish = false
 
 [dependencies]
-anyhow.workspace = true
-axum.workspace = true
-clap.workspace = true
-escrutinio-contrato = { workspace = true, features = ["openapi"] }
+anyhow = "1.0.105"
+axum = "0.8.9"
+clap = { version = "4.6.10", features = ["derive"] }
+escrutinio-contrato = { path = "../../libs/escrutinio-contrato", version = "0.2.0", features = ["openapi"] }
 # The asynchronous consumer and producer need rdkafka's tokio feature.
-rdkafka = { workspace = true, features = ["tokio"] }
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+rdkafka = { version = "0.40.0", default-features = false, features = ["libz", "tokio"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-postgres = "0.7.18"
-utoipa.workspace = true
+utoipa = "6.0.0"
 utoipa-axum = "0.3.0"
 
 [dev-dependencies]
 roas = { version = "0.24.1", default-features = false, features = ["v3_1"] }
-tower = { workspace = true, features = ["util"] }
+tower = { version = "0.5.3", features = ["util"] }
+
+# Its own root: the project shares no manifest, lockfile or target with the others.
+[workspace]

@@ -22,36 +22,20 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # Format and lints for the whole workspace, once.
-  lint:
+  # The helper scripts (scripts/), which no project builds or tests.
+  scripts:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    # Installs the toolchain of rust-toolchain.toml only; `rustup update` would also download the
-    # latest stable, which the pinned toolchain doesn't use.
-    - run: rustup toolchain install
-    - run: cargo fmt --all --check
-    # The helper scripts (scripts/), which no package builds or tests.
     - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
       with:
         tool: shellcheck@0.11.0
     - run: shellcheck scripts/*.sh
-    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/.cargo/registry
-          ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-lint-${{ hashFiles('**/Cargo.lock') }}
-        # A Cargo.lock change (weekly Dependabot) would otherwise start from an empty cache.
-        restore-keys: |
-          ${{ runner.os }}-cargo-lint-
-    - run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
-  # Security advisories, licenses, wildcards and sources of the dependencies (deny.toml).
+  # Security advisories, licenses, wildcards and sources of each project's dependencies (deny.toml).
   deny:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -66,26 +50,32 @@ jobs:
     - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
       with:
         tool: cargo-deny@0.20.2
-    - run: cargo deny --locked check
+    # Checks every project before failing, so one finding doesn't hide the others.
+    - run: |
+        status=0
+        for manifest in apps/*/Cargo.toml libs/*/Cargo.toml; do
+          echo "== $manifest"
+          cargo deny --manifest-path "$manifest" --locked check || status=1
+        done
+        exit "$status"
 
-  # The workspace members, read from Cargo, so a new project under apps/ joins the matrix by itself.
+  # The projects, read from the tree, so a new one under apps/ or libs/ joins the matrix by itself.
   projects:
     runs-on: ubuntu-26.04
     timeout-minutes: 5
-    # Only reads Cargo metadata: the runner's stable toolchain is enough, and installing the one of
-    # rust-toolchain.toml would take about 11 s.
-    env:
-      RUSTUP_TOOLCHAIN: stable
     outputs:
-      packages: ${{ steps.list.outputs.packages }}
+      projects: ${{ steps.list.outputs.projects }}
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
     - id: list
-      run: echo "packages=$(cargo metadata --no-deps --format-version 1 | jq -c '[.packages[].name]')" >> "$GITHUB_OUTPUT"
+      run: |
+        projects=$(printf '%s\n' apps/*/Cargo.toml libs/*/Cargo.toml |
+          jq -R -c -n '[inputs | rtrimstr("/Cargo.toml") | {dir: ., package: (split("/") | last)}]')
+        echo "projects=$projects" >> "$GITHUB_OUTPUT"
 
-  # Builds and tests each project on its own, with its own coverage minimum and report.
+  # Lints, builds and tests each project on its own, with its own coverage minimum and report.
   build-and-test:
     needs: projects
     runs-on: ubuntu-26.04
@@ -94,11 +84,11 @@ jobs:
       # One failing project should not hide the results of the others.
       fail-fast: false
       matrix:
-        package: ${{ fromJSON(needs.projects.outputs.packages) }}
-    name: build-and-test (${{ matrix.package }})
+        project: ${{ fromJSON(needs.projects.outputs.projects) }}
+    name: build-and-test (${{ matrix.project.package }})
     # Passed through the environment, not expanded into the scripts (zizmor: template-injection).
     env:
-      PACKAGE: ${{ matrix.package }}
+      MANIFEST: ${{ matrix.project.dir }}/Cargo.toml
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
@@ -111,37 +101,40 @@ jobs:
         path: |
           ~/.cargo/registry
           ~/.cargo/git
-          target
-        key: ${{ runner.os }}-cargo-${{ matrix.package }}-${{ hashFiles('**/Cargo.lock') }}
+          ${{ matrix.project.dir }}/target
+        key: ${{ runner.os }}-cargo-${{ matrix.project.package }}-${{ hashFiles(format('{0}/Cargo.lock', matrix.project.dir)) }}
+        # A Cargo.lock change (weekly Dependabot) would otherwise start from an empty cache.
         restore-keys: |
-          ${{ runner.os }}-cargo-${{ matrix.package }}-
+          ${{ runner.os }}-cargo-${{ matrix.project.package }}-
+    - run: cargo fmt --manifest-path "$MANIFEST" --check
+    - run: cargo clippy --manifest-path "$MANIFEST" --all-targets --locked -- -D warnings
     # The optimized binary, as the READMEs build it.
-    - run: cargo build --release --locked -p "$PACKAGE"
+    - run: cargo build --manifest-path "$MANIFEST" --release --locked
     # escrutinio-servicio's OpenAPI document: generated from the code, validated against the
     # specification (roas) and compared with api/openapi.json. The coverage run repeats these
     # tests; this step names the failure. --release reuses the dependencies just built.
     - name: Validate the OpenAPI document
-      if: matrix.package == 'escrutinio-servicio'
-      run: cargo test --release --locked -p escrutinio-servicio --lib openapi
+      if: matrix.project.package == 'escrutinio-servicio'
+      run: cargo test --manifest-path "$MANIFEST" --release --locked --lib openapi
     - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
       with:
         # Pinned like the toolchain, so a new release can't break CI without a code change.
         tool: cargo-llvm-cov@0.9.1
     # escrutinio-servicio's integration tests need the Kafka and PostgreSQL of its compose file,
     # on localhost; the other projects don't start them.
-    - if: matrix.package == 'escrutinio-servicio'
+    - if: matrix.project.package == 'escrutinio-servicio'
       run: docker compose -f compose/escrutinio.yaml up -d --wait kafka postgres
     # Runs the project's unit and integration tests once with coverage, prints the per-file
     # summary, and fails if the project's line coverage is below the minimum.
-    - run: cargo llvm-cov --locked -p "$PACKAGE" --fail-under-lines 90
+    - run: cargo llvm-cov --manifest-path "$MANIFEST" --locked --fail-under-lines 90
       env:
-        ESCRUTINIO_INTEGRACION: ${{ matrix.package == 'escrutinio-servicio' && '1' || '' }}
+        ESCRUTINIO_INTEGRACION: ${{ matrix.project.package == 'escrutinio-servicio' && '1' || '' }}
     # The HTML report is built from the data above, without running the tests again.
     - if: ${{ !cancelled() }}
-      run: cargo llvm-cov report --html -p "$PACKAGE"
+      run: cargo llvm-cov report --manifest-path "$MANIFEST" --html
     - if: ${{ !cancelled() }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: coverage-html-${{ matrix.package }}
-        path: target/llvm-cov/html
+        name: coverage-html-${{ matrix.project.package }}
+        path: ${{ matrix.project.dir }}/target/llvm-cov/html
         retention-days: 14

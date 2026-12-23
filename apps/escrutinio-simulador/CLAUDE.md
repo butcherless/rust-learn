@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Este fichero orienta a Claude Code cuando trabaja en el proyecto `escrutinio-simulador` de este workspace. Los comandos comunes, la CI y las convenciones están en el `CLAUDE.md` raíz (en inglés).
+Este fichero orienta a Claude Code cuando trabaja en el proyecto `escrutinio-simulador` de este repositorio. Los comandos comunes, la CI y las convenciones están en el `CLAUDE.md` raíz (en inglés).
 
 Comando que publica en Kafka las mesas del Congreso de 2023, cada una en su momento. Es la primera de las tres apps del backend del escrutinio (simulador, servicio y la TUI `apps/escrutinio`).
 - `README.md` es la guía de uso.
@@ -10,12 +10,12 @@ Comando que publica en Kafka las mesas del Congreso de 2023, cada una en su mome
 
 ## Comandos
 
-Desde la raíz del workspace:
+Desde la raíz del repositorio:
 
 ```bash
 cargo esc-sim --solo-comprobar                # comprueba los ficheros de apps/escrutinio-simulador/datos
-cargo test -p escrutinio-simulador            # unitarios y tests/cli.rs y tests/kafka.rs, que ejecutan el binario
-cargo llvm-cov -p escrutinio-simulador        # cobertura; --open para el HTML
+cargo test --manifest-path apps/escrutinio-simulador/Cargo.toml            # unitarios y tests/cli.rs y tests/kafka.rs, que ejecutan el binario
+cargo llvm-cov --manifest-path apps/escrutinio-simulador/Cargo.toml        # cobertura; --open para el HTML
 docker compose -f compose/escrutinio.yaml up -d   # Kafka local con los dos topics
 cargo esc-sim --duracion 1m                       # la carga completa contra ese Kafka, en un minuto
 docker compose -f compose/escrutinio.yaml down    # lo para y vacía los topics
@@ -40,5 +40,5 @@ Hexagonal ligera, con las dependencias hacia dentro: `main → adapters → appl
 
 ## Librerías
 
-- **rdkafka 0.40**, la del workspace, sin las features por defecto (tokio) y con `libz`: el `BaseProducer` síncrono basta. Compila librdkafka desde C (make y un compilador C; sin CMake), unos 15 s la primera vez. Al conectar pide los metadatos del topic con `allow.auto.create.topics=false`, para fallar pronto si Kafka o el topic no están. Su módulo `mocking` (API experimental) solo se usa en los tests.
-- **serde_json**: el mensaje. **clap 4.6** y **thiserror**, como en el resto del workspace.
+- **rdkafka 0.40**, sin las features por defecto (tokio) y con `libz`: el `BaseProducer` síncrono basta. Compila librdkafka desde C (make y un compilador C; sin CMake), unos 15 s la primera vez. Al conectar pide los metadatos del topic con `allow.auto.create.topics=false`, para fallar pronto si Kafka o el topic no están. Su módulo `mocking` (API experimental) solo se usa en los tests.
+- **serde_json**: el mensaje. **clap 4.6** y **thiserror**, como en los demás proyectos.

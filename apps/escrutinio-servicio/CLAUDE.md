@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Este fichero orienta a Claude Code cuando trabaja en el proyecto `escrutinio-servicio` de este workspace. Los comandos comunes, la CI y las convenciones están en el `CLAUDE.md` raíz (en inglés).
+Este fichero orienta a Claude Code cuando trabaja en el proyecto `escrutinio-servicio` de este repositorio. Los comandos comunes, la CI y las convenciones están en el `CLAUDE.md` raíz (en inglés).
 
 Servicio que consume las mesas de Kafka, las guarda en PostgreSQL y sirve los snapshots por provincia en `GET /snapshots` y la web en `GET /`. Es la segunda de las tres apps del backend del escrutinio (simulador, servicio y la TUI `apps/escrutinio`).
 - `README.md` es la guía de uso.
@@ -11,19 +11,19 @@ Servicio que consume las mesas de Kafka, las guarda en PostgreSQL y sirve los sn
 
 ## Comandos
 
-Desde la raíz del workspace:
+Desde la raíz del repositorio:
 
 ```bash
-cargo test -p escrutinio-servicio                          # unitarios, con fakes; los de integración se saltan
+cargo test --manifest-path apps/escrutinio-servicio/Cargo.toml                          # unitarios, con fakes; los de integración se saltan
 docker compose -f compose/escrutinio.yaml up -d --wait     # Kafka, topics y PostgreSQL
-ESCRUTINIO_INTEGRACION=1 cargo test -p escrutinio-servicio      # también los de integración, contra el compose
-ESCRUTINIO_INTEGRACION=1 cargo llvm-cov -p escrutinio-servicio  # la cobertura que mide la CI (98 %); sin la variable, ~75 %
+ESCRUTINIO_INTEGRACION=1 cargo test --manifest-path apps/escrutinio-servicio/Cargo.toml      # también los de integración, contra el compose
+ESCRUTINIO_INTEGRACION=1 cargo llvm-cov --manifest-path apps/escrutinio-servicio/Cargo.toml  # la cobertura que mide la CI (98 %); sin la variable, ~75 %
 cargo esc-srv                                              # el servicio contra el compose
 cargo esc-borrar                                           # vacía los topics y las tablas antes de otra carga
 cargo esc-sim --duracion 1m                                # la carga completa en un minuto
 curl -s localhost:8080/snapshots                           # el resultado
-cargo test -p escrutinio-servicio openapi                  # valida el OpenAPI y comprueba api/openapi.json
-ACTUALIZAR_OPENAPI=1 cargo test -p escrutinio-servicio openapi  # lo regenera tras cambiar la interfaz
+cargo test --manifest-path apps/escrutinio-servicio/Cargo.toml openapi                  # valida el OpenAPI y comprueba api/openapi.json
+ACTUALIZAR_OPENAPI=1 cargo test --manifest-path apps/escrutinio-servicio/Cargo.toml openapi  # lo regenera tras cambiar la interfaz
 docker compose -f compose/escrutinio.yaml down             # lo para y borra los datos
 ```
 
@@ -49,7 +49,7 @@ Hexagonal ligera, con las dependencias hacia dentro: `main → adapters → appl
 El código es la fuente de `api/openapi.json`: nunca lo edites a mano. Está versionado para ver en el diff los cambios de la interfaz y para leerla sin compilar. Al cambiar la API:
 
 1. Cambia el código: `#[utoipa::path]` y `ApiDoc` en `adapters/http.rs`, o los tipos de `libs/escrutinio-contrato`, cuyos `///` son las descripciones. Una operación nueva se registra además en `adapters::http::api` con `routes!`, que no admite genéricos explícitos. `GET /` (la web) y `GET /openapi.json` (que sirve el documento) no están en él. Cada respuesta lleva su ejemplo (`example = json!(...)`), hecho en `adapters/examples.rs` con los tipos y las funciones que usa la API, no con JSON escrito a mano; un test falla si alguna no lo tiene.
-2. Regenera con `ACTUALIZAR_OPENAPI=1`, también al cambiar la versión del workspace, que es la del documento. El test lo valida antes de escribirlo.
+2. Regenera con `ACTUALIZAR_OPENAPI=1`, también al cambiar la versión del proyecto, que es la del documento. El test lo valida antes de escribirlo.
 3. Si no es válido, `roas` da la ruta de cada error: `#/info` se corrige en `ApiDoc`, `#/paths` en `#[utoipa::path]` y `#/components/schemas` en el contrato. No desactives comprobaciones (`Options` de `roas`) para que pase.
 
 La CI ejecuta estos tests en el paso «Validate the OpenAPI document», con el filtro `openapi`: el nombre de un test nuevo sobre el documento debe contenerlo. Se valida contra la especificación, no que las respuestas cumplan los esquemas ni que los códigos sean los correctos; esto lo comprueban dos tests de `adapters::http`, y un caso de respuesta nuevo se añade a los dos:
@@ -71,7 +71,7 @@ Toda respuesta de error sale de `adapters::problem::problem` (Problem Details, R
 ## Librerías
 
 - **tokio-postgres 0.7**, sin TLS (`NoTls`): PostgreSQL es local. Necesita PostgreSQL 17 o posterior por `transaction_timeout`. No reconecta: perdida la conexión hay que crear otra (`Client::is_closed`). Los límites de sesión se aplican a cada conexión nueva, y toda operación que pueda reconectar va dentro de `within(DEADLINE, …)`.
-- **rdkafka 0.40**, la del workspace con la feature `tokio`: `StreamConsumer` y `FutureProducer`. Con autocommit, pero guardando el offset a mano tras el `COMMIT` (`enable.auto.offset.store=false` y `store_offset_from_message`). Si se tarda más de `max.poll.interval.ms` en pedir un mensaje, `recv` devuelve `PollExceeded`: `consume` lo registra y sigue (`is_poll_exceeded`). Para probarlo sin esperar 5 minutos, baja temporalmente `max.poll.interval.ms` y `session.timeout.ms` a 6000 en `consumer` y para PostgreSQL durante la carga. No uses `commit_message` por mensaje: con 60.000 confirmaciones asíncronas el `StreamConsumer` dejó de despertarse.
+- **rdkafka 0.40**, con la feature `tokio`: `StreamConsumer` y `FutureProducer`. Con autocommit, pero guardando el offset a mano tras el `COMMIT` (`enable.auto.offset.store=false` y `store_offset_from_message`). Si se tarda más de `max.poll.interval.ms` en pedir un mensaje, `recv` devuelve `PollExceeded`: `consume` lo registra y sigue (`is_poll_exceeded`). Para probarlo sin esperar 5 minutos, baja temporalmente `max.poll.interval.ms` y `session.timeout.ms` a 6000 en `consumer` y para PostgreSQL durante la carga. No uses `commit_message` por mensaje: con 60.000 confirmaciones asíncronas el `StreamConsumer` dejó de despertarse.
 - **axum 0.8**: el router y `axum::serve`. **tower 0.5** solo en los tests.
 - **utoipa 6** y **utoipa-axum 0.3**: generan el documento OpenAPI 3.1. `escrutinio-contrato` deriva `ToSchema` con su feature `openapi`.
 - **roas 0.24**, solo en los tests y con la feature `v3_1`: valida el documento. Su ejecutable (`roas-cli`, `roas openapi validate`) sirve para comprobarlo a mano, pero ni los tests ni la CI lo necesitan.

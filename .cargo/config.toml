@@ -1,12 +1,12 @@
 [alias]
-# One run alias per app, used from the workspace root: `cargo pr --tui`, `cargo sev --print`, `cargo cal month`, `cargo esc`, `cargo esc-sim`, `cargo esc-srv`, `cargo esc-borrar`, `cargo esc-seguir`, `cargo ctc --traffic`.
-pr = "run -p pr-checker -- --config apps/pr-checker/projects.toml"
-sev = "run -p severance-pay-calculator --"
-cal = "run -p calendario-laboral -- --file apps/calendario-laboral/calendario.json"
-esc = "run -p escrutinio --"
+# One run alias per app, used from the repository root: `cargo pr --tui`, `cargo sev --print`, `cargo cal month`, `cargo esc`, `cargo esc-sim`, `cargo esc-srv`, `cargo esc-borrar`, `cargo esc-seguir`, `cargo ctc --traffic`.
+pr = "run --manifest-path apps/pr-checker/Cargo.toml -- --config apps/pr-checker/projects.toml"
+sev = "run --manifest-path apps/severance-pay-calculator/Cargo.toml --"
+cal = "run --manifest-path apps/calendario-laboral/Cargo.toml -- --file apps/calendario-laboral/calendario.json"
+esc = "run --manifest-path apps/escrutinio/Cargo.toml --"
 # The TUI following escrutinio-servicio, which has to be running (apps/escrutinio-servicio/README.md).
-esc-seguir = "run -p escrutinio -- --servicio http://localhost:8080"
-esc-sim = "run -p escrutinio-simulador -- --datos apps/escrutinio-simulador/datos"
-esc-srv = "run -p escrutinio-servicio --"
-esc-borrar = "run -p escrutinio-servicio -- borrar"
-ctc = "run -p trainsim --"
+esc-seguir = "run --manifest-path apps/escrutinio/Cargo.toml -- --servicio http://localhost:8080"
+esc-sim = "run --manifest-path apps/escrutinio-simulador/Cargo.toml -- --datos apps/escrutinio-simulador/datos"
+esc-srv = "run --manifest-path apps/escrutinio-servicio/Cargo.toml --"
+esc-borrar = "run --manifest-path apps/escrutinio-servicio/Cargo.toml -- borrar"
+ctc = "run --manifest-path apps/trainsim/Cargo.toml --"

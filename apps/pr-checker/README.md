@@ -16,7 +16,7 @@ table or in an interactive terminal UI, where it can also merge or close them.
 
 ## Quick start
 
-From the workspace root (see its [README](../../README.md#requirements) for requirements), the `cargo pr` alias
+From the repository root (see its [README](../../README.md#requirements) for requirements), the `cargo pr` alias
 runs this project with `apps/pr-checker/projects.toml`:
 
 ```bash
@@ -30,9 +30,9 @@ cargo pr --tui                         # open the interactive UI
 To run the compiled binary instead:
 
 ```bash
-cargo build --release -p pr-checker
-./target/release/pr-checker --config apps/pr-checker/projects.toml          # table
-./target/release/pr-checker --config apps/pr-checker/projects.toml --tui    # interactive UI
+cargo build --release --manifest-path apps/pr-checker/Cargo.toml
+./apps/pr-checker/target/release/pr-checker --config apps/pr-checker/projects.toml          # table
+./apps/pr-checker/target/release/pr-checker --config apps/pr-checker/projects.toml --tui    # interactive UI
 ```
 
 ## Usage
@@ -44,7 +44,7 @@ cargo build --release -p pr-checker
 | `--config <path>` | Read the repositories from `<path>` instead of `./projects.toml`. |
 
 Flags can be combined. The alias already passes `--config`, so for another file run
-`cargo run -p pr-checker -- --tui --config path/to/projects.toml`; the `--` passes the flags after it
+`cargo run --manifest-path apps/pr-checker/Cargo.toml -- --tui --config path/to/projects.toml`; the `--` passes the flags after it
 to the program instead of to `cargo`.
 
 ### Interactive UI
@@ -142,7 +142,7 @@ In the interactive UI, the exit code reflects the last fetch before quitting.
 
 ## Development
 
-Tests run offline, with no token or network: `cargo test -p pr-checker`. The workspace
+Tests run offline, with no token or network: `cargo test --manifest-path apps/pr-checker/Cargo.toml`. The root
 [README](../../README.md) has the rest of the commands and CI.
 [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md) holds the requirements and design, and
 [CLAUDE.md](CLAUDE.md) the architecture and code rules.

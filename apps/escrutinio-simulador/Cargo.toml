@@ -1,14 +1,18 @@
 [package]
 name = "escrutinio-simulador"
-version.workspace = true
-edition.workspace = true
-publish.workspace = true
+version = "0.2.0"
+edition = "2024"
+publish = false
 
 [dependencies]
-anyhow.workspace = true
-clap.workspace = true
-escrutinio-contrato.workspace = true
-rdkafka.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+escrutinio-contrato = { path = "../../libs/escrutinio-contrato", version = "0.2.0" }
+# Without tokio: the simulator uses the synchronous producer.
+rdkafka = { version = "0.40.0", default-features = false, features = ["libz"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.24"
+
+# Its own root: the project shares no manifest, lockfile or target with the others.
+[workspace]

@@ -1,8 +1,8 @@
 [package]
 name = "calendario-laboral"
-version.workspace = true
-edition.workspace = true
-publish.workspace = true
+version = "0.2.0"
+edition = "2024"
+publish = false
 description = "Calendario laboral de consola"
 
 [[bin]]
@@ -12,14 +12,17 @@ path = "src/main.rs"
 [dependencies]
 anstream = "1.0.0"
 anstyle = "1.0.14"
-clap = { workspace = true, features = ["env", "string"] }
-crossterm.workspace = true
-jiff.workspace = true
-reqwest = { workspace = true, features = ["blocking"] }
-serde.workspace = true
-serde_json.workspace = true
-thiserror.workspace = true
+clap = { version = "4.6.10", features = ["derive", "env", "string"] }
+crossterm = "0.29.0"
+jiff = "1.1.1"
+reqwest = { version = "0.13.5", features = ["json", "blocking"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.24"
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
-wiremock.workspace = true
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread"] }
+wiremock = "0.6.5"
+
+# Its own root: the project shares no manifest, lockfile or target with the others.
+[workspace]

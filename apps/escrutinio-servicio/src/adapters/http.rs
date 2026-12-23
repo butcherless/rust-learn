@@ -200,7 +200,7 @@ mod tests {
         assert!(
             committed == generated,
             "api/openapi.json no está al día: \
-             ACTUALIZAR_OPENAPI=1 cargo test -p escrutinio-servicio openapi"
+             ACTUALIZAR_OPENAPI=1 cargo test --manifest-path apps/escrutinio-servicio/Cargo.toml openapi"
         );
     }
 

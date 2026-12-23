@@ -12,7 +12,7 @@ El diseño (tablas, transacción, offsets y API) está en los
 ## Arrancar
 
 `compose/escrutinio.yaml` levanta Kafka, con sus dos topics, y PostgreSQL 17. Desde la raíz del
-workspace:
+repositorio:
 
 ```bash
 docker compose -f compose/escrutinio.yaml up -d --wait   # Kafka, los topics y PostgreSQL

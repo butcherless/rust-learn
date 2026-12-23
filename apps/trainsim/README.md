@@ -16,7 +16,7 @@ explica cómo se comunican los trenes y el puesto en el simulador.
 ## Arrancar
 
 Solo hace falta Rust (ver el [README raíz](../../README.md#requirements)): no usa Docker, base de
-datos ni red externa. Desde la raíz del workspace:
+datos ni red externa. Desde la raíz del repositorio:
 
 ```bash
 cargo ctc --traffic --factor 10             # compila, arranca y deja el puesto en http://127.0.0.1:8080
@@ -33,8 +33,8 @@ cargo ctc                                   # tiempo real y sin tráfico: la lí
 cargo ctc --address 127.0.0.1:8081        # en otro puerto, por ejemplo si escrutinio-servicio usa el 8080
 cargo ctc --traffic --seed 7             # el mismo tráfico cada vez que se arranca con la semilla 7
 cargo ctc --line madrid-valencia --traffic --factor 10   # la línea de alta velocidad, con ETCS 2
-cargo build --release -p trainsim           # el binario optimizado, sin cargo para ejecutarlo:
-./target/release/trainsim --traffic --factor 10
+cargo build --release --manifest-path apps/trainsim/Cargo.toml           # el binario optimizado, sin cargo para ejecutarlo:
+./apps/trainsim/target/release/trainsim --traffic --factor 10
 ```
 
 Para ver algo enseguida:

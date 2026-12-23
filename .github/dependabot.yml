@@ -17,9 +17,9 @@ updates:
       github-actions:
         patterns: [ "*" ]
 
-  # One Cargo.lock at the root covers every workspace member.
+  # Each project has its own Cargo.lock.
   - package-ecosystem: "cargo"
-    directory: "/"
+    directories: [ "/apps/*", "/libs/*" ]
     schedule:
       interval: "weekly"
       day: "friday"
@@ -30,7 +30,7 @@ updates:
     cooldown:
       default-days: 0
     groups:
-      # A single PR: separate ones would conflict with each other in the shared Cargo.lock.
+      # Minor and patch bumps are grouped.
       # For 0.x crates a "minor" bump (0.30 → 0.31) can break the API; CI checks it.
       cargo:
         update-types: [ "minor", "patch" ]
@@ -38,7 +38,7 @@ updates:
       # Major bumps can need migration work, so they stay manual.
       - dependency-name: "*"
         update-types: [ "version-update:semver-major" ]
-      # pr-checker keeps crossterm on ratatui's version, or two copies get compiled.
+      # pr-checker and calendario-laboral keep crossterm on ratatui's version, or two copies get compiled.
       # Bump it by hand together with ratatui.
       - dependency-name: "crossterm"
         update-types: [ "version-update:semver-minor" ]

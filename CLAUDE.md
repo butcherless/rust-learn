@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-A Cargo workspace that holds small proof-of-concept Rust projects. Each one is an independent package with its own `main`, tests and docs; they share one `Cargo.lock`, one `target/`, the toolchain and CI.
+Small proof-of-concept Rust projects in one repository. Each is independent, with its own `Cargo.toml`, `Cargo.lock` and `target/`; there is no Cargo workspace. They share the toolchain, the dependency policy (`deny.toml`) and CI.
 
 ## Layout
 
@@ -14,59 +14,57 @@ A Cargo workspace that holds small proof-of-concept Rust projects. Each one is a
   - `apps/escrutinio-simulador`: a command that publishes the real 2023 polling-station results to Kafka over two hours, the first app of the escrutinio backend. Spanish like escrutinio, whose requirements document it follows.
   - `apps/escrutinio-servicio`: the service that consumes those polling stations from Kafka, stores them in PostgreSQL and serves the snapshots by province over HTTP (axum) and, at `GET /`, a static web page that polls them (plain HTML and JavaScript, no build). Spanish like escrutinio.
   - `apps/trainsim`: a railway control centre (CTC) simulator for a Madrid–Sevilla line: each train is an actor with its driver and PZB 90, the control post only knows what the axle counters, the train describer and the GSM-R radio tell it, and an axum web page paints the panel. Its docs and user-facing text are in Spanish; its rules are in `apps/trainsim/docs/especificacion-ctc.html`.
-- `libs/<name>/`: shared libraries, without a `main`. Create one only when two projects really need the same code, keep it pure domain (no I/O), and declare it in `[workspace.dependencies]` with its path and version (a path without a version is a wildcard for `cargo deny`).
+- `libs/<name>/`: shared libraries, without a `main`. Create one only when two projects really need the same code, keep it pure domain (no I/O), and depend on it with its path and version (a path without a version is a wildcard for `cargo deny`).
   - `libs/escrutinio-contrato`: the Kafka messages and the names of their topics, the polling-station validation, the snapshot and the 52 districts of 2023 (name, stations, census) shared by the escrutinio apps.
-- Root `Cargo.toml` is a virtual manifest: `members = ["apps/*", "libs/*"]` and `[workspace.package]` (`version`, `edition`, `publish = false`), which members inherit with `field.workspace = true`. Dependencies stay in each member until a second one shares them; then move the version to `[workspace.dependencies]` and use `dep.workspace = true`, unless it needs a different one, which it declares itself. A member can add features on top with `dep = { workspace = true, features = [...] }`.
-- Profiles (`[profile.*]`) only take effect in the root `Cargo.toml`.
+- There is no `Cargo.toml` at the root. Each manifest is complete (version, edition, its own dependency versions, `[profile.*]` if needed) and ends with an empty `[workspace]`, so it is its own root. Don't add a root workspace or inherit anything between projects.
+- The only dependency between projects is `libs/escrutinio-contrato`, by path: the three escrutinio apps must agree on the messages. A change to it, or to its dependencies, has to be checked in all of them.
 - `compose/escrutinio.yaml`: the local Kafka (with both topics), PostgreSQL 17 and, with `--profile visor`, the Kafbat UI viewer for the escrutinio backend. CI starts its Kafka and PostgreSQL for escrutinio-servicio's integration tests; usage is in escrutinio-simulador's and escrutinio-servicio's READMEs.
 - `rust-toolchain.toml` pins Rust 1.99.1, because 1.100.0 and 1.100.1 lower the line coverage that CI checks. TOOL-1 in `docs/recurring-tasks.md` has the measurements and when to go back to stable.
-- Each member uses the stable versions that suit it best, as long as they build with the pinned toolchain; members don't have to share them. `Cargo.lock` may hold several versions of a crate: `cargo deny check` only warns, and `cargo tree --workspace -d` lists them. No pre-releases.
+- Each project uses the stable versions that suit it, as long as they build with the pinned toolchain; no pre-releases. The same crate may be at different versions in different projects. `cargo tree -d` lists duplicates inside one, which `cargo deny check` only warns about.
 - `scripts/`: helper scripts for the maintainer, not part of any package or of CI. `scripts/check-updates.sh` lists the dependency updates that are pending, without changing anything. `scripts/outage-test.sh` runs escrutinio-servicio's whole load while PostgreSQL is stopped and then frozen, and checks the totals; it needs Docker and removes the compose containers, with their data.
-- `docs/`: workspace documents. `docs/elecciones-2026/` has the data of the 29-11-2026 election (stations and census by province, the schedule and where it comes from) to prepare the 2026 simulation. `docs/recurring-tasks.md` lists the periodic reviews (code against SOLID, official docs, functional style, maintained and non-deprecated libraries and features, and duplication; CI efficiency and security). When asked to apply it, present a coded, prioritized plan first and apply only the approved actions, one commit each.
+- `docs/`: repository documents. `docs/elecciones-2026/` has the data of the 29-11-2026 election (stations and census by province, the schedule and where it comes from) to prepare the 2026 simulation. `docs/recurring-tasks.md` lists the periodic reviews (code against SOLID, official docs, functional style, maintained and non-deprecated libraries and features, and duplication; CI efficiency and security). When asked to apply it, present a coded, prioritized plan first and apply only the approved actions, one commit each.
 - `.cargo/config.toml` holds one run alias per app (`cargo pr`, `cargo sev`, `cargo cal`, `cargo esc`, `cargo esc-sim`, `cargo esc-srv`, `cargo esc-borrar`, `cargo esc-seguir`, `cargo ctc`).
-- `.idea/` is ignored. The README explains how to open the workspace in IntelliJ.
+- `.idea/` is ignored. The README explains how to open the projects in IntelliJ.
 
 ## Commands
 
-Run from the root. `-p` takes the package name (`[package] name`), not the directory. Each project's `CLAUDE.md` lists its own run flags and tests.
+Run from the root, naming the project's manifest (`<dir>` is `apps/<name>` or `libs/<name>`). Each project's `CLAUDE.md` lists its own run flags and tests.
 
 Build and run:
 
 ```bash
-cargo build                                                   # every member, debug → target/debug/<package>
-cargo build --release                                         # every member, optimized → target/release/<package>
-cargo build -p <package>                                      # one member (add --release for optimized)
-cargo run -p <package> -- <args>                              # build and run one app; args after `--` go to the program
+cargo build --manifest-path <dir>/Cargo.toml                  # debug → <dir>/target/debug/<package>
+cargo build --release --manifest-path <dir>/Cargo.toml        # optimized → <dir>/target/release/<package>
+cargo run --manifest-path <dir>/Cargo.toml -- <args>          # build and run one app; args after `--` go to the program
 cargo <alias> <args>                                          # same through the app's alias (.cargo/config.toml), options straight after it
-./target/release/<package> <args>                             # run a release build without cargo
+./<dir>/target/release/<package> <args>                       # run a release build without cargo
 ```
 
-Check:
+Check, one project at a time:
 
 ```bash
-cargo test --workspace                                        # every member, offline
-cargo test -p <package>                                       # one member
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all                                               # format; --check only reports, as CI does
-cargo llvm-cov -p <package> --fail-under-lines 90             # what CI checks for each member; --open for HTML
-cargo deny check                                              # advisories, licenses, wildcards and sources (deny.toml)
+cargo test --manifest-path <dir>/Cargo.toml                                       # offline
+cargo clippy --manifest-path <dir>/Cargo.toml --all-targets -- -D warnings
+cargo fmt --manifest-path <dir>/Cargo.toml                                        # format; --check only reports, as CI does
+cargo llvm-cov --manifest-path <dir>/Cargo.toml --fail-under-lines 90             # what CI checks; --open for HTML
+cargo deny --manifest-path <dir>/Cargo.toml check                                 # advisories, licenses, wildcards and sources (deny.toml)
 ```
 
-All members build into the root `target/`, never into `apps/<name>/target/`.
+For all of them: `for m in apps/*/Cargo.toml libs/*/Cargo.toml; do cargo test --manifest-path "$m" || break; done`.
 
 Binaries run with the current directory as their working directory, so relative paths (config, data files) resolve against wherever `cargo` was started. Tests that need a file use `env!("CARGO_MANIFEST_DIR")`.
 
 CI (`.github/workflows/ci.yml`) runs on pushes to `main` and on PRs, with `--locked`:
-- `lint`: `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings`, once.
-- `deny`: `cargo deny check` with `deny.toml`: RustSec advisories, licenses (permissive ones only), wildcard requirements and sources (crates.io only); duplicate versions are only warnings. A new license has to be reviewed and added there. The workflow also runs every Monday, so new advisories show up without a push.
-- `projects`: lists the members with `cargo metadata`, so a new app joins the matrix without editing the workflow.
-- `build-and-test`, one job per member (`fail-fast: false`): `cargo build --release -p <package>`, then (for escrutinio-servicio only) the step that validates its OpenAPI document (`cargo test --release -p escrutinio-servicio --lib openapi`), then (also only for it) `docker compose -f compose/escrutinio.yaml up -d --wait kafka postgres` and `ESCRUTINIO_INTEGRACION=1`, then `cargo llvm-cov -p <package> --fail-under-lines 90`, which runs its unit and integration tests (not doctests, which need nightly), and the HTML report as the `coverage-html-<package>` artifact.
+- `scripts`: `shellcheck scripts/*.sh`.
+- `deny`: `cargo deny check` for every project with `deny.toml`: RustSec advisories, licenses (permissive ones only), wildcard requirements and sources (crates.io only); duplicate versions are only warnings. A new license has to be reviewed and added there. The workflow also runs every Monday, so new advisories show up without a push.
+- `projects`: lists the `Cargo.toml` of `apps/` and `libs/`, so a new project joins the matrix without editing the workflow.
+- `build-and-test`, one job per project (`fail-fast: false`): `cargo fmt --check`, `cargo clippy`, `cargo build --release`, then (for escrutinio-servicio only) the step that validates its OpenAPI document (`--lib openapi`), then (also only for it) `docker compose -f compose/escrutinio.yaml up -d --wait kafka postgres` and `ESCRUTINIO_INTEGRACION=1`, then `cargo llvm-cov --fail-under-lines 90`, which runs its unit and integration tests (not doctests, which need nightly), and the HTML report as the `coverage-html-<package>` artifact.
 
 Workflow rules: actions are pinned to a commit SHA with the version in a comment, the toolchain and tools (`cargo-llvm-cov`, `cargo-deny`) have fixed versions, and matrix values reach scripts through `env`, never `${{ }}` inside `run`. After editing a workflow or `dependabot.yml`, run `zizmor .github/` (`brew install zizmor`); it should report no findings.
 
 The 90% minimum applies to each project on its own, so a new project needs its own tests. Raise it when coverage grows rather than lowering it.
 
-Dependabot (`.github/dependabot.yml`, `directory: "/"`) covers every member through the root `Cargo.lock`. Dependencies are updated whenever they're needed, by anyone, with no waiting period after a release (`cooldown: default-days: 0`). Dependabot groups minor and patch bumps into one weekly PR, because separate ones would conflict in the shared lockfile, plus one for GitHub Actions. Major bumps and crossterm minor bumps (it must match ratatui's crossterm) stay manual. For 0.x crates a "minor" bump can break the API, so read the CI result of that PR before merging it.
+Dependabot (`.github/dependabot.yml`, `directories: ["/apps/*", "/libs/*"]`) updates each project's `Cargo.lock`. Dependencies are updated whenever they're needed, by anyone, with no waiting period after a release (`cooldown: default-days: 0`). Minor and patch bumps come grouped in a weekly PR, plus one for GitHub Actions. Major bumps and crossterm minor bumps (it must match ratatui's crossterm) stay manual. For 0.x crates a "minor" bump can break the API, so read the CI result of that PR before merging it.
 
 ## Conventions
 

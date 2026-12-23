@@ -11,7 +11,7 @@ Las reglas y los conceptos están en [docs/requisitos-escrutinio.html](docs/requ
 
 ## Uso
 
-Desde la raíz del workspace:
+Desde la raíz del repositorio:
 
 ```bash
 cargo esc                                   # 70 % de participación estimada, un paso cada 500 ms

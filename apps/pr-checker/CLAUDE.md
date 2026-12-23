@@ -1,24 +1,24 @@
 # CLAUDE.md — pr-checker
 
-This file provides guidance to Claude Code (claude.ai/code) when working on the `pr-checker` project of this workspace.
+This file provides guidance to Claude Code (claude.ai/code) when working on the `pr-checker` project of this repository.
 
 A Rust CLI that lists the open pull requests of the GitHub repositories in `projects.toml`, as a colored table or, with `--tui`, in an interactive terminal UI. `README.md` covers usage; `IMPLEMENTATION_PLAN.md` holds the requirements (FR1-FR17), module map, HTTP mapping and status.
 
 ## Commands
 
-Run from the workspace root. The shared commands, CI and conventions are in the root `CLAUDE.md`, and running it in the README.
+Run from the repository root. The shared commands, CI and conventions are in the root `CLAUDE.md`, and running it in the README.
 
 ```bash
-cargo build -p pr-checker                                                   # debug → target/debug/pr-checker
+cargo build --manifest-path apps/pr-checker/Cargo.toml                                                   # debug → apps/pr-checker/target/debug/pr-checker
 ```
 
 Test:
 
 ```bash
-cargo test -p pr-checker                                                    # offline, no token needed
-cargo test -p pr-checker --lib view::                                       # unit tests of one module
-cargo test -p pr-checker --test github_client_wiremock maps_error_statuses  # one integration test
-cargo llvm-cov -p pr-checker                                                # coverage of this project only
+cargo test --manifest-path apps/pr-checker/Cargo.toml                                                    # offline, no token needed
+cargo test --manifest-path apps/pr-checker/Cargo.toml --lib view::                                       # unit tests of one module
+cargo test --manifest-path apps/pr-checker/Cargo.toml --test github_client_wiremock maps_error_statuses  # one integration test
+cargo llvm-cov --manifest-path apps/pr-checker/Cargo.toml                                                # coverage of this project only
 ```
 
 The event loop of `tui/mod.rs` and the success path of `main.rs` (it always calls the real API) are untested I/O shells; keep logic out of them so the 90% minimum holds. The functions beside them (`act_on`, `next_report`, `action_result`, `exit_status`) have unit tests.
@@ -54,5 +54,5 @@ On top of the root `CLAUDE.md`, for tests:
 - **comfy-table 8** removed `load_preset` and `apply_modifier`. Use `load_style(PRESET.with_rounded_corners())`.
 - **reqwest 0.13** puts `RequestBuilder::query` behind an optional feature that isn't enabled. Build query strings with `reqwest::Url` instead.
 - **ratatui 0.30**: use `try_init` and `try_restore`; `init` panics.
-- **crossterm** is a direct dependency only for `EventStream`: it takes the workspace version and adds the `event-stream` feature. Keep it on ratatui's version (0.29), or two copies get compiled.
+- **crossterm** is a direct dependency only for `EventStream`: it adds the `event-stream` feature. Keep it on ratatui's version (0.29), or two copies get compiled.
 - **`serde_json`** is a dev-dependency only. Decode responses with reqwest's `.json()`.

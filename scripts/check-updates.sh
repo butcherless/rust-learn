@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lists the dependency updates of the workspace, without changing anything:
+# Lists the dependency updates of each project, without changing anything:
 #
 #   minor / patch  what `cargo update` applies (docs/recurring-tasks.md, "Code review")
 #   held           a compatible version exists but another crate pins the current one with `=`
@@ -10,7 +10,9 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-cargo update --dry-run --verbose 2>&1 | awk '
+for manifest in apps/*/Cargo.toml libs/*/Cargo.toml; do
+echo "== ${manifest%/Cargo.toml}"
+cargo update --manifest-path "$manifest" --dry-run --verbose 2>&1 | awk '
   # "1.2.3+spec-1.1.0" -> "1 2 3"
   function parts(v, a) { sub(/\+.*/, "", v); split(v, a, "."); return a[1] " " a[2] " " a[3] }
   function kind(from, to,   f, t) {
@@ -39,8 +41,10 @@ cargo update --dry-run --verbose 2>&1 | awk '
 if command -v cargo-outdated >/dev/null 2>&1; then
   echo
   echo "DIRECT dependencies behind the latest release (cargo outdated):"
-  cargo outdated --workspace --root-deps-only 2>&1 | sed 's/^/  /'
+  cargo outdated --manifest-path "$manifest" --root-deps-only 2>&1 | sed 's/^/  /'
 else
   echo
   echo "cargo-outdated is not installed: cargo install cargo-outdated"
 fi
+echo
+done

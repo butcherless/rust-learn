@@ -1,4 +1,4 @@
-/target
+target/
 .idea
 # calendario-laboral: the temporary file of `save`
 *.json.tmp

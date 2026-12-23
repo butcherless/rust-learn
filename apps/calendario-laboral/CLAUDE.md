@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Este fichero orienta a Claude Code (claude.ai/code) cuando trabaja en el proyecto `calendario-laboral` de este workspace. Los comandos comunes, la CI y las convenciones compartidas están en el `CLAUDE.md` raíz (en inglés); este fichero añade lo propio del proyecto.
+Este fichero orienta a Claude Code (claude.ai/code) cuando trabaja en el proyecto `calendario-laboral` de este repositorio. Los comandos comunes, la CI y las convenciones compartidas están en el `CLAUDE.md` raíz (en inglés); este fichero añade lo propio del proyecto.
 
 Aplicación de consola en Rust, `calendario`, que gestiona el `Calendar` laboral de uno o varios `Year` en un fichero JSON.
 - `README.md` es la guía de uso breve y remite a los requisitos.
@@ -13,11 +13,11 @@ Aplicación de consola en Rust, `calendario`, que gestiona el `Calendar` laboral
 
 ## Comandos
 
-Desde la raíz del workspace. El paquete es `calendario-laboral` (para `-p`) y el binario, `calendario`. El README tiene un ejemplo de cada comando, y la §5 de los requisitos, su sintaxis y su RF.
+Desde la raíz del repositorio. El paquete es `calendario-laboral` (para `-p`) y el binario, `calendario`. El README tiene un ejemplo de cada comando, y la §5 de los requisitos, su sintaxis y su RF.
 
 ```bash
-cargo build -p calendario-laboral                  # → target/debug/calendario
-cargo doc -p calendario-laboral --no-deps --open   # rustdoc del crate
+cargo build --manifest-path apps/calendario-laboral/Cargo.toml                  # → apps/calendario-laboral/target/debug/calendario
+cargo doc --manifest-path apps/calendario-laboral/Cargo.toml --no-deps --open   # rustdoc del crate
 cargo cal month 2026 6 > junio.txt                 # al redirigir no hay ventana ni color, y van letras en lugar de barras; igual con NO_COLOR=1
 CLICOLOR_FORCE=1 cargo cal month 2026 6 | less -R  # fuerza el color aunque la salida no sea un terminal
 ```
@@ -25,17 +25,17 @@ CLICOLOR_FORCE=1 cargo cal month 2026 6 | less -R  # fuerza el color aunque la s
 `cargo cal` trabaja sobre el calendario real (versionado). Para probar cambios, usa otro fichero:
 
 ```bash
-cal() { cargo run -q -p calendario-laboral -- --file /tmp/calendario.json "$@"; }
+cal() { cargo run -q --manifest-path apps/calendario-laboral/Cargo.toml -- --file /tmp/calendario.json "$@"; }
 ```
 
 ### Verificar
 
 ```bash
-cargo test -p calendario-laboral                   # unitarios, tests/cli.rs (ejecuta el binario) y tests/traceability.rs
-cargo test -p calendario-laboral rn_14             # los tests de un requisito
-cargo test -p calendario-laboral --lib domain::    # los tests de un módulo
-cargo test -p calendario-laboral --test cli        # solo los que ejecutan el binario
-cargo llvm-cov -p calendario-laboral --fail-under-lines 90   # lo que exige la CI (RNF-06); --open para el HTML
+cargo test --manifest-path apps/calendario-laboral/Cargo.toml                   # unitarios, tests/cli.rs (ejecuta el binario) y tests/traceability.rs
+cargo test --manifest-path apps/calendario-laboral/Cargo.toml rn_14             # los tests de un requisito
+cargo test --manifest-path apps/calendario-laboral/Cargo.toml --lib domain::    # los tests de un módulo
+cargo test --manifest-path apps/calendario-laboral/Cargo.toml --test cli        # solo los que ejecutan el binario
+cargo llvm-cov --manifest-path apps/calendario-laboral/Cargo.toml --fail-under-lines 90   # lo que exige la CI (RNF-06); --open para el HTML
 ```
 
 Antes de dar un cambio por terminado, pasa fmt, clippy y la cobertura. Ronda el 98 %.
@@ -55,7 +55,7 @@ Fechas de referencia para los casos de test:
 
 ## Arquitectura
 
-Las dependencias apuntan hacia dentro: `main → adapters → application → domain`. El detalle de cada módulo (tipos, decisiones de implementación, qué regla cumple cada función) está en su rustdoc `//!`: léelo antes de cambiarlo, o míralo con `cargo doc -p calendario-laboral --no-deps --open`. Al cambiar un módulo, actualiza su `//!`; este mapa solo cambia si se añade, quita o mueve un módulo.
+Las dependencias apuntan hacia dentro: `main → adapters → application → domain`. El detalle de cada módulo (tipos, decisiones de implementación, qué regla cumple cada función) está en su rustdoc `//!`: léelo antes de cambiarlo, o míralo con `cargo doc --manifest-path apps/calendario-laboral/Cargo.toml --no-deps --open`. Al cambiar un módulo, actualiza su `//!`; este mapa solo cambia si se añade, quita o mueve un módulo.
 
 - **`domain`**, puro: sin E/S y sin mutación; cada cambio recibe el `Calendar` por valor y devuelve uno nuevo.
   - `month` (`Month`, la enumeración propia), `kind` (`MarkKind`, `DayKind`, `Category`, `Shift`), `date` (`parse_date`, `DateRange`), `hours`, `calendar` (`Calendar`, `Year`, `Mark`), `error`.
@@ -85,14 +85,14 @@ Las reglas comunes (sin `unwrap`/`expect`/`panic!`, estilo funcional, `thiserror
 
 - **clap 4.6**: features `derive`, `env` y `string` (los nombres y alias de mes se generan en tiempo de ejecución).
 - **anstyle / anstream 1.0**: ya son dependencias de clap. `format!("{style}texto{style:#}")` aplica el estilo y lo cierra.
-- **crossterm 0.29**: la del workspace, la misma que usa ratatui. `Event::as_key_press_event` filtra las pulsaciones; sin él, en Windows llegarían también las teclas soltadas.
+- **crossterm 0.29**: la misma que usa ratatui. `Event::as_key_press_event` filtra las pulsaciones; sin él, en Windows llegarían también las teclas soltadas.
 - **jiff 1.0** (`civil::Date`, `Time` y `Weekday`), en lugar de chrono, que ya no se mantiene (RUSTSEC-2026-0543). Los años son `i16`, el tipo de jiff, que cubre el rango 1–9999 que admite `check_year`. jiff no tiene enumeración de meses, así que `Month` es propia. `series(1.day())` recorre los días, `last_of_month` da el último del mes y `with().year(año).build()` falla con el 29 de febrero de un año no bisiesto, como el `with_year` de chrono. `parse_date` sigue comprobando los dígitos antes de `FromStr`. Los nombres de meses y días en español son tablas en `render` (`month_name`, `weekday_name`), que también usa la CLI.
-- **reqwest 0.13**: la del workspace con la feature `blocking`, porque la aplicación no es async. El cliente bloqueante no puede crearse ni usarse dentro de un runtime: los tests con **wiremock** (que sí es async, con **tokio** como dev-dependency) lo llaman dentro de `tokio::task::spawn_blocking`. Como en pr-checker, la URL se monta con `format!` (`RequestBuilder::query` necesita otra feature).
+- **reqwest 0.13**: con la feature `blocking`, porque la aplicación no es async. El cliente bloqueante no puede crearse ni usarse dentro de un runtime: los tests con **wiremock** (que sí es async, con **tokio** como dev-dependency) lo llaman dentro de `tokio::task::spawn_blocking`. Como en pr-checker, la URL se monta con `format!` (`RequestBuilder::query` necesita otra feature).
 - **serde_json**: indica los valores de `kind` desconocidos con línea y columna, y un test fija ese texto.
 
 ## IntelliJ
 
-En las configuraciones de ejecución (README raíz) pasa siempre `--file` o `CALENDARIO_FILE`; si no, se crea un `calendario.json` en la raíz del workspace.
+En las configuraciones de ejecución (README raíz) pasa siempre `--file` o `CALENDARIO_FILE`; si no, se crea un `calendario.json` en la raíz del repositorio.
 
 ## Git
 

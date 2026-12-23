@@ -2,7 +2,7 @@
 
 ## Goal
 
-- Read this document and apply the steps to the workspace.
+- Read this document and apply the steps to every project.
 - Present the plan with coded, prioritized actions, to assess them and carry out the ones that add value.
 
 ## Code review
@@ -28,12 +28,12 @@
     - Traits for shared behavior, and standard ones (`Display`, `From`, `FromStr`) over ad hoc
       methods.
     - Type inference, with annotations only where they help the reader or the compiler.
-- Use stable, maintained crates; `cargo deny check` and `cargo tree --workspace -d` show advisories
-  and duplicates.
+- Use stable, maintained crates; `cargo deny check` and `cargo tree -d` show advisories
+  and duplicates, per project.
 - Keep the dependencies up to date. `scripts/check-updates.sh` lists what can move, sorted as minor,
-  patch, held and breaking: it runs `cargo update --dry-run` (what can move in `Cargo.lock`) and
+  patch, held and breaking: for each project it runs `cargo update --dry-run` (what can move in its `Cargo.lock`) and
   `cargo outdated` (`cargo install cargo-outdated`; what is behind the latest release).
-    - Apply the minor and patch bumps with `cargo update`, raise the minimum of each direct
+    - Apply the minor and patch bumps with `cargo update` in each project, raise the minimum of each direct
       dependency that moved, and build and test (with the integration tests of
       escrutinio-servicio) before committing.
     - Don't force a transitive dependency that another crate pins with `=`: leave it until that
@@ -63,7 +63,7 @@
 
 - **TOOL-1: move from Rust 1.99.1 to stable.** `rust-toolchain.toml` pins 1.99.1 because the
   line coverage of 1.100.0 counts blank lines and test attributes as uncovered. Measured on
-  2026-11-28 with `cargo +<toolchain> llvm-cov -p <package> --summary-only` (escrutinio-servicio with
+  2026-11-28 with `cargo +<toolchain> llvm-cov --manifest-path <dir>/Cargo.toml --summary-only` (escrutinio-servicio with
   `ESCRUTINIO_INTEGRACION=1`):
 
   | Package | 1.99.1 | 1.100.1 |

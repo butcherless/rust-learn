@@ -2,9 +2,8 @@
 
 > Learn and have fun learning a new language to solve problems in a different way
 
-A [Cargo workspace](https://doc.rust-lang.org/cargo/reference/workspaces.html) of small
-proof-of-concept Rust projects. Each is an independent package with its own `main`, tests and
-README; they share one `Cargo.lock`, one `target/`, the toolchain and CI.
+Small proof-of-concept Rust projects in one repository. Each is independent, with its own `main`,
+tests, README, `Cargo.toml`, `Cargo.lock` and `target/`; they share the toolchain and CI.
 
 ## Projects
 
@@ -57,13 +56,13 @@ they ignore `rust-toolchain.toml`.
 
 ## Build and run
 
-Run every command from this folder. `-p` takes the package name, which is the folder under `apps/`.
+Run every command from this folder, naming the project (`<project>` is a folder under `apps/`).
 
 ```bash
-cargo build                          # every project → target/debug/
-cargo build --release -p <project>   # one project, optimized → target/release/
-cargo run -p <project> -- <args>     # build and run one project; args after `--` go to it
-cargo pr                             # the same through each project's alias
+cargo build --manifest-path apps/<project>/Cargo.toml             # debug → apps/<project>/target/debug/
+cargo build --release --manifest-path apps/<project>/Cargo.toml   # optimized → apps/<project>/target/release/
+cargo run --manifest-path apps/<project>/Cargo.toml -- <args>     # build and run; args after `--` go to it
+cargo pr                                                          # the same through each project's alias
 cargo sev
 cargo cal
 ```
@@ -74,29 +73,30 @@ the data file (`--config`, `--file`), because programs resolve relative paths ag
 
 ## Development
 
+One project at a time (`<dir>` is `apps/<project>` or `libs/<library>`):
+
 ```bash
-cargo test --workspace                                # every project, offline
-cargo test -p <project>                               # one project
-cargo clippy --workspace --all-targets -- -D warnings
-cargo fmt --all                                       # --check only reports
-cargo llvm-cov -p <project> --open                    # one project's tests, HTML coverage report
-cargo deny check                                      # advisories, licenses, wildcards, sources
+cargo test --manifest-path <dir>/Cargo.toml                      # offline
+cargo clippy --manifest-path <dir>/Cargo.toml --all-targets -- -D warnings
+cargo fmt --manifest-path <dir>/Cargo.toml                       # --check only reports
+cargo llvm-cov --manifest-path <dir>/Cargo.toml --open           # tests, HTML coverage report
+cargo deny --manifest-path <dir>/Cargo.toml check                # advisories, licenses, wildcards, sources
 ```
 
-CI runs on pushes to `main` and on pull requests: fmt and clippy, `cargo deny` (also every Monday),
-and per project the release build and the tests with coverage, which fail below 90% and attach the
-HTML report. Dependabot opens one weekly pull request for minor and patch updates, and one for
-GitHub Actions.
+CI runs on pushes to `main` and on pull requests: `cargo deny` (also every Monday), and per project
+fmt, clippy, the release build and the tests with coverage, which fail below 90% and attach the
+HTML report. Dependabot opens weekly pull requests for minor and patch updates, and for GitHub
+Actions.
 
 ## IntelliJ IDEA
 
-With the Rust plugin (or RustRover), **File → Open** this folder (the workspace `Cargo.toml`), not
-`apps/<project>`. The **Cargo** tool window lists every project; after moving or adding one, click
-**Refresh Cargo Projects**. `.idea/` is not versioned.
+With the Rust plugin (or RustRover), **File → Open** this folder and attach each project in the
+**Cargo** tool window (**Attach Cargo Project**, selecting its `Cargo.toml`). `.idea/` is not
+versioned.
 
 - **Run configurations:** a **Cargo** configuration with this folder as working directory and a
-  command such as `run -p calendario-laboral -- --file apps/calendario-laboral/calendario.json month`
-  or `run -p pr-checker -- --config apps/pr-checker/projects.toml` (with `GITHUB_TOKEN` in its
+  command such as `run --manifest-path apps/calendario-laboral/Cargo.toml -- --file apps/calendario-laboral/calendario.json month`
+  or `run --manifest-path apps/pr-checker/Cargo.toml -- --config apps/pr-checker/projects.toml` (with `GITHUB_TOKEN` in its
   environment).
 - **Tests:** the gutter icons run a test or module; **Run with Coverage** shows coverage in the
   editor.
@@ -106,14 +106,14 @@ With the Rust plugin (or RustRover), **File → Open** this folder (the workspac
 ## Layout
 
 ```
-Cargo.toml          workspace manifest: members, shared package fields, dependency versions
 .cargo/config.toml  run aliases
-apps/<project>/     one binary package per project
-libs/<library>/     shared libraries, once two projects need the same code (escrutinio-contrato)
+apps/<project>/     one independent binary project each
+libs/<library>/     shared libraries, used by path, once two projects need the same code (escrutinio-contrato)
 compose/            Docker Compose files for local services (Kafka and PostgreSQL for escrutinio)
-docs/               workspace documents, such as the recurring reviews
+deny.toml           dependency policy, checked per project
+docs/               repository documents, such as the recurring reviews
 ```
 
-[CLAUDE.md](CLAUDE.md) holds the workspace conventions, and each project's `CLAUDE.md` its
+[CLAUDE.md](CLAUDE.md) holds the shared conventions, and each project's `CLAUDE.md` its
 architecture. [docs/recurring-tasks.md](docs/recurring-tasks.md) lists the periodic code and CI
 reviews.

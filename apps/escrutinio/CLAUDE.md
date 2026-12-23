@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Este fichero orienta a Claude Code cuando trabaja en el proyecto `escrutinio` de este workspace. Los comandos comunes, la CI y las convenciones están en el `CLAUDE.md` raíz (en inglés).
+Este fichero orienta a Claude Code cuando trabaja en el proyecto `escrutinio` de este repositorio. Los comandos comunes, la CI y las convenciones están en el `CLAUDE.md` raíz (en inglés).
 
 TUI en ratatui del escrutinio por provincia: la maqueta de 2026, con el escrutado simulado (`mock`), o, con `--servicio`, el escrutinio de 2023 que sirve `escrutinio-servicio` (`feed`). Es la tercera app del backend del escrutinio, con el simulador y el servicio.
 - `README.md` es la guía de uso.
@@ -11,13 +11,13 @@ TUI en ratatui del escrutinio por provincia: la maqueta de 2026, con el escrutad
 
 ## Comandos
 
-Desde la raíz del workspace:
+Desde la raíz del repositorio:
 
 ```bash
-cargo esc                                  # la maqueta (alias de run -p escrutinio --)
+cargo esc                                  # la maqueta (alias de run --manifest-path apps/escrutinio/Cargo.toml --)
 cargo esc-seguir                           # sigue al servicio en http://localhost:8080
-cargo test -p escrutinio                   # tests unitarios y tests/cli.rs, que ejecuta el binario
-cargo llvm-cov -p escrutinio               # cobertura de este proyecto; --open para el HTML
+cargo test --manifest-path apps/escrutinio/Cargo.toml                   # tests unitarios y tests/cli.rs, que ejecuta el binario
+cargo llvm-cov --manifest-path apps/escrutinio/Cargo.toml               # cobertura de este proyecto; --open para el HTML
 ```
 
 `tui/mod.rs` y `main.rs` no tienen tests porque usan la terminal real: la lógica no va ahí (de `tui/mod.rs` solo se prueban sus funciones puras, como `due`).

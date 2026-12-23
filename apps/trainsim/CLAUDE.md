@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Este fichero orienta a Claude Code cuando trabaja en el proyecto `trainsim` de este workspace. Los comandos comunes, la CI y las convenciones están en el `CLAUDE.md` raíz (en inglés).
+Este fichero orienta a Claude Code cuando trabaja en el proyecto `trainsim` de este repositorio. Los comandos comunes, la CI y las convenciones están en el `CLAUDE.md` raíz (en inglés).
 
 Simulador del puesto de mando de dos líneas, Madrid – Sevilla (convencional, con PZB) y Madrid – Valencia (alta velocidad, con ETCS 2), con una web servida por el propio proceso. La línea se elige con `--line`; la segunda está en la sección «g)» de la especificación (GEO-08 a GEO-10, ETC-01 a ETC-06, TRN-13, IMP-18) y sus datos, sin contrastar con Adif, en `docs/trazado-madrid-valencia.md`.
 - `README.md` es la guía de uso: opciones, el panel y la API de órdenes.
@@ -10,14 +10,14 @@ Simulador del puesto de mando de dos líneas, Madrid – Sevilla (convencional, 
 
 ## Comandos
 
-Desde la raíz del workspace:
+Desde la raíz del repositorio:
 
 ```bash
 cargo ctc --traffic --factor 10               # arranca la web en http://127.0.0.1:8080
 cargo ctc --line madrid-valencia --traffic    # la línea de alta velocidad
-cargo test -p trainsim                        # unitarios, actores con el reloj de tokio en pausa y tests/simulation.rs
-cargo test -p trainsim --test simulation      # los escenarios y las propiedades de seguridad, unos 10 s
-cargo llvm-cov -p trainsim                    # cobertura; --open para el HTML
+cargo test --manifest-path apps/trainsim/Cargo.toml                        # unitarios, actores con el reloj de tokio en pausa y tests/simulation.rs
+cargo test --manifest-path apps/trainsim/Cargo.toml --test simulation      # los escenarios y las propiedades de seguridad, unos 10 s
+cargo llvm-cov --manifest-path apps/trainsim/Cargo.toml                    # cobertura; --open para el HTML
 ```
 
 Tras tocar `view/`, `web.rs` o `web/index.html`, arranca la web y mírala: los tests comprueban el JSON, no cómo se pinta.
@@ -53,6 +53,6 @@ Reglas propias:
 
 - **tokio**: `mpsc`, `watch`, `time` y `signal`; en los tests, `start_paused` y `advance` (feature `test-util`, solo en dev) controlan el reloj, y `metrics().num_alive_tasks()` comprueba que no quedan tareas.
 - **tokio-util** (`rt`): `CancellationToken` y `TaskTracker`, para el cierre ordenado.
-- **axum 0.8**, la del workspace, sin la feature `ws`: el panel va por Server-Sent Events (`response::sse`) con un `futures_util::stream::unfold`, porque el WebSocket de axum traería tungstenite y ocho crates duplicados. **tower** (`util`) solo para `oneshot` en los tests.
+- **axum 0.8**, sin la feature `ws`: el panel va por Server-Sent Events (`response::sse`) con un `futures_util::stream::unfold`, porque el WebSocket de axum traería tungstenite y ocho crates duplicados. **tower** (`util`) solo para `oneshot` en los tests.
 - **jiff 1**: `Timestamp` y `SignedDuration` para la hora simulada; `in_tz("Europe/Madrid")` para la hora del panel.
-- **serde** y **serde_json**: el JSON del panel y de las órdenes. Los valores que se eligen de una lista (vía, tipo, aspecto, nivel, orden de radio, pendiente, intervalo y factor) son enumeraciones del dominio que se serializan con su código o su número (`rename_all`, o `into`/`try_from` con un `TryFrom` cuyo error explica el valor), así que serde rechaza lo que no existe y nadie compara cadenas. **clap**, **thiserror** y **anyhow** (solo en `main.rs`), como en el resto del workspace.
+- **serde** y **serde_json**: el JSON del panel y de las órdenes. Los valores que se eligen de una lista (vía, tipo, aspecto, nivel, orden de radio, pendiente, intervalo y factor) son enumeraciones del dominio que se serializan con su código o su número (`rename_all`, o `into`/`try_from` con un `TryFrom` cuyo error explica el valor), así que serde rechaza lo que no existe y nadie compara cadenas. **clap**, **thiserror** y **anyhow** (solo en `main.rs`), como en los demás proyectos.

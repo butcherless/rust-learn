@@ -9,7 +9,7 @@ It is a tool for a quick estimate, not legal advice.
 
 ## Quick start
 
-From the workspace root (see its [README](../../README.md#requirements) for requirements):
+From the repository root (see its [README](../../README.md#requirements) for requirements):
 
 ```bash
 cargo sev                       # interactive UI, needs a real terminal
@@ -20,8 +20,8 @@ cargo sev --print --annual-pay 40000 --dismissal 20 --from 2020-01-01 --to 2025-
 To run the compiled binary instead:
 
 ```bash
-cargo build --release -p severance-pay-calculator
-./target/release/severance-pay-calculator --print
+cargo build --release --manifest-path apps/severance-pay-calculator/Cargo.toml
+./apps/severance-pay-calculator/target/release/severance-pay-calculator --print
 ```
 
 ## Options
@@ -88,5 +88,5 @@ by side from 76 columns, and the forecast appears when the terminal is tall enou
 
 ## Development
 
-`cargo test -p severance-pay-calculator`. The workspace [README](../../README.md) has the rest of
+`cargo test --manifest-path apps/severance-pay-calculator/Cargo.toml`. The root [README](../../README.md) has the rest of
 the commands and CI, and [CLAUDE.md](CLAUDE.md) the architecture and code rules.

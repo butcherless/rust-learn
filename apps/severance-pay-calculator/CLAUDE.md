@@ -1,24 +1,24 @@
 # CLAUDE.md — severance-pay-calculator
 
-This file provides guidance to Claude Code (claude.ai/code) when working on the `severance-pay-calculator` project of this workspace.
+This file provides guidance to Claude Code (claude.ai/code) when working on the `severance-pay-calculator` project of this repository.
 
 A Rust terminal UI (ratatui) that calculates Spanish severance pay under the Estatuto de los Trabajadores. With `--print`, it prints the report to stdout instead. It started as a port of the Python script `~/projects/calc_amount.py`, but now follows the law instead (days per 365, not months, gave a slightly lower total, and there were no caps). Its structure and conventions follow `apps/pr-checker`. `README.md` covers usage: options, calculation (with the legal references), keys and exit codes.
 
 ## Commands
 
-Run from the workspace root. The shared commands, CI and conventions are in the root `CLAUDE.md`, and running it in the README.
+Run from the repository root. The shared commands, CI and conventions are in the root `CLAUDE.md`, and running it in the README.
 
 ```bash
-cargo build -p severance-pay-calculator                 # debug → target/debug/severance-pay-calculator
+cargo build --manifest-path apps/severance-pay-calculator/Cargo.toml                 # debug → apps/severance-pay-calculator/target/debug/severance-pay-calculator
 ```
 
 Test:
 
 ```bash
-cargo test -p severance-pay-calculator                  # unit tests, plus tests/cli.rs, which runs the binary
-cargo test -p severance-pay-calculator --lib domain::   # tests of one module
-cargo test -p severance-pay-calculator shows_the_reference_report_grouped   # one test
-cargo llvm-cov -p severance-pay-calculator              # coverage of this project only; --open for HTML
+cargo test --manifest-path apps/severance-pay-calculator/Cargo.toml                  # unit tests, plus tests/cli.rs, which runs the binary
+cargo test --manifest-path apps/severance-pay-calculator/Cargo.toml --lib domain::   # tests of one module
+cargo test --manifest-path apps/severance-pay-calculator/Cargo.toml shows_the_reference_report_grouped   # one test
+cargo llvm-cov --manifest-path apps/severance-pay-calculator/Cargo.toml              # coverage of this project only; --open for HTML
 ```
 
 `tui/mod.rs` and the UI branch of `main.rs` stay untested because they drive the real terminal; keep logic out of them so the 90% minimum holds. Every other file is at or near 100%.

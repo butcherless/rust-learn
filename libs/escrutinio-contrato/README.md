@@ -11,5 +11,5 @@ en los [requisitos de escrutinio](../../apps/escrutinio/docs/requisitos-escrutin
 «Backend». Un cambio aquí cambia el contrato entre las apps: actualiza las tres a la vez.
 
 ```bash
-cargo test -p escrutinio-contrato
+cargo test --manifest-path libs/escrutinio-contrato/Cargo.toml
 ```

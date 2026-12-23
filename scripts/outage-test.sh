@@ -31,7 +31,9 @@ if curl -s -o /dev/null -m 2 "localhost:$PORT"; then
   refuse "port $PORT is in use"
 fi
 
-cargo build --release --locked -p escrutinio-servicio -p escrutinio-simulador
+for app in escrutinio-servicio escrutinio-simulador; do
+  cargo build --release --locked --manifest-path "apps/$app/Cargo.toml"
+done
 
 log=$(mktemp -t outage-test.XXXXXX)
 service=""
@@ -70,10 +72,10 @@ summary() {
 }
 
 dc up -d --wait
-target/release/escrutinio-servicio --puerto "$PORT" >"$log" 2>&1 &
+apps/escrutinio-servicio/target/release/escrutinio-servicio --puerto "$PORT" >"$log" 2>&1 &
 service=$!
 curl -s -o /dev/null --retry 10 --retry-connrefused --retry-delay 1 "localhost:$PORT/snapshots"
-target/release/escrutinio-simulador --datos "$DATA" --duracion 1m >/dev/null &
+apps/escrutinio-simulador/target/release/escrutinio-simulador --datos "$DATA" --duracion 1m >/dev/null &
 simulator=$!
 
 sleep 10

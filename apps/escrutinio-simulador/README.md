@@ -26,7 +26,7 @@ unzip 02202307_MESA.zip -d apps/escrutinio-simulador/datos
 
 `compose/escrutinio.yaml` levanta un Kafka 4.1.0 de un solo nodo en `localhost:9092` y crea los dos
 topics: `escrutinio.mesas` (6 particiones) y su dead letter, `escrutinio.mesas.dlq` (1). Hace falta
-Docker en marcha. Desde la raíz del workspace:
+Docker en marcha. Desde la raíz del repositorio:
 
 ```bash
 docker compose -f compose/escrutinio.yaml up -d      # arranca Kafka y crea los topics (unos 10 s)

@@ -1,16 +1,19 @@
 [package]
 name = "escrutinio-contrato"
-version.workspace = true
-edition.workspace = true
-publish.workspace = true
+version = "0.2.0"
+edition = "2024"
+publish = false
 
 [features]
 # Derives `utoipa::ToSchema` on what `GET /snapshots` serves, for the service's OpenAPI document.
 openapi = ["dep:utoipa"]
 
 [dependencies]
-serde.workspace = true
-utoipa = { workspace = true, optional = true }
+serde = { version = "1.0.230", features = ["derive"] }
+utoipa = { version = "6.0.0", optional = true }
 
 [dev-dependencies]
-serde_json.workspace = true
+serde_json = "1.0.157"
+
+# Its own root: the project shares no manifest, lockfile or target with the others.
+[workspace]

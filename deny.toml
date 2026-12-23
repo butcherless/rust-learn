@@ -1,4 +1,4 @@
-# cargo-deny: run with `cargo deny check`. CI runs it on every push and pull request.
+# cargo-deny: run with `cargo deny --manifest-path <project>/Cargo.toml check` from the root. CI runs it on every push and pull request.
 # Options: https://embarkstudios.github.io/cargo-deny/checks/cfg.html
 
 # Security advisories from the RustSec database: vulnerable, unmaintained or yanked crates fail.
@@ -25,13 +25,12 @@ allow = [
     "Zlib",
 ]
 
-# The workspace members have `publish = false` and no license.
+# The projects have `publish = false` and no license.
 [licenses.private]
 ignore = true
 
 [bans]
-# Duplicate versions are only reported: each member picks the versions that suit it (root
-# CLAUDE.md, Layout).
+# Duplicate versions are only reported: each project picks the versions that suit it.
 multiple-versions = "warn"
 wildcards = "deny"
 
