@@ -14,8 +14,8 @@ pub struct Spread {
 
 /// El periodo del bucle de control de un tren, en tiempo simulado.
 pub const TRAIN_LOOP: Spread = Spread {
-    min: SignedDuration::from_millis(180),
-    max: SignedDuration::from_millis(220),
+    min: SignedDuration::from_millis(225),
+    max: SignedDuration::from_millis(275),
 };
 
 /// El plazo para repetir una orden de radio sin acuse, en tiempo simulado (COM-08).

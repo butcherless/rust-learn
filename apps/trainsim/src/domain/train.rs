@@ -1034,7 +1034,7 @@ mod tests {
     use jiff::Timestamp;
     use std::sync::Arc;
 
-    const DT: f64 = 0.2;
+    const DT: f64 = 0.25;
 
     /// Un tren en `head` que ya va a `speed_kmh`.
     fn train_at(kind: TrainKind, track: Track, head: Meters, speed_kmh: f64) -> Train {

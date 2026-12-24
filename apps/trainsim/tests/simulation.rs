@@ -13,7 +13,7 @@ use trainsim::domain::train::DrivingStatus;
 use trainsim::domain::train_id::TrainNumber;
 use trainsim::domain::units::kmh;
 use trainsim::domain::world::COLLISION;
-use trainsim::simulation::{Options, Simulation};
+use trainsim::simulation::{Options, STEP, Simulation};
 use trainsim::view::trips;
 
 fn start() -> Timestamp {
@@ -507,8 +507,8 @@ fn pzb_08_zs1_lets_a_train_through_a_blocked_canton_at_sight_speed() {
             canton: CantonId(blocked.0 + 3),
             kind: TrainKind::Regional,
         });
-    let (sim, max_inside) = (0..3_000).fold((sim, 0.0_f64), |(sim, max), _| {
-        let sim = sim.run(0.2);
+    let (sim, max_inside) = (0..2_400).fold((sim, 0.0_f64), |(sim, max), _| {
+        let sim = sim.run(STEP.as_secs_f64());
         let inside = sim
             .train(TrainNumber(102))
             .filter(|t| line.canton_at(Track::V2, t.head) == Some(blocked))
@@ -554,7 +554,8 @@ fn pzb_05_blocking_just_ahead_of_a_train_makes_it_overrun_and_ask_for_a_written_
     let signal = line.cantons()[ahead.0].start;
     assert!(kmh(train.v) > 150.0);
     // Espera a estar a 300 m de la señal y bloquea el cantón que protege.
-    let wait = ((signal - train.head - 300.0) / train.v / 0.2).floor() * 0.2;
+    let step = STEP.as_secs_f64();
+    let wait = ((signal - train.head - 300.0) / train.v / step).floor() * step;
     let sim = sim.run(wait);
     let sim = sim
         .operator(OperatorCommand::ToggleBlock {
@@ -740,7 +741,8 @@ fn etc_05_a_train_that_runs_past_its_authority_brakes_at_emergency_and_waits_for
         .expect("hay cantón delante");
     let signal = line.cantons()[ahead.0].start;
     // Espera a estar a 500 m de la señal y bloquea el cantón que protege: a 300 km/h no frena.
-    let wait = ((signal - train.head - 500.0) / train.v / 0.2).floor() * 0.2;
+    let step = STEP.as_secs_f64();
+    let wait = ((signal - train.head - 500.0) / train.v / step).floor() * step;
     let sim = sim
         .run(wait)
         .operator(OperatorCommand::ToggleBlock {

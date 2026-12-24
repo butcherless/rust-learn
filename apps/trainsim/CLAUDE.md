@@ -35,7 +35,7 @@ Actores con estado propio que solo se comunican por mensajes, y cuyo comportamie
   - `radio`: GSM-R con latencia, acuse con repetición, reintentos y números de secuencia.
   - `post`: el puesto de mando: órdenes del operador, llamadas de los trenes, reintentos de radio, tráfico automático y el registro.
   - `world`: la física compartida (dónde está cada tren de verdad), para la vista del maquinista y la alarma de colisión. El puesto no la usa.
-- **`simulation`**: el ejecutor determinista, que avanza todos los actores en pasos de 200 ms sin tokio. Es lo que usan los tests de propiedades (`tests/simulation.rs`).
+- **`simulation`**: el ejecutor determinista, que avanza todos los actores en pasos de 250 ms sin tokio. Es lo que usan los tests de propiedades (`tests/simulation.rs`).
 - **`runtime`**: el ejecutor de tokio, con una tarea por actor y por tren, y `clock` (la hora simulada sobre el reloj de tokio, con factor y pausa). Las clases de mensaje (IMP-04): el control va por `mpsc` sin límite, que nunca espera ni pierde; el estado, por `watch`; la instrumentación, por un `mpsc` acotado con `try_send` y TTL de 1 s. Ningún actor espera a otro (IMP-05). Toda tarea se lanza con `Actors::spawn`, nunca con `tokio::spawn`: así el cierre la detiene y la espera (IMP-15). Lo que se guarde por tren se suelta cuando el tren termina (IMP-16).
 - **`view`**: el `Panel`, todo lo que pinta la página, calculado con lo que publican los actores; `view/tables` tiene las tablas de tramos, tipos y cargas, y `view/trips`, los viajes de `GET /trains`.
 - **`web`**: axum. `GET /`, `GET /state`, `GET /events` (SSE cada 250 ms de media), `GET /trains`, `GET /trains/{number}` y `POST /orders`. `web/index.html` va incluido en el binario y solo pinta.

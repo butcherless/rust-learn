@@ -1,5 +1,5 @@
 //! El ejecutor determinista (IMP-06): los mismos actores que la demostración, con un paso fijo de
-//! 200 ms, la latencia de la radio y colas explícitas, sin tokio ni reloj real. La misma semilla
+//! 250 ms, la latencia de la radio y colas explícitas, sin tokio ni reloj real. La misma semilla
 //! da siempre la misma sesión, así que las propiedades de seguridad se comprueban de forma
 //! reproducible.
 //!
@@ -25,7 +25,7 @@ use crate::domain::train_id::TrainNumber;
 use crate::domain::world::World;
 
 /// El paso del ejecutor y el periodo del bucle de control del tren (TMP-02).
-pub const STEP: SignedDuration = SignedDuration::from_millis(200);
+pub const STEP: SignedDuration = SignedDuration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Options {

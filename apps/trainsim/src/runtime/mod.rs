@@ -45,7 +45,7 @@ use crate::domain::world::World;
 use clock::{Clock, ClockControl, TimeFactor};
 
 /// El periodo medio del bucle de control del tren, en tiempo simulado (TMP-02, IMP-03).
-pub const TRAIN_PERIOD: Duration = Duration::from_millis(200);
+pub const TRAIN_PERIOD: Duration = Duration::from_millis(250);
 /// El mayor dt de una iteración, en tiempo simulado (TMP-02).
 pub const MAX_DT: f64 = 1.0;
 /// El periodo de los temporizadores del puesto, en tiempo simulado.
@@ -218,7 +218,7 @@ impl TrainContext {
     }
 }
 
-/// El tren: itera cada 200 ms de media de tiempo simulado, con dispersión (TMP-10), hasta que
+/// El tren: itera cada 250 ms de media de tiempo simulado, con dispersión (TMP-10), hasta que
 /// llega o se retira (especificación, c).
 async fn train_actor(
     mut train: Train,
