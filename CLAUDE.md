@@ -13,7 +13,7 @@ Small proof-of-concept Rust projects in one repository. Each is independent, wit
   - `apps/escrutinio`: a TUI of the Spanish general election count by province: a 2026 mock with simulated votes, or, with `--servicio`, the 2023 count served by escrutinio-servicio. Its docs and user-facing text are in Spanish; its rules are in `docs/requisitos-escrutinio.html`.
   - `apps/escrutinio-simulador`: a command that publishes the real 2023 polling-station results to Kafka over two hours, the first app of the escrutinio backend. Spanish like escrutinio, whose requirements document it follows.
   - `apps/escrutinio-servicio`: the service that consumes those polling stations from Kafka, stores them in PostgreSQL and serves the snapshots by province over HTTP (axum) and, at `GET /`, a static web page that polls them (plain HTML and JavaScript, no build). Spanish like escrutinio.
-  - `apps/trainsim`: a railway control centre (CTC) simulator for a Madrid–Sevilla line: each train is an actor with its driver and PZB 90, the control post only knows what the axle counters, the train describer and the GSM-R radio tell it, and an axum web page paints the panel. Its docs and user-facing text are in Spanish; its rules are in `apps/trainsim/docs/especificacion-ctc.html`.
+  - `apps/trainsim`: a railway control centre (CTC) simulator for two lines, Madrid–Sevilla (PZB 90) and Madrid–Valencia (ETCS level 2): each train is an actor with its driver and its protection system, the control post only knows what the axle counters, the train describer and the GSM-R radio tell it, and an axum web page paints the panel. Its docs and user-facing text are in Spanish; its rules are in `apps/trainsim/docs/especificacion-ctc.html`.
 - `libs/<name>/`: shared libraries, without a `main`. Create one only when two projects really need the same code, keep it pure domain (no I/O), and depend on it with its path and version (a path without a version is a wildcard for `cargo deny`).
   - `libs/escrutinio-contrato`: the Kafka messages and the names of their topics, the polling-station validation, the snapshot and the 52 districts of 2023 (name, stations, census) shared by the escrutinio apps.
 - There is no `Cargo.toml` at the root. Each manifest is complete (version, edition, its own dependency versions, `[profile.*]` if needed) and ends with an empty `[workspace]`, so it is its own root. Don't add a root workspace or inherit anything between projects.
@@ -51,6 +51,8 @@ cargo deny --manifest-path <dir>/Cargo.toml check                               
 ```
 
 For all of them: `for m in apps/*/Cargo.toml libs/*/Cargo.toml; do cargo test --manifest-path "$m" || break; done`.
+
+To free disk space, `cargo clean --manifest-path <dir>/Cargo.toml` deletes that project's `target/` (`--dry-run` only reports).
 
 Binaries run with the current directory as their working directory, so relative paths (config, data files) resolve against wherever `cargo` was started. Tests that need a file use `env!("CARGO_MANIFEST_DIR")`.
 

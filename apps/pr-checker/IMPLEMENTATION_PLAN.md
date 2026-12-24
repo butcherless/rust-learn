@@ -102,8 +102,8 @@ User-facing limitations are in the README. These only affect unusual input:
 
 ## Definition of done
 
-- [x] `cargo build -p pr-checker` and `--release` succeed with no warnings.
-- [x] `cargo test -p pr-checker` passes offline without a token.
+- [x] `cargo build --manifest-path apps/pr-checker/Cargo.toml` and `--release` succeed with no warnings.
+- [x] `cargo test --manifest-path apps/pr-checker/Cargo.toml` passes offline without a token.
 - [x] clippy with `-D warnings` and `cargo fmt --check` are clean.
 - [x] Line coverage is at least 90%, enforced in CI.
 - [x] Without a token, it exits 2 with a clear message.

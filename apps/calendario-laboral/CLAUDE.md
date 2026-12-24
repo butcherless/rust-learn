@@ -13,7 +13,7 @@ Aplicación de consola en Rust, `calendario`, que gestiona el `Calendar` laboral
 
 ## Comandos
 
-Desde la raíz del repositorio. El paquete es `calendario-laboral` (para `-p`) y el binario, `calendario`. El README tiene un ejemplo de cada comando, y la §5 de los requisitos, su sintaxis y su RF.
+Desde la raíz del repositorio. El paquete es `calendario-laboral` y el binario, `calendario`. El README tiene un ejemplo de cada comando, y la §5 de los requisitos, su sintaxis y su RF.
 
 ```bash
 cargo build --manifest-path apps/calendario-laboral/Cargo.toml                  # → apps/calendario-laboral/target/debug/calendario

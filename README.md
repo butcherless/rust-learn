@@ -2,8 +2,9 @@
 
 > Learn and have fun learning a new language to solve problems in a different way
 
-Small proof-of-concept Rust projects in one repository. Each is independent, with its own `main`,
-tests, README, `Cargo.toml`, `Cargo.lock` and `target/`; they share the toolchain and CI.
+Small proof-of-concept Rust projects in one repository. Each is independent, with its own
+tests, README, `Cargo.toml`, `Cargo.lock` and `target/`; they share the toolchain, the dependency
+policy (`deny.toml`) and CI. There is no Cargo workspace.
 
 ## Projects
 
@@ -15,7 +16,7 @@ tests, README, `Cargo.toml`, `Cargo.lock` and `target/`; they share the toolchai
 | [escrutinio](apps/escrutinio) | The Spanish general election count by province in a terminal UI: a 2026 mock, or the 2023 count served by escrutinio-servicio | `cargo esc`, `cargo esc-seguir` |
 | [escrutinio-simulador](apps/escrutinio-simulador) | Replays the 2023 election count polling station by polling station, publishing each one to Kafka | `cargo esc-sim` |
 | [escrutinio-servicio](apps/escrutinio-servicio) | Consumes those polling stations, stores them in PostgreSQL and serves the totals by province over HTTP | `cargo esc-srv` |
-| [trainsim](apps/trainsim) | A railway control centre simulator for a Madrid – Sevilla line, with axle counters, Ks signals, PZB 90 and GSM-R radio, in a web page | `cargo ctc` |
+| [trainsim](apps/trainsim) | A railway control centre simulator for two lines, Madrid – Sevilla (PZB 90) and Madrid – Valencia (ETCS level 2), with axle counters, Ks signals and GSM-R radio, in a web page | `cargo ctc` |
 
 Each project's README explains its usage.
 
@@ -56,7 +57,9 @@ they ignore `rust-toolchain.toml`.
 
 ## Build and run
 
-Run every command from this folder, naming the project (`<project>` is a folder under `apps/`).
+Run every command from this folder, naming the project (`<project>` is a folder under `apps/`). There
+is no `Cargo.toml` here, so a plain `cargo build` or `cargo test` fails, and `-p` doesn't choose a
+project.
 
 ```bash
 cargo build --manifest-path apps/<project>/Cargo.toml             # debug → apps/<project>/target/debug/
@@ -82,6 +85,41 @@ cargo fmt --manifest-path <dir>/Cargo.toml                       # --check only 
 cargo llvm-cov --manifest-path <dir>/Cargo.toml --open           # tests, HTML coverage report
 cargo deny --manifest-path <dir>/Cargo.toml check                # advisories, licenses, wildcards, sources
 ```
+
+All of them, stopping at the first failure (the same loop works for the other commands):
+
+```bash
+for m in apps/*/Cargo.toml libs/*/Cargo.toml; do cargo test --manifest-path "$m" || break; done
+```
+
+### Dependencies
+
+Each project has its own versions and `Cargo.lock`, so they are updated one at a time:
+
+```bash
+./scripts/check-updates.sh                           # what is pending in every project; changes nothing
+cargo update --manifest-path <dir>/Cargo.toml        # minor and patch updates of one project
+cargo tree --manifest-path <dir>/Cargo.toml -d       # crates it has in more than one version
+```
+
+A change to `libs/escrutinio-contrato` has to be tested in the three escrutinio apps too.
+
+### Freeing disk space
+
+Each project compiles its dependencies into its own `target/`, which can pass 1 GB. It is not
+versioned and can be deleted at any time: the next build only takes longer.
+
+```bash
+du -sh apps/*/target libs/*/target                             # what each one takes
+cargo clean --manifest-path <dir>/Cargo.toml --dry-run         # what would be deleted
+cargo clean --manifest-path <dir>/Cargo.toml                   # one project: debug, release and coverage
+for m in apps/*/Cargo.toml libs/*/Cargo.toml; do cargo clean --manifest-path "$m"; done   # all of them
+```
+
+A `target/` in this folder is left over from when the repository was a Cargo workspace. Nothing uses
+it now, so delete it by hand.
+
+### CI
 
 CI runs on pushes to `main` and on pull requests: `cargo deny` (also every Monday), and per project
 fmt, clippy, the release build and the tests with coverage, which fail below 90% and attach the
@@ -112,6 +150,7 @@ libs/<library>/     shared libraries, used by path, once two projects need the s
 compose/            Docker Compose files for local services (Kafka and PostgreSQL for escrutinio)
 deny.toml           dependency policy, checked per project
 docs/               repository documents, such as the recurring reviews
+scripts/            maintenance scripts, such as the pending dependency updates
 ```
 
 [CLAUDE.md](CLAUDE.md) holds the shared conventions, and each project's `CLAUDE.md` its
