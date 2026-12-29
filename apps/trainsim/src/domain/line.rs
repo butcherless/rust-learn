@@ -111,6 +111,8 @@ pub struct Station {
     pub code: &'static str,
     pub name: &'static str,
     pub pk: Meters,
+    /// Sobre el nivel del mar; `None` si no hay fuente (GEO-12). Solo se muestra.
+    pub altitude: Option<Meters>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -224,26 +226,27 @@ pub struct Line {
     sections: Vec<Section>,
 }
 
-/// Las 18 estaciones de la línea Madrid – Sevilla, con códigos propios del simulador.
-const MADRID_SEVILLA: [(&str, &str, Meters); 18] = [
-    ("MPA", "Madrid-Puerta de Atocha", 0.0),
-    ("ARJ", "Aranjuez", 48_700.0),
-    ("VCA", "Villacañas", 120_000.0),
-    ("ASJ", "Alcázar de San Juan", 148_100.0),
-    ("MZN", "Manzanares", 197_300.0),
-    ("VDP", "Valdepeñas", 224_900.0),
-    ("LBZ", "Linares-Baeza", 314_700.0),
-    ("ESP", "Espeluy", 340_900.0),
-    ("AND", "Andújar", 362_800.0),
-    ("VDR", "Villa del Río", 387_400.0),
-    ("MTR", "Montoro", 397_600.0),
-    ("COR", "Córdoba", 442_000.0),
-    ("PSD", "Posadas", 472_500.0),
-    ("PDR", "Palma del Río", 492_800.0),
-    ("LDR", "Lora del Río", 515_900.0),
-    ("BRN", "Brenes", 550_100.0),
-    ("LRC", "La Rinconada", 559_900.0),
-    ("SSJ", "Sevilla-Santa Justa", 571_100.0),
+/// Las 18 estaciones de la línea Madrid – Sevilla, con códigos propios del simulador, su PK y su
+/// altitud (GEO-12). De dónde sale cada altitud está en `docs/trazado-madrid-sevilla.md`.
+const MADRID_SEVILLA: [(&str, &str, Meters, Meters); 18] = [
+    ("MPA", "Madrid-Puerta de Atocha", 0.0, 627.0),
+    ("ARJ", "Aranjuez", 48_700.0, 493.63),
+    ("VCA", "Villacañas", 120_000.0, 672.28),
+    ("ASJ", "Alcázar de San Juan", 148_100.0, 648.78),
+    ("MZN", "Manzanares", 197_300.0, 656.56),
+    ("VDP", "Valdepeñas", 224_900.0, 698.45),
+    ("LBZ", "Linares-Baeza", 314_700.0, 281.02),
+    ("ESP", "Espeluy", 340_900.0, 248.53),
+    ("AND", "Andújar", 362_800.0, 199.0),
+    ("VDR", "Villa del Río", 387_400.0, 166.73),
+    ("MTR", "Montoro", 397_600.0, 199.0),
+    ("COR", "Córdoba", 442_000.0, 125.0),
+    ("PSD", "Posadas", 472_500.0, 90.0),
+    ("PDR", "Palma del Río", 492_800.0, 63.0),
+    ("LDR", "Lora del Río", 515_900.0, 41.0),
+    ("BRN", "Brenes", 550_100.0, 22.0),
+    ("LRC", "La Rinconada", 559_900.0, 14.35),
+    ("SSJ", "Sevilla-Santa Justa", 571_100.0, 9.0),
 ];
 
 /// La velocidad máxima de la línea Madrid – Valencia (ETC-02).
@@ -405,7 +408,12 @@ impl Line {
             "Madrid – Sevilla",
             MADRID_SEVILLA
                 .iter()
-                .map(|&(code, name, pk)| Station { code, name, pk })
+                .map(|&(code, name, pk, altitude)| Station {
+                    code,
+                    name,
+                    pk,
+                    altitude: Some(altitude),
+                })
                 .collect(),
         )
     }
@@ -433,7 +441,12 @@ impl Line {
             "Madrid – Valencia",
             MADRID_VALENCIA
                 .iter()
-                .map(|&(code, name, pk)| Station { code, name, pk })
+                .map(|&(code, name, pk)| Station {
+                    code,
+                    name,
+                    pk,
+                    altitude: None,
+                })
                 .collect(),
             CantonRule::Braking(ETCS_BRAKING_CANTON),
         )
@@ -779,7 +792,21 @@ mod tests {
             code,
             name: code,
             pk,
+            altitude: None,
         }
+    }
+
+    #[test]
+    fn geo_12_only_madrid_sevilla_has_altitudes() {
+        let altitudes = |line: &Line| -> Vec<Option<Meters>> {
+            line.stations().iter().map(|s| s.altitude).collect()
+        };
+        let sevilla = altitudes(&line());
+        assert!(sevilla.iter().all(Option::is_some), "{sevilla:?}");
+        assert_eq!(sevilla.first(), Some(&Some(627.0)));
+        assert_eq!(sevilla.last(), Some(&Some(9.0)));
+        let valencia = altitudes(&Line::madrid_valencia().expect("línea válida"));
+        assert!(valencia.iter().all(Option::is_none), "{valencia:?}");
     }
 
     #[test]

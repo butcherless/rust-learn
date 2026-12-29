@@ -75,7 +75,7 @@ clap sale con 2.
   escenario para ver cómo aceleran y frenan los trenes, no un dato de la línea; el tramo se dibuja
   con los carriles en ámbar), y el tráfico automático y su intervalo.
 - **Cuadro de vías**: un dibujo por tramo, Madrid arriba, con el código y el PK de cada estación a
-  los lados. Tiene cuatro carriles: la vía 2 (←, sentido Madrid) sobre la vía 1 (→, sentido
+  los lados y, en Madrid – Sevilla, su altitud (informativa: no influye en los trenes). Tiene cuatro carriles: la vía 2 (←, sentido Madrid) sobre la vía 1 (→, sentido
   Sevilla), y por fuera sus apartaderos.
   - Cada **tren** va dentro de su carril, con su velocidad en km/h dentro y detrás su nombre
     (delante si detrás no cabe). La forma dice la familia y el color, el tipo. Los **viajeros** son

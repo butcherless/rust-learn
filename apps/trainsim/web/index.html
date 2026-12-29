@@ -451,10 +451,13 @@ function slopeTag(row, total) {
   return `<text class="slope" x="${total / 2}" y="9">Rampa de ${Math.abs(row.slope)} ‰: sube la vía ${up}, baja la ${down}</text>`;
 }
 
+// El código, el PK y, si la línea la tiene, la altitud (especificación, GEO-12).
 function station(s, x) {
   const top = LANES[2].top;
-  return `<g class="station">${title(s.name)}<rect x="${x}" y="${top}" width="50" height="${2 * BOARD.lane}" rx="3"/>
-    <text x="${x + 25}" y="${top + 23}">${esc(s.code)}</text><text class="pk" x="${x + 25}" y="${top + 39}">${esc(s.pk)}</text></g>`;
+  const [code, pk] = s.altitude ? [17, 31] : [23, 39];
+  const altitude = s.altitude ? `<text class="pk" x="${x + 25}" y="${top + 45}">${esc(s.altitude)}</text>` : "";
+  return `<g class="station">${title(s.altitude ? `${s.name} · PK ${s.pk} · altitud ${s.altitude}` : s.name)}<rect x="${x}" y="${top}" width="50" height="${2 * BOARD.lane}" rx="3"/>
+    <text x="${x + 25}" y="${top + code}">${esc(s.code)}</text><text class="pk" x="${x + 25}" y="${top + pk}">${esc(s.pk)}</text>${altitude}</g>`;
 }
 
 function paintRows(p) {

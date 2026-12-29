@@ -2,7 +2,7 @@
 
 Este fichero orienta a Claude Code cuando trabaja en el proyecto `trainsim` de este repositorio. Los comandos comunes, la CI y las convenciones están en el `CLAUDE.md` raíz (en inglés).
 
-Simulador del puesto de mando de dos líneas, Madrid – Sevilla (convencional, con PZB) y Madrid – Valencia (alta velocidad, con ETCS 2), con una web servida por el propio proceso. La línea se elige con `--line`; la segunda está en la sección «g)» de la especificación (GEO-08 a GEO-10, ETC-01 a ETC-06, TRN-13, IMP-18) y sus datos, sin contrastar con Adif, en `docs/trazado-madrid-valencia.md`.
+Simulador del puesto de mando de dos líneas, Madrid – Sevilla (convencional, con PZB) y Madrid – Valencia (alta velocidad, con ETCS 2), con una web servida por el propio proceso. La línea se elige con `--line`; la segunda está en la sección «g)» de la especificación (GEO-08 a GEO-10, ETC-01 a ETC-06, TRN-13, IMP-18) y sus datos, sin contrastar con Adif, en `docs/trazado-madrid-valencia.md`. Las altitudes de las estaciones de Madrid – Sevilla (GEO-12, solo se muestran) y sus fuentes están en `docs/trazado-madrid-sevilla.md`.
 - `README.md` es la guía de uso: opciones, el panel y la API de órdenes.
 - La fuente de verdad es `docs/especificacion-ctc.html`. Cada regla tiene un identificador (GEO-, BLQ-, SEN-, PZB-, TRN-, TMP-, COM-, IMP-…) y cada parámetro su fuente. Cada cambio de comportamiento o de valor se anota allí primero; lo que no tiene fuente pública se dice explícitamente como decisión del simulador. La sección «f) Versión 4» tiene los canales de comunicación (COM-) y la implementación (IMP-).
 

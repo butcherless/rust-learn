@@ -76,6 +76,8 @@ pub struct StationRef {
     pub code: &'static str,
     pub name: &'static str,
     pub pk: String,
+    /// En metros enteros, con su unidad; `None` si la línea no la tiene (GEO-12).
+    pub altitude: Option<String>,
 }
 
 /// Una fila del cuadro: un tramo.
@@ -303,6 +305,7 @@ fn station_ref(s: &Station) -> StationRef {
         code: s.code,
         name: s.name,
         pk: format_km(s.pk),
+        altitude: s.altitude.map(|m| format!("{m:.0} m")),
     }
 }
 
@@ -1000,6 +1003,23 @@ mod tests {
             TimeFactor::One,
             false,
         )
+    }
+
+    #[test]
+    fn geo_12_the_panel_shows_the_altitude_only_where_the_line_has_it() {
+        let valencia = Arc::new(Line::madrid_valencia().expect("línea válida"));
+        [
+            (shared_line(), Some("627 m"), Some("494 m")),
+            (valencia, None, None),
+        ]
+        .into_iter()
+        .for_each(|(line, from, to)| {
+            let sim = Simulation::new(Arc::clone(&line), start(), Options::default());
+            let p = view(&sim, &line);
+            let row = &p.rows[0];
+            assert_eq!(row.from.altitude.as_deref(), from, "{}", line.name);
+            assert_eq!(row.to.altitude.as_deref(), to, "{}", line.name);
+        });
     }
 
     #[test]
