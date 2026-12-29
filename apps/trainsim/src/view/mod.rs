@@ -90,7 +90,8 @@ pub struct Row {
     pub end: f64,
     /// Su rampa de escenario, en ‰ (ETC-07): positiva si sube la vía 1; 0 si es llano.
     pub slope: Slope,
-    /// Las rampas del perfil de la línea en el tramo (GEO-13); ninguna si es llana.
+    /// Las rampas del tramo, sin huecos: las del perfil (GEO-13) con la de escenario (ETC-07).
+    /// Sin perfil, una sola.
     pub ramps: Vec<RampRef>,
     pub groups: Vec<Group>,
 }
@@ -100,9 +101,8 @@ pub struct Row {
 pub struct RampRef {
     pub start: f64,
     pub end: f64,
-    /// Las altitudes de sus extremos, en m, para dibujar la silueta del tramo (IMP-19).
-    pub from: f64,
-    pub to: f64,
+    /// Si sube, baja o es llana para cada vía, en su sentido de la marcha (IMP-19).
+    pub climb: [Option<Climb>; 2],
     /// Lo que se lee al pasar por encima: `↘ 5,2 ‰`, que baja hacia los PK mayores, con sus PK y
     /// sus altitudes.
     pub detail: String,
@@ -341,8 +341,9 @@ fn clock_texts(now: Timestamp) -> (String, String) {
     (utc, madrid)
 }
 
-fn ramp_ref(ramp: &Ramp) -> RampRef {
-    let per_mille = ramp.per_mille();
+/// Una rampa del cuadro: la del perfil, si la línea lo tiene, más la de escenario del tramo.
+fn ramp_ref((start, end): (f64, f64), profile: Option<&Ramp>, scenario: Slope) -> RampRef {
+    let per_mille = profile.map_or(0.0, Ramp::per_mille) + f64::from(scenario.per_mille());
     let tenths = format!("{:.1}", per_mille.abs()).replace('.', ",");
     let arrow = if tenths == "0,0" {
         "→"
@@ -351,20 +352,30 @@ fn ramp_ref(ramp: &Ramp) -> RampRef {
     } else {
         "↘"
     };
-    let text = format!("{arrow} {tenths} ‰");
+    let altitudes = profile.map_or_else(String::new, |r| {
+        format!(" · de {:.0} a {:.0} m", r.from, r.to)
+    });
     RampRef {
-        start: ramp.start,
-        end: ramp.end,
-        from: ramp.from,
-        to: ramp.to,
+        start,
+        end,
+        climb: Track::ALL.map(|track| Climb::of(per_mille / 1000.0 * track.direction())),
         detail: format!(
-            "{text} · PK {} a {} · de {:.0} a {:.0} m",
-            format_km(ramp.start),
-            format_km(ramp.end),
-            ramp.from,
-            ramp.to
+            "{arrow} {tenths} ‰ · PK {} a {}{altitudes}",
+            format_km(start),
+            format_km(end)
         ),
     }
+}
+
+/// Las rampas del tramo entre dos PK, de menor a mayor.
+fn ramps(line: &Line, (start, end): (f64, f64), scenario: Slope) -> Vec<RampRef> {
+    if line.profile().is_flat() {
+        return vec![ramp_ref((start, end), None, scenario)];
+    }
+    line.profile()
+        .between(start, end)
+        .map(|r| ramp_ref((r.start, r.end), Some(r), scenario))
+        .collect()
 }
 
 fn station_ref(s: &Station) -> StationRef {
@@ -792,7 +803,7 @@ fn rows(line: &Line, ctc: &CtcState, labels: &BTreeMap<u32, String>) -> Vec<Row>
                 start,
                 end,
                 slope: ctc.slopes.get(section.from),
-                ramps: line.profile().between(start, end).map(ramp_ref).collect(),
+                ramps: ramps(line, (start, end), ctc.slopes.get(section.from)),
                 groups: section
                     .groups
                     .iter()
@@ -1084,18 +1095,16 @@ mod tests {
         let line = shared_line();
         let sim = Simulation::new(Arc::clone(&line), start(), Options::default());
         let p = view(&sim, &line);
-        let ends = |row: usize| -> Vec<(f64, f64)> {
-            p.rows[row].ramps.iter().map(|r| (r.from, r.to)).collect()
+        let (up, down) = (Some(Climb::Up), Some(Climb::Down));
+        let climbs = |row: usize| -> Vec<[Option<Climb>; 2]> {
+            p.rows[row].ramps.iter().map(|r| r.climb).collect()
         };
         assert_eq!(
-            ends(0),
-            [
-                (627.0, 575.0),
-                (575.0, 556.0),
-                (556.0, 496.0),
-                (496.0, 493.63)
-            ]
+            climbs(0),
+            [[down, up], [down, up], [down, up], [None, None]],
+            "cada vía, en su sentido"
         );
+        assert_eq!(climbs(9), [[up, down]]);
         assert!(
             p.rows[9].ramps[0].detail.starts_with("↗ 3,2 ‰ · "),
             "{}",
@@ -1106,13 +1115,31 @@ mod tests {
             "↘ 5,2 ‰ · PK 0,0 a 10,0 · de 627 a 575 m"
         );
         assert_eq!(p.settings.grades[0].value, Grade::TwoAndHalf);
-        let flat = ramp_ref(&Ramp {
-            start: 0.0,
-            end: 1_000.0,
-            from: 5.0,
-            to: 5.0,
-        });
-        assert!(flat.detail.starts_with("→ 0,0 ‰ · "), "{}", flat.detail);
+
+        // Sin perfil, una rampa por tramo: llana o la de escenario.
+        let line = Arc::new(Line::madrid_valencia().expect("línea válida"));
+        let sim = Simulation::new(Arc::clone(&line), start(), Options::default()).operator(
+            OperatorCommand::SetSlope {
+                section: 1,
+                slope: Slope::try_from(-25).expect("una rampa que se puede elegir"),
+            },
+        );
+        let p = view(&sim, &line);
+        let ramp = |row: usize| {
+            (
+                p.rows[row].ramps[0].climb,
+                p.rows[row].ramps[0].detail.clone(),
+            )
+        };
+        assert_eq!(
+            ramp(0),
+            ([None, None], String::from("→ 0,0 ‰ · PK 0,0 a 27,4"))
+        );
+        assert_eq!(
+            ramp(1),
+            ([down, up], String::from("↘ 25,0 ‰ · PK 27,4 a 77,3"))
+        );
+        assert!(p.rows.iter().all(|r| r.ramps.len() == 1));
     }
 
     #[test]

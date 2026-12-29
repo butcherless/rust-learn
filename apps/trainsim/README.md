@@ -75,9 +75,10 @@ clap sale con 2.
   escenario para ver cómo aceleran y frenan los trenes, no un dato de la línea; el tramo se dibuja
   con los carriles en ámbar), y el tráfico automático y su intervalo.
 - **Cuadro de vías**: un dibujo por tramo, Madrid arriba, con el código y el PK de cada estación a
-  los lados y, en Madrid – Sevilla, su altitud. Encima lleva la **silueta** del terreno, que vale
-  para las dos vías; al pasar por ella se leen la pendiente y las altitudes de cada rampa. El perfil
-  es inventado, pero influye en cómo aceleran y frenan los trenes. Tiene cuatro carriles: la vía 2
+  los lados y, en Madrid – Sevilla, su altitud. Los **puntos** por
+  fuera de cada vía dicen si sus trenes suben (rojo), bajan (verde) o van en llano (gris); al pasar
+  por ellos se lee la pendiente. El perfil de Madrid – Sevilla es inventado, pero influye en cómo
+  aceleran y frenan los trenes. Tiene cuatro carriles: la vía 2
   (←, sentido Madrid) sobre la vía 1 (→, sentido Sevilla), y por fuera sus apartaderos.
   - Cada **tren** va dentro de su carril, con su velocidad en km/h dentro y detrás su nombre
     (delante si detrás no cabe), con ▲ si está subiendo o ▼ si está bajando. La forma dice la familia y el color, el tipo. Los **viajeros** son

@@ -69,8 +69,9 @@
   .pat .glass { fill: var(--bg); fill-opacity: .6; }
   .pat .mark { fill: none; stroke: var(--bg); stroke-opacity: .6; stroke-width: 1; }
   .board .train.stale { opacity: .4; }
-  .board .relief polygon { fill: var(--muted); fill-opacity: .22; }
-  .board .relief polyline { fill: none; stroke: var(--muted); stroke-width: 1.2; }
+  /* Suaves, para no confundirse con el rojo de lo ocupado ni el verde de Ks 1 (IMP-19). */
+  .board .ramp path { fill: none; stroke: var(--r); stroke-width: 2.4; stroke-linecap: round; stroke-dasharray: 0 5; }
+  .board .ramp.level { --r: #77808f; } .board .ramp.up { --r: #e58a8a; } .board .ramp.down { --r: #7fcf95; }
   .board .station rect { fill: #222b38; stroke: var(--muted); }
   .board .station text { text-anchor: middle; font-size: 13px; font-weight: 700; }
   .board .station .pk { fill: var(--muted); font-size: 10px; font-weight: 400; }
@@ -264,9 +265,7 @@ function paintHeader(p) {
 
 // Las medidas del cuadro, en píxeles. `left` deja sitio junto a la estación para la cola de un
 // tren que sale; con menos de `minWidth` la velocidad no cabría en la flecha (IMP-17).
-const BOARD = { left: 78, height: 96, lane: 26, minWidth: 1130, nose: 12, loco: 10, cut: 2, slope: 8, half: 6, ramps: 34 };
-// La silueta del perfil: su base, su altura y los metros que ocupan toda la altura como mínimo.
-const RELIEF = { base: -3, height: 22, metres: 60 };
+const BOARD = { left: 78, height: 96, lane: 26, minWidth: 1130, nose: 12, loco: 10, cut: 2, slope: 8, half: 6, dots: 3 };
 // Cada carril: sentido de la marcha, borde superior, su borde exterior (el de la derecha de la
 // marcha) y la altura de sus señales, sus trenes, su apartadero y el borde de este.
 const LANES = {
@@ -446,7 +445,7 @@ function groupName(g, box) {
   // Deja libre el apartadero y la etiqueta del tren que haya en él.
   const free = s ? at(box, s.start) - s.exit * box.scale - 104 : Infinity;
   const x = Math.min(box.x + 2, free - 6.5 * g.name.length);
-  const y = LANES[2].top - 4;
+  const y = LANES[2].top - 5;
   return `<g>${title(`${g.name} · ${g.cantons} cantones · ${g.length} km`)}${rect("hit", x, y - 9, 6.5 * g.name.length, 12)}<text class="name" x="${x}" y="${y}">${esc(g.name)}</text></g>`;
 }
 
@@ -454,21 +453,18 @@ function groupName(g, box) {
 function slopeTag(row, total) {
   if (!row.slope) return "";
   const [up, down] = row.slope > 0 ? [1, 2] : [2, 1];
-  return `<text class="slope" x="${total / 2}" y="9">Rampa de ${Math.abs(row.slope)} ‰: sube la vía ${up}, baja la ${down}</text>`;
+  return `<text class="slope" x="${total / 2}" y="8">Rampa de ${Math.abs(row.slope)} ‰: sube la vía ${up}, baja la ${down}</text>`;
 }
 
-// La silueta del perfil del tramo (especificación, GEO-13, IMP-19), en una franja propia por encima
-// del dibujo. Cada fila tiene su escala de altura, con un mínimo para que lo casi llano lo parezca.
+// Una línea de puntos por fuera del borde derecho de cada vía, en el sentido de la marcha, con el
+// color de lo que hace la vía para sus trenes: subir, bajar o ir llana (especificación, IMP-19).
 function ramps(row, width) {
-  if (!row.ramps.length) return "";
   const x = (pk) => BOARD.left + width * (pk - row.start) / (row.end - row.start);
-  const heights = row.ramps.flatMap((r) => [r.from, r.to]);
-  const low = Math.min(...heights);
-  const span = Math.max(Math.max(...heights) - low, RELIEF.metres);
-  const y = (m) => RELIEF.base - RELIEF.height * (m - low) / span;
-  const points = [row.ramps[0], ...row.ramps].map((r, k) => k ? `${x(r.end)},${y(r.to)}` : `${x(r.start)},${y(r.from)}`).join(" ");
-  const areas = row.ramps.map((r) => `<g>${title(r.detail)}${rect("hit", x(r.start), -BOARD.ramps, x(r.end) - x(r.start), BOARD.ramps)}</g>`).join("");
-  return `<g class="relief"><polygon points="${x(row.start)},${RELIEF.base} ${points} ${x(row.end)},${RELIEF.base}"/><polyline points="${points}"/></g>${areas}`;
+  return [1, 2].map((n) => {
+    const y = LANES[n].outer + LANES[n].dir * BOARD.dots;
+    return row.ramps.map((r) =>
+      `<g class="ramp ${r.climb[n - 1] ?? "level"}">${title(r.detail)}${rect("hit", x(r.start), y - 2, x(r.end) - x(r.start), 4)}<path d="M${x(r.start) + 2} ${y}H${x(r.end) - 2}"/></g>`).join("");
+  }).join("");
 }
 
 // El código, el PK y, si la línea la tiene, la altitud (especificación, GEO-12).
@@ -496,8 +492,7 @@ function paintRows(p) {
     const running = p.trains.filter((t) => t.sim);
     const trains = running.filter((t) => t.sim.row === r).map((t) => train(t, p.rows, boxes, width)).join("")
       + running.filter((t) => t.sim.row === r + LANES[t.track].dir).map((t) => leftBehind(t, p.rows, width)).join("");
-    const top = row.ramps.length ? BOARD.ramps : 0;
-    return `<svg class="${row.slope ? "sloped" : ""}" width="${total}" height="${BOARD.height + top}" viewBox="0 ${-top} ${total} ${BOARD.height + top}">${groups}${station(row.from, 4)}${station(row.to, total - 54)}${slopeTag(row, total)}${ramps(row, width)}${trains}</svg>`;
+    return `<svg class="${row.slope ? "sloped" : ""}" width="${total}" height="${BOARD.height}">${groups}${station(row.from, 4)}${station(row.to, total - 54)}${ramps(row, width)}${slopeTag(row, total)}${trains}</svg>`;
   }).join("");
 }
 
