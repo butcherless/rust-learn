@@ -1,4 +1,4 @@
-# Altitudes de las estaciones de Madrid – Sevilla
+# Altitudes y perfil de pendientes de Madrid – Sevilla
 
 De dónde sale la altitud de cada estación de la tabla `MADRID_SEVILLA` de `src/domain/line.rs` (regla GEO-12). La línea es la convencional, por Alcázar de San Juan y Linares-Baeza, no la de alta velocidad. Consultado el 29-12-2026; **sin contrastar con Adif**.
 
@@ -35,4 +35,64 @@ De dónde sale la altitud de cada estación de la tabla `MADRID_SEVILLA` de `src
 - **Santa Justa**: los modelos dan 18 y 22 m, pero se mantienen los 9 m de su ficha por el mismo motivo que hace dudosa la de Atocha.
 - **Villacañas y Linares-Baeza**: la ficha y los modelos difieren entre 6 y 9 m; se mantiene la ficha.
 - **Altitud de la población**: no se usa, porque se mide en otro punto (Madrid 657 m, Córdoba 111 m, Brenes 18 m, según Wikipedia).
-- **Pendientes**: son medias entre estaciones y ocultan las rampas reales, como las de Despeñaperros entre Valdepeñas y Linares-Baeza. El simulador no las usa.
+- **Pendientes de la tabla**: son medias entre estaciones y ocultan las rampas reales, como las de Despeñaperros entre Valdepeñas y Linares-Baeza.
+
+## Perfil de pendientes (inventado)
+
+**No es el perfil real**: las altitudes de las estaciones son las de arriba, pero los puntos intermedios se inventaron una vez, con un sorteo que cumple el criterio de GEO-13, y quedaron fijos en `MADRID_SEVILLA_PROFILE` (`src/domain/line.rs`). Los trenes aceleran y frenan con él (TRN-14).
+
+Son 51 rampas y la más fuerte es de 7,2 ‰, con un límite de 7,5. La pendiente es la de la vía 1 (hacia Sevilla): positiva si sube; en la vía 2 cambia de signo.
+
+| Tramo | Rampa | Desde PK (km) | Hasta PK (km) | Longitud (km) | Altitud inicial (m) | Altitud final (m) | Pendiente (‰) |
+|:--|--:|--:|--:|--:|--:|--:|--:|
+| MPA – ARJ | 1 | 0,0 | 10,0 | 10,0 | 627 | 575 | −5,2 |
+| MPA – ARJ | 2 | 10,0 | 17,5 | 7,5 | 575 | 556 | −2,5 |
+| MPA – ARJ | 3 | 17,5 | 32,5 | 15,0 | 556 | 496 | −4,0 |
+| MPA – ARJ | 4 | 32,5 | 48,7 | 16,2 | 496 | 493,63 | −0,1 |
+| ARJ – VCA | 1 | 48,7 | 63,7 | 15,0 | 493,63 | 562 | +4,6 |
+| ARJ – VCA | 2 | 63,7 | 73,7 | 10,0 | 562 | 560 | −0,2 |
+| ARJ – VCA | 3 | 73,7 | 86,2 | 12,5 | 560 | 606 | +3,7 |
+| ARJ – VCA | 4 | 86,2 | 98,7 | 12,5 | 606 | 601 | −0,4 |
+| ARJ – VCA | 5 | 98,7 | 113,7 | 15,0 | 601 | 673 | +4,8 |
+| ARJ – VCA | 6 | 113,7 | 120,0 | 6,3 | 673 | 672,28 | −0,1 |
+| VCA – ASJ | 1 | 120,0 | 127,5 | 7,5 | 672,28 | 683 | +1,4 |
+| VCA – ASJ | 2 | 127,5 | 137,5 | 10,0 | 683 | 645 | −3,8 |
+| VCA – ASJ | 3 | 137,5 | 148,1 | 10,6 | 645 | 648,78 | +0,4 |
+| ASJ – MZN | 1 | 148,1 | 163,1 | 15,0 | 648,78 | 616 | −2,2 |
+| ASJ – MZN | 2 | 163,1 | 178,1 | 15,0 | 616 | 657 | +2,7 |
+| ASJ – MZN | 3 | 178,1 | 185,6 | 7,5 | 657 | 645 | −1,6 |
+| ASJ – MZN | 4 | 185,6 | 197,3 | 11,7 | 645 | 656,56 | +1,0 |
+| MZN – VDP | 1 | 197,3 | 209,8 | 12,5 | 656,56 | 679 | +1,8 |
+| MZN – VDP | 2 | 209,8 | 217,3 | 7,5 | 679 | 709 | +4,0 |
+| MZN – VDP | 3 | 217,3 | 224,9 | 7,6 | 709 | 698,45 | −1,4 |
+| VDP – LBZ | 1 | 224,9 | 237,4 | 12,5 | 698,45 | 652 | −3,7 |
+| VDP – LBZ | 2 | 237,4 | 242,4 | 5,0 | 652 | 622 | −6,0 |
+| VDP – LBZ | 3 | 242,4 | 257,4 | 15,0 | 622 | 588 | −2,3 |
+| VDP – LBZ | 4 | 257,4 | 264,9 | 7,5 | 588 | 551 | −4,9 |
+| VDP – LBZ | 5 | 264,9 | 274,9 | 10,0 | 551 | 485 | −6,6 |
+| VDP – LBZ | 6 | 274,9 | 287,4 | 12,5 | 485 | 453 | −2,6 |
+| VDP – LBZ | 7 | 287,4 | 302,4 | 15,0 | 453 | 345 | −7,2 |
+| VDP – LBZ | 8 | 302,4 | 314,7 | 12,3 | 345 | 281,02 | −5,2 |
+| LBZ – ESP | 1 | 314,7 | 324,7 | 10,0 | 281,02 | 255 | −2,6 |
+| LBZ – ESP | 2 | 324,7 | 340,9 | 16,2 | 255 | 248,53 | −0,4 |
+| ESP – AND | 1 | 340,9 | 348,4 | 7,5 | 248,53 | 216 | −4,3 |
+| ESP – AND | 2 | 348,4 | 362,8 | 14,4 | 216 | 199 | −1,2 |
+| AND – VDR | 1 | 362,8 | 370,3 | 7,5 | 199 | 183 | −2,1 |
+| AND – VDR | 2 | 370,3 | 387,4 | 17,1 | 183 | 166,73 | −1,0 |
+| VDR – MTR | 1 | 387,4 | 397,6 | 10,2 | 166,73 | 199 | +3,2 |
+| MTR – COR | 1 | 397,6 | 402,6 | 5,0 | 199 | 195 | −0,8 |
+| MTR – COR | 2 | 402,6 | 412,6 | 10,0 | 195 | 176 | −1,9 |
+| MTR – COR | 3 | 412,6 | 427,6 | 15,0 | 176 | 170 | −0,4 |
+| MTR – COR | 4 | 427,6 | 442,0 | 14,4 | 170 | 125 | −3,1 |
+| COR – PSD | 1 | 442,0 | 452,0 | 10,0 | 125 | 104 | −2,1 |
+| COR – PSD | 2 | 452,0 | 459,5 | 7,5 | 104 | 105 | +0,1 |
+| COR – PSD | 3 | 459,5 | 472,5 | 13,0 | 105 | 90 | −1,2 |
+| PSD – PDR | 1 | 472,5 | 480,0 | 7,5 | 90 | 69 | −2,8 |
+| PSD – PDR | 2 | 480,0 | 492,8 | 12,8 | 69 | 63 | −0,5 |
+| PDR – LDR | 1 | 492,8 | 505,3 | 12,5 | 63 | 62 | −0,1 |
+| PDR – LDR | 2 | 505,3 | 515,9 | 10,6 | 62 | 41 | −2,0 |
+| LDR – BRN | 1 | 515,9 | 525,9 | 10,0 | 41 | 23 | −1,8 |
+| LDR – BRN | 2 | 525,9 | 535,9 | 10,0 | 23 | 30 | +0,7 |
+| LDR – BRN | 3 | 535,9 | 550,1 | 14,2 | 30 | 22 | −0,6 |
+| BRN – LRC | 1 | 550,1 | 559,9 | 9,8 | 22 | 14,35 | −0,8 |
+| LRC – SSJ | 1 | 559,9 | 571,1 | 11,2 | 14,35 | 9 | −0,5 |

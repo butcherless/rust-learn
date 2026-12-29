@@ -6,6 +6,7 @@ use jiff::Timestamp;
 use trainsim::domain::interlocking::SidingStage;
 use trainsim::domain::line::{CantonId, CantonRule, ETCS_BRAKING_CANTON, Line, Protection, Track};
 use trainsim::domain::post::{OperatorCommand, TrafficInterval};
+use trainsim::domain::profile::{Profile, STEEPEST_PER_MILLE};
 use trainsim::domain::radio::Order;
 use trainsim::domain::rolling_stock::TrainKind;
 use trainsim::domain::slope::Slope;
@@ -334,9 +335,13 @@ fn all_free(sim: &Simulation) -> bool {
 
 #[test]
 fn imp_06_safety_properties_hold_with_automatic_traffic_and_lost_telemetry() {
-    [1, 2, 3].into_iter().for_each(|seed| {
+    safety_properties_with_lost_telemetry(short_line(), &[1, 2, 3]);
+}
+
+fn safety_properties_with_lost_telemetry(line: Arc<Line>, seeds: &[u64]) {
+    seeds.iter().for_each(|&seed| {
         let sim = sim(
-            short_line(),
+            Arc::clone(&line),
             Options {
                 seed,
                 traffic: true,
@@ -969,4 +974,103 @@ fn etc_07_a_slope_is_logged_and_published_for_the_panel() {
     assert!(logged(&sim, "Tramo TDV–VSA: vía llana"));
     assert!(logged(&sim, "Rampa rechazada: el tramo 7 no existe"));
     assert_eq!(sim.ctc().slopes.get(1), Slope::FLAT);
+}
+
+/// Madrid – Alcázar con una sierra de rampas a la pendiente máxima de un perfil: baja, sube y
+/// vuelve a bajar cada 15 km.
+fn steep_line() -> Arc<Line> {
+    let line = Arc::unwrap_or_clone(short_line());
+    let height = 15.0 * STEEPEST_PER_MILLE;
+    let points: Vec<(f64, f64)> = (0..=10)
+        .map(|k| {
+            (
+                f64::from(k) * 15_000.0,
+                if k % 2 == 0 { height } else { 0.0 },
+            )
+        })
+        .collect();
+    Arc::new(line.with_profile(Profile::through(&points)))
+}
+
+#[test]
+fn trn_14_every_type_stops_at_a_red_signal_at_the_foot_of_the_steepest_descent() {
+    let line = steep_line();
+    // La vía 1 baja hasta el PK 15, donde empieza el cantón 6; la vía 2, del 45 al 30.
+    [(Track::V1, 6, 0), (Track::V2, 11, 17)]
+        .into_iter()
+        .for_each(|(track, blocked, from)| {
+            TrainKind::CONVENTIONAL_LINE.into_iter().for_each(|kind| {
+                let sim = sim(Arc::clone(&line), Options::default())
+                    .operator(OperatorCommand::ToggleBlock {
+                        track,
+                        canton: CantonId(blocked),
+                    })
+                    .operator(OperatorCommand::Insert {
+                        track,
+                        canton: CantonId(from),
+                        kind,
+                    })
+                    .run(1_800.0);
+                let train = sim
+                    .train(TrainNumber::first(track))
+                    .expect("sigue en la línea");
+                let canton = &line.cantons()[blocked];
+                let left = match track {
+                    Track::V1 => canton.start - train.head,
+                    Track::V2 => train.head - canton.end,
+                };
+                assert_eq!(train.v, 0.0, "{track:?} {kind:?}");
+                assert!((0.0..500.0).contains(&left), "{track:?} {kind:?}: {left}");
+                assert!(
+                    !logged(&sim, "Zwangsbremsung"),
+                    "{track:?} {kind:?}: {:?}",
+                    texts(&sim)
+                );
+                assert_eq!(sim.overruns(), 0, "{track:?} {kind:?}");
+            });
+        });
+}
+
+#[test]
+fn trn_14_safety_properties_hold_with_automatic_traffic_on_the_steepest_profile() {
+    safety_properties_with_lost_telemetry(steep_line(), &[1, 2]);
+}
+
+/// Los minutos que tarda un tren de `kind` en recorrer la línea entera por `track`.
+fn end_to_end(line: Arc<Line>, track: Track, kind: TrainKind) -> f64 {
+    let sim = sim(line, Options::default())
+        .operator(OperatorCommand::Dispatch { track, kind })
+        .run_until_empty(12.0 * 3_600.0);
+    assert!(
+        logged(&sim, " ha llegado a "),
+        "{track:?} {kind:?}: {:?}",
+        texts(&sim)
+    );
+    assert!(!logged(&sim, "Zwangsbremsung"), "{track:?} {kind:?}");
+    sim.now().duration_since(start()).as_secs_f64() / 60.0
+}
+
+#[test]
+fn trn_14_the_heaviest_freight_train_runs_the_whole_line_and_the_climb_to_madrid_slows_it_down() {
+    let flat = Arc::unwrap_or_clone(full_line()).with_profile(Profile::default());
+    let flat = end_to_end(Arc::new(flat), Track::V2, TrainKind::Coal);
+    let down = end_to_end(full_line(), Track::V1, TrainKind::Coal);
+    let up = end_to_end(full_line(), Track::V2, TrainKind::Coal);
+    println!("carbón: llana {flat:.1} min, a Sevilla {down:.1}, a Madrid {up:.1}");
+    assert!(up > flat + 1.0, "{up} contra {flat}");
+    assert!(down < up, "{down} contra {up}");
+    assert!(up < 1.1 * flat, "{up} contra {flat}");
+}
+
+#[test]
+fn etc_07_a_train_already_at_its_speed_loses_it_on_a_climb_it_cannot_hold() {
+    // Primer tramo llano, donde llega a 300 km/h, y el segundo con 25 ‰ de subida.
+    let sim = dispatch(
+        sim(hs_line(), Options::default()).operator(slope(1, 25)),
+        TrainKind::Ave103,
+    );
+    let speed = |sim: &Simulation| sim.train(TrainNumber(101)).map_or(0.0, |t| kmh(t.v));
+    let sim = run_until(sim, "llega a 299 km/h", |s| speed(s) > 299.0);
+    let sim = run_until(sim, "sube", |s| head(s, TrainNumber(101)) > 45_000.0);
+    assert!(speed(&sim) < 280.0, "{}", speed(&sim));
 }

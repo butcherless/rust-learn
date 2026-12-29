@@ -408,7 +408,7 @@ impl Train {
         let spec = train.kind.spec();
         let dir = train.track.direction();
         train.etcs = line.protection() == Protection::Etcs2;
-        // La rampa del escenario (ETC-07): el tren frena con la gravedad de donde está, y calcula
+        // La rampa del escenario y la del perfil (ETC-07, TRN-14): el tren frena con la gravedad de donde está, y calcula
         // sus curvas con la peor que le queda por delante hasta donde puede necesitar pararse.
         let slope = slope_at(line, trackside, train.track, train.head);
         let local = spec.on_slope(slope);
@@ -499,7 +499,8 @@ impl Train {
         } else {
             local.service_brake
         };
-        let v = if train.v < target {
+        // También a la velocidad objetivo: en una subida que la tracción no vence, la pierde.
+        let v = if train.v <= target {
             (train.v + acceleration_on(&spec, &train.consist, train.v, slope) * dt)
                 .clamp(0.0, target)
         } else {
@@ -975,11 +976,13 @@ impl Train {
 /// delante: lo que se recorre en un paso y la parada 40 m antes de la señal, con holgura.
 const SLOPE_WINDOW_MARGIN: Meters = 1_000.0;
 
-/// La rampa del tramo en que está `p`, en el sentido de la marcha y en tanto por uno (ETC-07).
+/// La pendiente en `p`, en el sentido de la marcha y en tanto por uno: la rampa de escenario de
+/// su tramo (ETC-07) más la del perfil de la línea (TRN-14).
 fn slope_at(line: &Line, trackside: &Trackside, track: Track, p: Meters) -> f64 {
     line.canton_at(track, p)
         .and_then(|c| line.canton(c))
         .map_or(0.0, |c| trackside.slope(c.section).along(track))
+        + line.profile().slope_at(track, p)
 }
 
 /// Hasta dónde puede necesitar frenar un tren a `v`: su distancia de frenado en la bajada más
@@ -991,7 +994,7 @@ fn braking_window(spec: &TrainType, v: Mps) -> Meters {
 
 /// La peor rampa para frenar, la menor en el sentido de la marcha, entre `from` y `window`
 /// metros por delante (ETC-07): con ella se calculan las curvas, que así valen en todo el
-/// camino que puede hacer falta. Sin rampas, es 0.
+/// camino que puede hacer falta. Con las del perfil de la línea es igual (TRN-14). Sin rampas, es 0.
 fn worst_slope_ahead(
     line: &Line,
     trackside: &Trackside,
@@ -1008,6 +1011,7 @@ fn worst_slope_ahead(
         .map(|(section, _)| trackside.slope(section).along(track))
         .reduce(f64::min)
         .unwrap_or(0.0)
+        + line.profile().worst_between(track, low, high)
 }
 
 /// La velocidad con la que, frenando a `b` en pasos de `dt`, se detiene justo a `d` metros
@@ -1028,6 +1032,7 @@ mod tests {
     use super::*;
     use crate::domain::interlocking::{Command, Input, Interlocking, Output};
     use crate::domain::line::JunctionId;
+    use crate::domain::profile::Profile;
     use crate::domain::rolling_stock::{Grade, consist};
     use crate::domain::signals::DARK;
     use crate::fixtures::line;
@@ -1382,7 +1387,8 @@ mod tests {
 
     #[test]
     fn trn_05_every_train_brakes_to_a_stop_at_the_terminus() {
-        let line = line();
+        // Llana: en una rampa, el freno de servicio es el del tipo más la gravedad (TRN-14).
+        let line = line().with_profile(Profile::default());
         let side = clear(&line);
         let params = DriverParams::default();
         TrainKind::ALL.into_iter().for_each(|kind| {

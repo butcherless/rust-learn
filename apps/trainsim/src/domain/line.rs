@@ -6,6 +6,8 @@
 //! - [`Line::signal`] y [`Line::exit_signal`] sitúan las señales (SEN-01, SEN-03).
 //! - [`Line::has_siding`] dice qué cantones tienen apartadero (GEO-07).
 //! - [`Line::crossed_junctions`] da las juntas que cruza un punto del tren al moverse (COM-02).
+//! - [`Line::profile`] da sus rampas (GEO-13) y [`Line::admits_grade`], lo que exigen a la carga
+//!   de los mercancías (TRN-14).
 //! - [`Line::canton_name`] y [`Line::group_name`] nombran cantones y grupos (GEO-06).
 
 use std::ops::Range;
@@ -13,11 +15,15 @@ use std::ops::Range;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use super::rolling_stock::{LINE_VMAX_KMH, MAX_TRAIN_LENGTH, TrainKind, TrainType};
+use super::profile::Profile;
+use super::rolling_stock::{Grade, LINE_VMAX_KMH, MAX_TRAIN_LENGTH, TrainKind, TrainType};
 use super::units::{Meters, Mps, mps};
 
 /// La longitud estándar de un cantón (GEO-02).
 pub const STANDARD_CANTON: Meters = 2_500.0;
+
+/// La menor pendiente determinante en una línea con perfil (TRN-14).
+pub const PROFILE_MIN_GRADE: Grade = Grade::TwoAndHalf;
 
 /// La parte útil de un apartadero: un 20 % más que el tren más largo (GEO-07).
 pub const SIDING_LENGTH: Meters = 1.2 * MAX_TRAIN_LENGTH;
@@ -224,6 +230,7 @@ pub struct Line {
     stations: Vec<Station>,
     cantons: Vec<Canton>,
     sections: Vec<Section>,
+    profile: Profile,
 }
 
 /// Las 18 estaciones de la línea Madrid – Sevilla, con códigos propios del simulador, su PK y su
@@ -247,6 +254,60 @@ const MADRID_SEVILLA: [(&str, &str, Meters, Meters); 18] = [
     ("BRN", "Brenes", 550_100.0, 22.0),
     ("LRC", "La Rinconada", 559_900.0, 14.35),
     ("SSJ", "Sevilla-Santa Justa", 571_100.0, 9.0),
+];
+
+/// Los puntos intermedios del perfil de Madrid – Sevilla, `(PK, altitud)`: **inventados**, con el
+/// criterio de GEO-13. Junto con las altitudes de las estaciones dan sus rampas; la tabla, en
+/// `docs/trazado-madrid-sevilla.md`.
+const MADRID_SEVILLA_PROFILE: [(Meters, Meters); 34] = [
+    // MPA – ARJ
+    (10_000.0, 575.0),
+    (17_500.0, 556.0),
+    (32_500.0, 496.0),
+    // ARJ – VCA
+    (63_700.0, 562.0),
+    (73_700.0, 560.0),
+    (86_200.0, 606.0),
+    (98_700.0, 601.0),
+    (113_700.0, 673.0),
+    // VCA – ASJ
+    (127_500.0, 683.0),
+    (137_500.0, 645.0),
+    // ASJ – MZN
+    (163_100.0, 616.0),
+    (178_100.0, 657.0),
+    (185_600.0, 645.0),
+    // MZN – VDP
+    (209_800.0, 679.0),
+    (217_300.0, 709.0),
+    // VDP – LBZ
+    (237_400.0, 652.0),
+    (242_400.0, 622.0),
+    (257_400.0, 588.0),
+    (264_900.0, 551.0),
+    (274_900.0, 485.0),
+    (287_400.0, 453.0),
+    (302_400.0, 345.0),
+    // LBZ – ESP
+    (324_700.0, 255.0),
+    // ESP – AND
+    (348_400.0, 216.0),
+    // AND – VDR
+    (370_300.0, 183.0),
+    // MTR – COR
+    (402_600.0, 195.0),
+    (412_600.0, 176.0),
+    (427_600.0, 170.0),
+    // COR – PSD
+    (452_000.0, 104.0),
+    (459_500.0, 105.0),
+    // PSD – PDR
+    (480_000.0, 69.0),
+    // PDR – LDR
+    (505_300.0, 62.0),
+    // LDR – BRN
+    (525_900.0, 23.0),
+    (535_900.0, 30.0),
 ];
 
 /// La velocidad máxima de la línea Madrid – Valencia (ETC-02).
@@ -399,6 +460,7 @@ impl Line {
             stations,
             cantons,
             sections,
+            profile: Profile::default(),
         })
     }
 
@@ -416,6 +478,30 @@ impl Line {
                 })
                 .collect(),
         )
+        .map(|line| {
+            let mut points: Vec<(Meters, Meters)> = MADRID_SEVILLA
+                .iter()
+                .map(|&(_, _, pk, altitude)| (pk, altitude))
+                .chain(MADRID_SEVILLA_PROFILE)
+                .collect();
+            points.sort_by(|a, b| a.0.total_cmp(&b.0));
+            line.with_profile(Profile::through(&points))
+        })
+    }
+
+    /// Da a la línea un perfil de pendientes (GEO-13); sin él, es llana.
+    pub fn with_profile(self, profile: Profile) -> Line {
+        Line { profile, ..self }
+    }
+
+    pub fn profile(&self) -> &Profile {
+        &self.profile
+    }
+
+    /// Si se pueden componer mercancías para esa pendiente determinante: en una línea con perfil,
+    /// solo desde [`PROFILE_MIN_GRADE`]; más cargados se quedarían parados en una rampa (TRN-14).
+    pub fn admits_grade(&self, grade: Grade) -> bool {
+        self.profile.is_flat() || grade >= PROFILE_MIN_GRADE
     }
 
     /// Cambia cómo se protege la línea, su velocidad máxima y los tipos de tren que la sirven
@@ -749,6 +835,7 @@ impl Line {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::profile::STEEPEST_PER_MILLE;
     use crate::fixtures::line;
 
     #[test]
@@ -794,6 +881,43 @@ mod tests {
             pk,
             altitude: None,
         }
+    }
+
+    #[test]
+    fn geo_13_the_invented_profile_keeps_the_station_altitudes_and_the_limits() {
+        let line = line();
+        let ramps = line.profile().ramps();
+        assert_eq!(ramps.len(), 51);
+        assert!(ramps.windows(2).all(|r| r[0].end == r[1].start));
+        assert!(ramps.iter().all(|r| r.end > r.start));
+        line.stations().iter().for_each(|s| {
+            let known = ramps
+                .iter()
+                .flat_map(|r| [(r.start, r.from), (r.end, r.to)])
+                .find(|&(pk, _)| pk == s.pk)
+                .map(|(_, altitude)| altitude);
+            assert_eq!(known, s.altitude, "{}", s.name);
+        });
+        line.stations().windows(2).for_each(|ends| {
+            let name = ends[0].code;
+            let length = ends[1].pk - ends[0].pk;
+            let inside: Vec<_> = line.profile().between(ends[0].pk, ends[1].pk).collect();
+            assert!(
+                inside
+                    .iter()
+                    .all(|r| r.per_mille().abs() <= STEEPEST_PER_MILLE),
+                "{name}"
+            );
+            // Una sola rampa en los tramos cortos y varias en los demás.
+            assert_eq!(inside.len() == 1, length <= 15_000.0, "{name}");
+            let steep = inside
+                .iter()
+                .filter(|r| r.per_mille().abs() > 0.9 * STEEPEST_PER_MILLE)
+                .count();
+            assert!(steep * 4 <= inside.len(), "{name}: {steep}");
+        });
+        let valencia = Line::madrid_valencia().expect("línea válida");
+        assert!(valencia.profile().is_flat());
     }
 
     #[test]

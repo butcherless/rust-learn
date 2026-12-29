@@ -75,7 +75,9 @@ clap sale con 2.
   escenario para ver cómo aceleran y frenan los trenes, no un dato de la línea; el tramo se dibuja
   con los carriles en ámbar), y el tráfico automático y su intervalo.
 - **Cuadro de vías**: un dibujo por tramo, Madrid arriba, con el código y el PK de cada estación a
-  los lados y, en Madrid – Sevilla, su altitud (informativa: no influye en los trenes). Tiene cuatro carriles: la vía 2 (←, sentido Madrid) sobre la vía 1 (→, sentido
+  los lados y, en Madrid – Sevilla, su altitud, y encima
+  las **rampas** del tramo, de izquierda a derecha (`↘ 5,2 ‰` baja hacia Sevilla). El perfil es
+  inventado, pero influye en cómo aceleran y frenan los trenes. Tiene cuatro carriles: la vía 2 (←, sentido Madrid) sobre la vía 1 (→, sentido
   Sevilla), y por fuera sus apartaderos.
   - Cada **tren** va dentro de su carril, con su velocidad en km/h dentro y detrás su nombre
     (delante si detrás no cabe). La forma dice la familia y el color, el tipo. Los **viajeros** son
@@ -150,7 +152,7 @@ curl -X POST localhost:8080/orders -H 'content-type: application/json' \
 | `block` | `track`, `canton`: bloquea o desbloquea |
 | `zs1` | `track`, `canton`: el cantón que protege la señal; enciende o apaga su Zs 1 |
 | `radio` | `train` (número), `message`: `stop` (parar), `proceed` (continuar), `written_order` (orden escrita) o `withdraw` (retirar) |
-| `grade` | `value`: la pendiente, 0, 2.5, 5, 10, 12.5 o 15 ‰ |
+| `grade` | `value`: la pendiente, 0, 2.5, 5, 10, 12.5 o 15 ‰; en Madrid – Sevilla, 0 se rechaza en el registro |
 | `slope` | `section` (índice del tramo desde 0), `value`: la rampa de escenario en ‰, de −30 a 30 en saltos de 5; positiva sube la vía 1 y baja la 2. Solo en Madrid – Valencia (ETCS 2) |
 | `traffic` | `enabled`, `minutes`: 10, 20, 30 o 60 |
 | `factor` | `value`: 1, 2, 5, 10 o 50 |

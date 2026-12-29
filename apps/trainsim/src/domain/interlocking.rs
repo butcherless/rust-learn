@@ -604,7 +604,7 @@ impl Interlocking {
     /// Enciende la Zs 1 si la señal existe y está en Hp 0; si ya estaba encendida, la retira
     /// (SEN-04).
     /// Fija la rampa de un tramo (ETC-07): el enclavamiento la escribe en la vía y los trenes
-    /// la leen de ahí. Se rechaza en una línea con PZB, cuyas curvas son las de una vía llana.
+    /// la leen de ahí. Se rechaza en una línea con PZB, que ya tiene su perfil (GEO-13).
     fn set_slope(
         mut self,
         section: usize,

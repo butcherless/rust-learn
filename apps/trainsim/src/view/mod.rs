@@ -19,6 +19,7 @@ use crate::domain::line::{
 };
 use crate::domain::log::Level;
 use crate::domain::post::{Post, TrafficInterval};
+use crate::domain::profile::Ramp;
 use crate::domain::rolling_stock::{Family, Grade, MAX_TRAIN_LENGTH, TrainKind};
 use crate::domain::signals::Aspect;
 use crate::domain::slope::Slope;
@@ -89,7 +90,20 @@ pub struct Row {
     pub end: f64,
     /// Su rampa de escenario, en ‰ (ETC-07): positiva si sube la vía 1; 0 si es llano.
     pub slope: Slope,
+    /// Las rampas del perfil de la línea en el tramo (GEO-13); ninguna si es llana.
+    pub ramps: Vec<RampRef>,
     pub groups: Vec<Group>,
+}
+
+/// Una rampa del perfil, de PK menor a mayor.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RampRef {
+    pub start: f64,
+    pub end: f64,
+    /// `↘ 5,2 ‰`: baja hacia los PK mayores.
+    pub text: String,
+    /// Lo que se lee al pasar por encima, con sus PK y sus altitudes.
+    pub detail: String,
 }
 
 /// Un grupo de pantalla (GEO-03), con sus dos vías: `tracks[0]` es la vía 1 y `tracks[1]` la 2.
@@ -298,6 +312,31 @@ fn clock_texts(now: Timestamp) -> (String, String) {
     let utc = now.strftime("%H:%M:%S").to_string();
     let madrid = madrid_time(now, "%H:%M:%S").unwrap_or_default();
     (utc, madrid)
+}
+
+fn ramp_ref(ramp: &Ramp) -> RampRef {
+    let per_mille = ramp.per_mille();
+    let tenths = format!("{:.1}", per_mille.abs()).replace('.', ",");
+    let arrow = if tenths == "0,0" {
+        "→"
+    } else if per_mille > 0.0 {
+        "↗"
+    } else {
+        "↘"
+    };
+    let text = format!("{arrow} {tenths} ‰");
+    RampRef {
+        start: ramp.start,
+        end: ramp.end,
+        detail: format!(
+            "{text} · PK {} a {} · de {:.0} a {:.0} m",
+            format_km(ramp.start),
+            format_km(ramp.end),
+            ramp.from,
+            ramp.to
+        ),
+        text,
+    }
 }
 
 fn station_ref(s: &Station) -> StationRef {
@@ -725,6 +764,7 @@ fn rows(line: &Line, ctc: &CtcState, labels: &BTreeMap<u32, String>) -> Vec<Row>
                 start,
                 end,
                 slope: ctc.slopes.get(section.from),
+                ramps: line.profile().between(start, end).map(ramp_ref).collect(),
                 groups: section
                     .groups
                     .iter()
@@ -946,6 +986,7 @@ pub fn panel(
             grade: post.grade,
             grades: Grade::ALL
                 .into_iter()
+                .filter(|&g| line.admits_grade(g))
                 .map(|g| GradeRef {
                     value: g,
                     text: g.to_string(),
@@ -1003,6 +1044,30 @@ mod tests {
             TimeFactor::One,
             false,
         )
+    }
+
+    #[test]
+    fn geo_13_the_panel_shows_the_ramps_of_each_section() {
+        let line = shared_line();
+        let sim = Simulation::new(Arc::clone(&line), start(), Options::default());
+        let p = view(&sim, &line);
+        let texts = |row: usize| -> Vec<&str> {
+            p.rows[row].ramps.iter().map(|r| r.text.as_str()).collect()
+        };
+        assert_eq!(texts(0), ["↘ 5,2 ‰", "↘ 2,5 ‰", "↘ 4,0 ‰", "↘ 0,1 ‰"]);
+        assert_eq!(texts(9), ["↗ 3,2 ‰"]);
+        assert_eq!(
+            p.rows[0].ramps[0].detail,
+            "↘ 5,2 ‰ · PK 0,0 a 10,0 · de 627 a 575 m"
+        );
+        assert_eq!(p.settings.grades[0].value, Grade::TwoAndHalf);
+        let flat = ramp_ref(&Ramp {
+            start: 0.0,
+            end: 1_000.0,
+            from: 5.0,
+            to: 5.0,
+        });
+        assert_eq!(flat.text, "→ 0,0 ‰");
     }
 
     #[test]
@@ -1108,7 +1173,7 @@ mod tests {
             }
         );
         assert_eq!(p.settings.kinds.len(), 8);
-        assert_eq!(p.settings.grades[1].text, "2,5 ‰");
+        assert_eq!(p.settings.grades[0].text, "2,5 ‰");
     }
 
     #[test]

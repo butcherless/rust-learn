@@ -779,6 +779,8 @@ pub fn time_to_vmax(t: &TrainType, consist: &Consist, vmax: Mps) -> Option<f64> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::line::PROFILE_MIN_GRADE;
+    use crate::domain::profile::STEEPEST_PER_MILLE;
 
     fn close(a: f64, b: f64, tolerance: f64) -> bool {
         (a - b).abs() <= tolerance
@@ -797,6 +799,20 @@ mod tests {
         // La rampa pesa lo mismo con la masa completa que con la de inercia.
         let drop = flat - acceleration_on(&t, &c, v, 0.01);
         assert!(close(drop, G * 0.01 * 425.0 / 467.5, 1e-9), "{drop}");
+    }
+
+    #[test]
+    fn trn_14_a_freight_train_climbs_the_steepest_profile_unless_made_up_for_a_flat_line() {
+        let climbs = |grade: Grade| {
+            TrainKind::CONVENTIONAL_LINE.into_iter().all(|kind| {
+                let c = consist(kind, grade);
+                let slope = STEEPEST_PER_MILLE / 1000.0;
+                acceleration_on(&kind.spec(), &c, mps(10.0), slope) > 0.0
+            })
+        };
+        Grade::ALL.into_iter().for_each(|grade| {
+            assert_eq!(climbs(grade), grade >= PROFILE_MIN_GRADE, "{grade}");
+        });
     }
 
     #[test]

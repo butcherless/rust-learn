@@ -7,6 +7,7 @@ pub mod jitter;
 pub mod line;
 pub mod log;
 pub mod post;
+pub mod profile;
 pub mod pzb;
 pub mod radio;
 pub mod rng;

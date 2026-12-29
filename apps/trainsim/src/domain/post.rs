@@ -14,7 +14,7 @@ use thiserror::Error;
 
 use super::interlocking::Command;
 use super::jitter::{self, RADIO_RETRY};
-use super::line::{CantonId, Line, Track};
+use super::line::{CantonId, Line, PROFILE_MIN_GRADE, Track};
 use super::log::LogEntry;
 use super::radio::{Call, Order, OrderMessage};
 use super::rng::SplitMix64;
@@ -371,6 +371,14 @@ impl Post {
             OperatorCommand::LeaveSiding { number } => {
                 vec![PostOutput::Interlocking(Command::LeaveSiding { number })]
             }
+            OperatorCommand::SetGrade { grade } if !line.admits_grade(grade) => {
+                let text = format!(
+                    "Pendiente determinante de {grade} rechazada: el perfil de la línea {} pide al menos {PROFILE_MIN_GRADE}",
+                    line.name
+                );
+                self.record(LogEntry::warning(now, text));
+                Vec::new()
+            }
             OperatorCommand::SetGrade { grade } => {
                 self.grade = grade;
                 let text = format!(
@@ -553,6 +561,7 @@ impl Post {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::profile::Profile;
     use crate::domain::pzb::ForcedCause;
     use crate::fixtures::line;
 
@@ -583,6 +592,24 @@ mod tests {
 
     fn texts(post: &Post) -> Vec<String> {
         post.log().map(|e| e.text.clone()).collect()
+    }
+
+    #[test]
+    fn trn_14_a_line_with_a_profile_refuses_a_grade_that_would_overload_the_freight_trains() {
+        let set = |line: &Line| {
+            let command = OperatorCommand::SetGrade { grade: Grade::Flat };
+            post().handle(PostInput::Operator(command), line, t(0)).0
+        };
+        let refused = set(&line());
+        assert_eq!(refused.grade, Grade::Five);
+        assert_eq!(
+            texts(&refused),
+            [
+                "Pendiente determinante de 0 ‰ rechazada: el perfil de la línea Madrid – Sevilla pide al menos 2,5 ‰"
+            ]
+        );
+        let flat = line().with_profile(Profile::default());
+        assert_eq!(set(&flat).grade, Grade::Flat);
     }
 
     #[test]

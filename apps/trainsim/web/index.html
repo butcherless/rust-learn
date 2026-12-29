@@ -69,6 +69,8 @@
   .pat .glass { fill: var(--bg); fill-opacity: .6; }
   .pat .mark { fill: none; stroke: var(--bg); stroke-opacity: .6; stroke-width: 1; }
   .board .train.stale { opacity: .4; }
+  .board .ramp text { fill: var(--muted); font-size: 9px; }
+  .board .ramp path { stroke: var(--muted); stroke-width: 1; }
   .board .station rect { fill: #222b38; stroke: var(--muted); }
   .board .station text { text-anchor: middle; font-size: 13px; font-weight: 700; }
   .board .station .pk { fill: var(--muted); font-size: 10px; font-weight: 400; }
@@ -262,7 +264,7 @@ function paintHeader(p) {
 
 // Las medidas del cuadro, en píxeles. `left` deja sitio junto a la estación para la cola de un
 // tren que sale; con menos de `minWidth` la velocidad no cabría en la flecha (IMP-17).
-const BOARD = { left: 78, height: 96, lane: 26, minWidth: 1130, nose: 12, loco: 10, cut: 2, slope: 8, half: 6 };
+const BOARD = { left: 78, height: 96, lane: 26, minWidth: 1130, nose: 12, loco: 10, cut: 2, slope: 8, half: 6, ramps: 20 };
 // Cada carril: sentido de la marcha, borde superior, su borde exterior (el de la derecha de la
 // marcha) y la altura de sus señales, sus trenes, su apartadero y el borde de este.
 const LANES = {
@@ -451,6 +453,14 @@ function slopeTag(row, total) {
   return `<text class="slope" x="${total / 2}" y="9">Rampa de ${Math.abs(row.slope)} ‰: sube la vía ${up}, baja la ${down}</text>`;
 }
 
+// Las rampas del perfil de la línea en el tramo (especificación, GEO-13), de izquierda a derecha,
+// en una franja propia por encima del dibujo.
+function ramps(row, width) {
+  const x = (pk) => BOARD.left + width * (pk - row.start) / (row.end - row.start);
+  return row.ramps.map((r) =>
+    `<g class="ramp">${title(r.detail)}<path d="M${x(r.start)} -10v9"/><text x="${x(r.start) + 4}" y="-2">${esc(r.text)}</text></g>`).join("");
+}
+
 // El código, el PK y, si la línea la tiene, la altitud (especificación, GEO-12).
 function station(s, x) {
   const top = LANES[2].top;
@@ -476,7 +486,8 @@ function paintRows(p) {
     const running = p.trains.filter((t) => t.sim);
     const trains = running.filter((t) => t.sim.row === r).map((t) => train(t, p.rows, boxes, width)).join("")
       + running.filter((t) => t.sim.row === r + LANES[t.track].dir).map((t) => leftBehind(t, p.rows, width)).join("");
-    return `<svg class="${row.slope ? "sloped" : ""}" width="${total}" height="${BOARD.height}">${groups}${station(row.from, 4)}${station(row.to, total - 54)}${slopeTag(row, total)}${trains}</svg>`;
+    const top = row.ramps.length ? BOARD.ramps : 0;
+    return `<svg class="${row.slope ? "sloped" : ""}" width="${total}" height="${BOARD.height + top}" viewBox="0 ${-top} ${total} ${BOARD.height + top}">${groups}${station(row.from, 4)}${station(row.to, total - 54)}${slopeTag(row, total)}${ramps(row, width)}${trains}</svg>`;
   }).join("");
 }
 
