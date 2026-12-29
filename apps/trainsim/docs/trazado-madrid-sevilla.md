@@ -115,9 +115,16 @@ Rampas características por zona y sentido (la que se usa para calcular la carga
 | Peñalajo – Almuradiel | 248,5 – 256,0 | 13 | 0,0 | 0 | 0,0 |
 | Almuradiel – Venta de Cárdenas | 256,0 – 266,0 | 0 | 0,0 | 15 | 4,5 |
 | Venta de Cárdenas – Vadollano | 266,0 – 306,7 | 0 | 0,0 | 16 | 7,2 |
+| Vadollano – Linares-Baeza | 306,7 – 314,7 | — | 0,0 | — | 5,4 |
+| Linares-Baeza – Espeluy | 314,7 – 340,9 | 5 | 0,0 | 13 | 2,6 |
+| Espeluy – Córdoba | 340,9 – 442,0 | 11 | 3,2 | 12 | 4,3 |
+| Córdoba – Lora del Río | 442,0 – 515,9 | 8 | 0,1 | 19 | 2,8 |
+| Lora del Río – Sevilla | 515,9 – 571,1 | 5 | 0,7 | 4 | 1,8 |
 
-- **Fuentes**: FCMAF, [línea 300](https://fcmaf.es/Ferrocarriles/300.htm) y [línea 400](https://fcmaf.es/Ferrocarriles/400.htm) (página de aficionados), y, de Santa Cruz a Vadollano, un fragmento del mapa de Adif de 2018 reproducido en [Antropología Experimental 19, texto 23](https://revistaselectronicas.ujaen.es/index.php/rae/article/download/4449/4375/18040) (figura 3), que coincide con FCMAF en 13 y 16 ‰.
+- **Fuentes**: el mapa 2 de la [Declaración sobre la Red 2026 de Adif](https://www.adif.es/documents/20124/51142867/20260227_03_DR_Adif_2026_Mapas.pdf/d75ddbec-1272-ee73-c0f5-be1f732ae8a6) (enero de 2026), que da un valor por tramo largo, y FCMAF, [línea 300](https://fcmaf.es/Ferrocarriles/300.htm) y [línea 400](https://fcmaf.es/Ferrocarriles/400.htm) (página de aficionados), que lo detalla hasta Jaén. Entre Aranjuez y Vadollano coinciden: el mapa da el mayor de los valores de FCMAF en cada tramo (de Manzanares a Santa Cruz no pone ninguno, y ahí solo está FCMAF).
+- **Madrid – Aranjuez**: el mapa pone 22 ‰ en los dos sentidos, pero en una zona con varias líneas y sin que quede claro a cuál corresponde. Se usan los de FCMAF, que son menores.
+- **Vadollano – Linares-Baeza**: el mapa no pone un valor propio para esos 8 km.
+- **Lora del Río – Sevilla**: el valor del mapa está entre Los Rosales y Sevilla; de Lora a Los Rosales no pone otro, y se aplica el mismo.
 - **PK aproximados**: el de Castillejo-Añover y el de Marañón son los de sus subestaciones; el de Herrera, el inicio de la variante contigua; el de Vadollano, los 8 km hasta Linares-Baeza del mapa.
 - **Rampa máxima real**: 18 ‰, del PK 268,0 al 266,6 hacia Madrid. El perfil es mucho más suave que Despeñaperros.
-- **Sin comprobar**: de Vadollano a Sevilla. En el fragmento del mapa se lee 11 ‰ de Espeluy a Córdoba, pero los demás números son ilegibles. El mapa vigente de Adif no se pudo descargar (error 403).
 - **Límite normativo**: no se ha encontrado; los 7,5 ‰ son una decisión del simulador.
