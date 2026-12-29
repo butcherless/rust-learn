@@ -100,9 +100,11 @@ pub struct Row {
 pub struct RampRef {
     pub start: f64,
     pub end: f64,
-    /// `↘ 5,2 ‰`: baja hacia los PK mayores.
-    pub text: String,
-    /// Lo que se lee al pasar por encima, con sus PK y sus altitudes.
+    /// Las altitudes de sus extremos, en m, para dibujar la silueta del tramo (IMP-19).
+    pub from: f64,
+    pub to: f64,
+    /// Lo que se lee al pasar por encima: `↘ 5,2 ‰`, que baja hacia los PK mayores, con sus PK y
+    /// sus altitudes.
     pub detail: String,
 }
 
@@ -235,6 +237,31 @@ pub struct TrainSim {
     pub progress: f64,
     /// Los metros con que se dibuja: su longitud, o más si así no cupiera la velocidad.
     pub drawn: f64,
+    /// Si sube o baja en su sentido de la marcha; nada en llano (IMP-19).
+    pub climb: Option<Climb>,
+}
+
+/// Lo que hace la vía bajo la cabeza de un tren, en el sentido de su marcha (IMP-19).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Climb {
+    Up,
+    Down,
+}
+
+/// La pendiente, en tanto por uno, por debajo de la cual la vía cuenta como llana (IMP-19).
+const LEVEL: f64 = 0.0005;
+
+impl Climb {
+    fn of(slope: f64) -> Option<Climb> {
+        if slope.abs() < LEVEL {
+            None
+        } else if slope > 0.0 {
+            Some(Climb::Up)
+        } else {
+            Some(Climb::Down)
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -328,6 +355,8 @@ fn ramp_ref(ramp: &Ramp) -> RampRef {
     RampRef {
         start: ramp.start,
         end: ramp.end,
+        from: ramp.from,
+        to: ramp.to,
         detail: format!(
             "{text} · PK {} a {} · de {:.0} a {:.0} m",
             format_km(ramp.start),
@@ -335,7 +364,6 @@ fn ramp_ref(ramp: &Ramp) -> RampRef {
             ramp.from,
             ramp.to
         ),
-        text,
     }
 }
 
@@ -876,6 +904,10 @@ fn trains(line: &Line, ctc: &CtcState, world: &World, now: Timestamp) -> Vec<Tra
                     canton: place.canton,
                     progress: placement(line, body.track, placed.head).progress,
                     drawn: arrow_length(line, body),
+                    climb: Climb::of(
+                        line.profile().slope_at(body.track, body.head)
+                            + ctc.slopes.get(place.row).along(body.track),
+                    ),
                 }
             });
             TrainRow {
@@ -1027,6 +1059,7 @@ pub fn panel(
 mod tests {
     use super::*;
     use crate::domain::post::OperatorCommand;
+    use crate::domain::profile::Profile;
     use crate::domain::radio::Order;
     use crate::domain::slope::Slope;
     use crate::domain::train_id::TrainNumber;
@@ -1051,11 +1084,23 @@ mod tests {
         let line = shared_line();
         let sim = Simulation::new(Arc::clone(&line), start(), Options::default());
         let p = view(&sim, &line);
-        let texts = |row: usize| -> Vec<&str> {
-            p.rows[row].ramps.iter().map(|r| r.text.as_str()).collect()
+        let ends = |row: usize| -> Vec<(f64, f64)> {
+            p.rows[row].ramps.iter().map(|r| (r.from, r.to)).collect()
         };
-        assert_eq!(texts(0), ["↘ 5,2 ‰", "↘ 2,5 ‰", "↘ 4,0 ‰", "↘ 0,1 ‰"]);
-        assert_eq!(texts(9), ["↗ 3,2 ‰"]);
+        assert_eq!(
+            ends(0),
+            [
+                (627.0, 575.0),
+                (575.0, 556.0),
+                (556.0, 496.0),
+                (496.0, 493.63)
+            ]
+        );
+        assert!(
+            p.rows[9].ramps[0].detail.starts_with("↗ 3,2 ‰ · "),
+            "{}",
+            p.rows[9].ramps[0].detail
+        );
         assert_eq!(
             p.rows[0].ramps[0].detail,
             "↘ 5,2 ‰ · PK 0,0 a 10,0 · de 627 a 575 m"
@@ -1067,7 +1112,53 @@ mod tests {
             from: 5.0,
             to: 5.0,
         });
-        assert_eq!(flat.text, "→ 0,0 ‰");
+        assert!(flat.detail.starts_with("→ 0,0 ‰ · "), "{}", flat.detail);
+    }
+
+    #[test]
+    fn imp_19_a_train_shows_whether_it_climbs_or_descends_in_its_own_direction() {
+        // Tras Valdepeñas, una rampa de 3,5 ‰ que baja hacia Sevilla y sube hacia Madrid.
+        let climb = |line: &Arc<Line>, track: Track, canton: usize| {
+            let sim = Simulation::new(Arc::clone(line), start(), Options::default())
+                .operator(OperatorCommand::Insert {
+                    track,
+                    canton: CantonId(canton),
+                    kind: TrainKind::Coal,
+                })
+                .run(5.0);
+            let p = view(&sim, line);
+            p.trains[0].sim.as_ref().and_then(|s| s.climb)
+        };
+        let line = shared_line();
+        let canton = line
+            .cantons()
+            .iter()
+            .position(|c| c.start > 226_000.0)
+            .expect("hay un cantón tras Valdepeñas");
+        assert_eq!(climb(&line, Track::V1, canton), Some(Climb::Down));
+        assert_eq!(climb(&line, Track::V2, canton), Some(Climb::Up));
+        let flat = Arc::new(line.as_ref().clone().with_profile(Profile::default()));
+        assert_eq!(climb(&flat, Track::V1, canton), None);
+        assert_eq!(
+            serde_json::to_string(&[Climb::Up, Climb::Down]).expect("serializa"),
+            r#"["up","down"]"#
+        );
+
+        // La rampa de escenario cuenta igual que la del perfil.
+        let line = Arc::new(Line::madrid_valencia().expect("línea válida"));
+        let sim = Simulation::new(Arc::clone(&line), start(), Options::default())
+            .operator(OperatorCommand::SetSlope {
+                section: 0,
+                slope: Slope::try_from(25).expect("una rampa que se puede elegir"),
+            })
+            .operator(OperatorCommand::Dispatch {
+                track: Track::V1,
+                kind: TrainKind::Ave103,
+            })
+            .run(5.0);
+        let p = view(&sim, &line);
+        let sim = p.trains[0].sim.as_ref().expect("con instrumentación");
+        assert_eq!(sim.climb, Some(Climb::Up));
     }
 
     #[test]

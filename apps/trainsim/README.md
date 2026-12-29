@@ -75,12 +75,12 @@ clap sale con 2.
   escenario para ver cómo aceleran y frenan los trenes, no un dato de la línea; el tramo se dibuja
   con los carriles en ámbar), y el tráfico automático y su intervalo.
 - **Cuadro de vías**: un dibujo por tramo, Madrid arriba, con el código y el PK de cada estación a
-  los lados y, en Madrid – Sevilla, su altitud, y encima
-  las **rampas** del tramo, de izquierda a derecha (`↘ 5,2 ‰` baja hacia Sevilla). El perfil es
-  inventado, pero influye en cómo aceleran y frenan los trenes. Tiene cuatro carriles: la vía 2 (←, sentido Madrid) sobre la vía 1 (→, sentido
-  Sevilla), y por fuera sus apartaderos.
+  los lados y, en Madrid – Sevilla, su altitud. Encima lleva la **silueta** del terreno, que vale
+  para las dos vías; al pasar por ella se leen la pendiente y las altitudes de cada rampa. El perfil
+  es inventado, pero influye en cómo aceleran y frenan los trenes. Tiene cuatro carriles: la vía 2
+  (←, sentido Madrid) sobre la vía 1 (→, sentido Sevilla), y por fuera sus apartaderos.
   - Cada **tren** va dentro de su carril, con su velocidad en km/h dentro y detrás su nombre
-    (delante si detrás no cabe). La forma dice la familia y el color, el tipo. Los **viajeros** son
+    (delante si detrás no cabe), con ▲ si está subiendo o ▼ si está bajando. La forma dice la familia y el color, el tipo. Los **viajeros** son
     una flecha de morro afilado con ventanillas (Intercity azul, Alvia violeta, regional turquesa).
     Las **mercancías** son un rectángulo de testero plano, con la locomotora al frente más oscura
     y vagones con el dibujo de su carga: cisternas (marrón), contenedores (azul), carbón (hueso),

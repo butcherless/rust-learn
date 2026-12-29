@@ -182,7 +182,7 @@ pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;paddin
     <li>ninguna rampa supera <b>7,5 ‰</b>, un límite del simulador, ni la característica real de su zona y su sentido donde se conoce (toda la línea menos los 8 km de Vadollano a Linares-Baeza);</li>
     <li>un tramo de 15 km o menos tiene una sola rampa uniforme; los demás, de 2 a 8, una por cada 11 km más o menos, que cambian en un límite de cantón;</li>
     <li>como mucho una de cada cuatro rampas de un tramo pasa del 90 % del máximo.</li>
-  </ul><p>Son 51 rampas, y la más fuerte es de 7,2 ‰, entre Valdepeñas y Linares-Baeza. La tabla está en <code>docs/trazado-madrid-sevilla.md</code>. El panel las dibuja sobre cada tramo, de izquierda a derecha. Madrid – Valencia no tiene perfil.</p></div>
+  </ul><p>Son 51 rampas, y la más fuerte es de 7,2 ‰, entre Valdepeñas y Linares-Baeza. La tabla está en <code>docs/trazado-madrid-sevilla.md</code>. El panel dibuja su silueta sobre cada tramo (IMP-19). Madrid – Valencia no tiene perfil.</p></div>
 
   <h3>Bloqueo y ocupación</h3>
   <div class="rule"><b class="id">BLQ-01</b><p><span class="new">Cambia.</span> La ocupación la mantiene el sistema a partir de los eventos de contador de ejes: <code>EjeEntra(cantón)</code> marca el cantón ocupado; <code>EjeSale(cantón)</code>, cuando pasa la cola, lo libera. Nunca se deduce de una posición calculada por el sistema.</p><p class="ex"><b>v4: los pulsos de los contadores no llevan el tren; ver COM-02 y COM-03.</b></p></div>
@@ -644,6 +644,7 @@ pub async fn train_actor(
 
   <h3>Implementación</h3>
   <div class="rule"><b class="id">IMP-18</b><p><span class="new">Nueva.</span> Selección de línea. <code>LineId</code> (<code>madrid-sevilla</code> por omisión, o <code>madrid-valencia</code>) construye la geometría con <code>Line::build</code>; la <code>Line</code> sabe su protección, su velocidad máxima (<code>Line::vmax</code>, que sustituye a <code>effective_vmax</code> en el tren, el ETA y las tablas) y sus tipos (<code>Line::kinds</code>). La web muestra solo los tipos de la línea en el selector y en la tabla de tipos, y las cabeceras dicen «PZB / ETCS» y «Zugart (PZB)». Los doce colores de Madrid – Valencia cumplen IMP-17: a una distancia CIELAB de 22,8 como mínimo de los del cuadro, de 31 de los tipos de Madrid – Sevilla y de 33 entre sí.</p></div>
+  <div class="rule"><b class="id">IMP-19</b><p><span class="new">Nueva.</span> Subidas y bajadas en el cuadro, sin cifras. Encima de cada tramo de una línea con perfil (GEO-13) se dibuja la <b>silueta</b> del terreno, de PK menor a mayor, que vale para las dos vías: se lee en el sentido en que va el tren. Cada fila tiene su propia escala de altura, y el alto de la franja son como mínimo <b>60 m</b>, para que un tramo casi llano lo parezca. La pendiente, los PK y las altitudes de cada rampa se leen al pasar por encima. Cada tren lleva detrás de su nombre <b>▲</b> si su cabeza está en una subida y <b>▼</b> si está en una bajada, en su sentido de la marcha y contando la rampa de escenario (ETC-07); por debajo de <b>0,5 ‰</b> no lleva nada.</p></div>
 
   <h3 id="fuentes-valencia">Fuentes de esta línea</h3>
   <ul>
