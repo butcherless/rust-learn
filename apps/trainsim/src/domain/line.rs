@@ -274,20 +274,20 @@ const MADRID_SEVILLA_PROFILE: [(Meters, Meters); 34] = [
     (127_500.0, 683.0),
     (137_500.0, 645.0),
     // ASJ – MZN
-    (163_100.0, 616.0),
-    (178_100.0, 657.0),
-    (185_600.0, 645.0),
+    (160_600.0, 619.0),
+    (170_600.0, 649.0),
+    (188_100.0, 660.0),
     // MZN – VDP
     (209_800.0, 679.0),
     (217_300.0, 709.0),
     // VDP – LBZ
-    (237_400.0, 652.0),
-    (242_400.0, 622.0),
-    (257_400.0, 588.0),
-    (264_900.0, 551.0),
-    (274_900.0, 485.0),
-    (287_400.0, 453.0),
-    (302_400.0, 345.0),
+    (239_900.0, 646.0),
+    (247_400.0, 605.0),
+    (257_400.0, 605.0),
+    (267_400.0, 560.0),
+    (277_400.0, 488.0),
+    (289_900.0, 430.0),
+    (302_400.0, 348.0),
     // LBZ – ESP
     (324_700.0, 255.0),
     // ESP – AND
@@ -918,6 +918,39 @@ mod tests {
         });
         let valencia = Line::madrid_valencia().expect("línea válida");
         assert!(valencia.profile().is_flat());
+    }
+
+    #[test]
+    fn geo_13_no_ramp_exceeds_the_characteristic_one_of_the_real_line() {
+        // (desde, hasta, subiendo hacia Sevilla, subiendo hacia Madrid), en m y ‰: las fuentes,
+        // en docs/trazado-madrid-sevilla.md.
+        let real = [
+            (0.0, 48_700.0, 9.0, 11.0),
+            (48_700.0, 64_200.0, 6.0, 5.0),
+            (64_200.0, 120_000.0, 10.0, 7.0),
+            (120_000.0, 148_100.0, 6.0, 7.0),
+            (148_100.0, 163_900.0, 6.0, 5.0),
+            (163_900.0, 184_800.0, 6.0, 0.0),
+            (184_800.0, 197_300.0, 6.0, 5.0),
+            (197_300.0, 239_000.0, 7.0, 4.0),
+            (239_000.0, 248_500.0, 13.0, 7.0),
+            (248_500.0, 256_000.0, 13.0, 0.0),
+            (256_000.0, 266_000.0, 0.0, 15.0),
+            (266_000.0, 306_700.0, 0.0, 16.0),
+        ];
+        let line = line();
+        real.into_iter()
+            .for_each(|(low, high, to_sevilla, to_madrid)| {
+                line.profile().between(low, high).for_each(|r| {
+                    let slope = r.per_mille();
+                    assert!(
+                        (-to_madrid..=to_sevilla).contains(&slope),
+                        "PK {} a {}: {slope}",
+                        r.start,
+                        r.end
+                    );
+                });
+            });
     }
 
     #[test]

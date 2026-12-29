@@ -39,7 +39,7 @@ De dónde sale la altitud de cada estación de la tabla `MADRID_SEVILLA` de `src
 
 ## Perfil de pendientes (inventado)
 
-**No es el perfil real**: las altitudes de las estaciones son las de arriba, pero los puntos intermedios se inventaron una vez, con un sorteo que cumple el criterio de GEO-13, y quedaron fijos en `MADRID_SEVILLA_PROFILE` (`src/domain/line.rs`). Los trenes aceleran y frenan con él (TRN-14).
+**No es el perfil real**: las altitudes de las estaciones son las de arriba, pero los puntos intermedios se inventaron una vez, con un sorteo y retoques a mano para cumplir el criterio de GEO-13, y quedaron fijos en `MADRID_SEVILLA_PROFILE` (`src/domain/line.rs`). Los trenes aceleran y frenan con él (TRN-14).
 
 Son 51 rampas y la más fuerte es de 7,2 ‰, con un límite de 7,5. La pendiente es la de la vía 1 (hacia Sevilla): positiva si sube; en la vía 2 cambia de signo.
 
@@ -58,21 +58,21 @@ Son 51 rampas y la más fuerte es de 7,2 ‰, con un límite de 7,5. La pendient
 | VCA – ASJ | 1 | 120,0 | 127,5 | 7,5 | 672,28 | 683 | +1,4 |
 | VCA – ASJ | 2 | 127,5 | 137,5 | 10,0 | 683 | 645 | −3,8 |
 | VCA – ASJ | 3 | 137,5 | 148,1 | 10,6 | 645 | 648,78 | +0,4 |
-| ASJ – MZN | 1 | 148,1 | 163,1 | 15,0 | 648,78 | 616 | −2,2 |
-| ASJ – MZN | 2 | 163,1 | 178,1 | 15,0 | 616 | 657 | +2,7 |
-| ASJ – MZN | 3 | 178,1 | 185,6 | 7,5 | 657 | 645 | −1,6 |
-| ASJ – MZN | 4 | 185,6 | 197,3 | 11,7 | 645 | 656,56 | +1,0 |
+| ASJ – MZN | 1 | 148,1 | 160,6 | 12,5 | 648,78 | 619 | −2,4 |
+| ASJ – MZN | 2 | 160,6 | 170,6 | 10,0 | 619 | 649 | +3,0 |
+| ASJ – MZN | 3 | 170,6 | 188,1 | 17,5 | 649 | 660 | +0,6 |
+| ASJ – MZN | 4 | 188,1 | 197,3 | 9,2 | 660 | 656,56 | −0,4 |
 | MZN – VDP | 1 | 197,3 | 209,8 | 12,5 | 656,56 | 679 | +1,8 |
 | MZN – VDP | 2 | 209,8 | 217,3 | 7,5 | 679 | 709 | +4,0 |
 | MZN – VDP | 3 | 217,3 | 224,9 | 7,6 | 709 | 698,45 | −1,4 |
-| VDP – LBZ | 1 | 224,9 | 237,4 | 12,5 | 698,45 | 652 | −3,7 |
-| VDP – LBZ | 2 | 237,4 | 242,4 | 5,0 | 652 | 622 | −6,0 |
-| VDP – LBZ | 3 | 242,4 | 257,4 | 15,0 | 622 | 588 | −2,3 |
-| VDP – LBZ | 4 | 257,4 | 264,9 | 7,5 | 588 | 551 | −4,9 |
-| VDP – LBZ | 5 | 264,9 | 274,9 | 10,0 | 551 | 485 | −6,6 |
-| VDP – LBZ | 6 | 274,9 | 287,4 | 12,5 | 485 | 453 | −2,6 |
-| VDP – LBZ | 7 | 287,4 | 302,4 | 15,0 | 453 | 345 | −7,2 |
-| VDP – LBZ | 8 | 302,4 | 314,7 | 12,3 | 345 | 281,02 | −5,2 |
+| VDP – LBZ | 1 | 224,9 | 239,9 | 15,0 | 698,45 | 646 | −3,5 |
+| VDP – LBZ | 2 | 239,9 | 247,4 | 7,5 | 646 | 605 | −5,5 |
+| VDP – LBZ | 3 | 247,4 | 257,4 | 10,0 | 605 | 605 | 0,0 |
+| VDP – LBZ | 4 | 257,4 | 267,4 | 10,0 | 605 | 560 | −4,5 |
+| VDP – LBZ | 5 | 267,4 | 277,4 | 10,0 | 560 | 488 | −7,2 |
+| VDP – LBZ | 6 | 277,4 | 289,9 | 12,5 | 488 | 430 | −4,6 |
+| VDP – LBZ | 7 | 289,9 | 302,4 | 12,5 | 430 | 348 | −6,6 |
+| VDP – LBZ | 8 | 302,4 | 314,7 | 12,3 | 348 | 281,02 | −5,4 |
 | LBZ – ESP | 1 | 314,7 | 324,7 | 10,0 | 281,02 | 255 | −2,6 |
 | LBZ – ESP | 2 | 324,7 | 340,9 | 16,2 | 255 | 248,53 | −0,4 |
 | ESP – AND | 1 | 340,9 | 348,4 | 7,5 | 248,53 | 216 | −4,3 |
@@ -96,3 +96,28 @@ Son 51 rampas y la más fuerte es de 7,2 ‰, con un límite de 7,5. La pendient
 | LDR – BRN | 3 | 535,9 | 550,1 | 14,2 | 30 | 22 | −0,6 |
 | BRN – LRC | 1 | 550,1 | 559,9 | 9,8 | 22 | 14,35 | −0,8 |
 | LRC – SSJ | 1 | 559,9 | 571,1 | 11,2 | 14,35 | 9 | −0,5 |
+
+### Comparación con la línea real
+
+Rampas características por zona y sentido (la que se usa para calcular la carga máxima), y la mayor del perfil en ella. Un test comprueba que ninguna rampa inventada supera la real.
+
+| Zona | PK (km) | Real hacia Sevilla (‰) | Perfil | Real hacia Madrid (‰) | Perfil |
+|:--|:--|--:|--:|--:|--:|
+| Madrid – Aranjuez | 0,0 – 48,7 | 9 | 0,0 | 11 | 5,2 |
+| Aranjuez – Castillejo-Añover | 48,7 – 64,2 | 6 | 4,6 | 5 | 0,2 |
+| Castillejo-Añover – Villacañas | 64,2 – 120,0 | 10 | 4,8 | 7 | 0,4 |
+| Villacañas – Alcázar de San Juan | 120,0 – 148,1 | 6 | 1,4 | 7 | 3,8 |
+| Alcázar de San Juan – Marañón | 148,1 – 163,9 | 6 | 3,0 | 5 | 2,4 |
+| Marañón – Herrera de la Mancha | 163,9 – 184,8 | 6 | 3,0 | 0 | 0,0 |
+| Herrera de la Mancha – Manzanares | 184,8 – 197,3 | 6 | 0,6 | 5 | 0,4 |
+| Manzanares – Santa Cruz de Mudela | 197,3 – 239,0 | 7 | 4,0 | 4 | 3,5 |
+| Santa Cruz de Mudela – Peñalajo | 239,0 – 248,5 | 13 | 0,0 | 7 | 5,5 |
+| Peñalajo – Almuradiel | 248,5 – 256,0 | 13 | 0,0 | 0 | 0,0 |
+| Almuradiel – Venta de Cárdenas | 256,0 – 266,0 | 0 | 0,0 | 15 | 4,5 |
+| Venta de Cárdenas – Vadollano | 266,0 – 306,7 | 0 | 0,0 | 16 | 7,2 |
+
+- **Fuentes**: FCMAF, [línea 300](https://fcmaf.es/Ferrocarriles/300.htm) y [línea 400](https://fcmaf.es/Ferrocarriles/400.htm) (página de aficionados), y, de Santa Cruz a Vadollano, un fragmento del mapa de Adif de 2018 reproducido en [Antropología Experimental 19, texto 23](https://revistaselectronicas.ujaen.es/index.php/rae/article/download/4449/4375/18040) (figura 3), que coincide con FCMAF en 13 y 16 ‰.
+- **PK aproximados**: el de Castillejo-Añover y el de Marañón son los de sus subestaciones; el de Herrera, el inicio de la variante contigua; el de Vadollano, los 8 km hasta Linares-Baeza del mapa.
+- **Rampa máxima real**: 18 ‰, del PK 268,0 al 266,6 hacia Madrid. El perfil es mucho más suave que Despeñaperros.
+- **Sin comprobar**: de Vadollano a Sevilla. En el fragmento del mapa se lee 11 ‰ de Espeluy a Córdoba, pero los demás números son ilegibles. El mapa vigente de Adif no se pudo descargar (error 403).
+- **Límite normativo**: no se ha encontrado; los 7,5 ‰ son una decisión del simulador.

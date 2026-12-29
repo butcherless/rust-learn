@@ -176,10 +176,10 @@ pre{background:var(--soft);border:1px solid var(--line);border-radius:8px;paddin
   <div class="rule"><b class="id">GEO-05</b><p>Un cantón cubre [inicio, fin). Para un tren de ida, la cabeza en <code>p</code> está en el cantón con inicio ≤ p &lt; fin; para uno de vuelta, en el que cumple inicio &lt; p ≤ fin.</p></div>
   <div class="rule"><b class="id">GEO-06</b><p>Nombre de un cantón: <code>ORI–DES C<i>ii</i></code> con dos cifras dentro del tramo (hasta C36). Nombre de un grupo: <code>ORI–DES G<i>i</i></code>.</p></div>
   <div class="rule"><b class="id">GEO-12</b><p><span class="new">Nueva.</span> Altitud de las estaciones. Cada estación de Madrid – Sevilla tiene su altitud sobre el nivel del mar, que el panel muestra en metros enteros bajo su PK. Fija los extremos del perfil de cada tramo (GEO-13). Las estaciones de Madrid – Valencia no la tienen, y el JSON da <code>null</code>.</p><p class="ex">Aranjuez, 493,63 m: «494 m».</p></div>
-  <div class="rule"><b class="id">GEO-13</b><p><span class="new">Nueva.</span> Perfil de pendientes de Madrid – Sevilla, <b>inventado</b>: ninguna fuente consultada da las rampas reales. Es un dato fijo de la línea, con este criterio:</p>
+  <div class="rule"><b class="id">GEO-13</b><p><span class="new">Nueva.</span> Perfil de pendientes de Madrid – Sevilla, <b>inventado</b>: las fuentes solo dan la rampa característica real de cada zona, no el perfil. Es un dato fijo de la línea, con este criterio:</p>
   <ul>
     <li>pasa por la altitud de cada estación (GEO-12), así que la media de cada tramo es la de sus altitudes;</li>
-    <li>ninguna rampa supera <b>7,5 ‰</b>;</li>
+    <li>ninguna rampa supera <b>7,5 ‰</b>, un límite del simulador, ni la característica real de su zona y su sentido donde se conoce (hasta Vadollano, PK 306,7);</li>
     <li>un tramo de 15 km o menos tiene una sola rampa uniforme; los demás, de 2 a 8, una por cada 11 km más o menos, que cambian en un límite de cantón;</li>
     <li>como mucho una de cada cuatro rampas de un tramo pasa del 90 % del máximo.</li>
   </ul><p>Son 51 rampas, y la más fuerte es de 7,2 ‰, entre Valdepeñas y Linares-Baeza. La tabla está en <code>docs/trazado-madrid-sevilla.md</code>. El panel las dibuja sobre cada tramo, de izquierda a derecha. Madrid – Valencia no tiene perfil.</p></div>
@@ -557,7 +557,7 @@ pub async fn train_actor(
     <thead><tr><th>Valor o regla</th><th>Respaldo</th></tr></thead>
     <tbody>
       <tr><td>Geometría: 228 cantones por vía, último entre 1,25 y 3,75 km, grupos (GEO-02, GEO-03)</td><td>Cálculo de la especificación, comprobado en los tests con la tabla de tramos.</td></tr>
-      <tr><td>Perfil de pendientes de Madrid – Sevilla (GEO-13, TRN-14)</td><td>Inventado: decisión del simulador.</td></tr>
+      <tr><td>Perfil de pendientes de Madrid – Sevilla (GEO-13, TRN-14)</td><td>Inventado: decisión del simulador, por debajo de las rampas características de FCMAF y de Adif donde se conocen.</td></tr>
       <tr><td>Altitud de las estaciones de Madrid – Sevilla (GEO-12)</td><td>Wikipedia en español; Atocha, Córdoba y Brenes, estimadas con el modelo del terreno EU-DEM. Sin contrastar con Adif. El detalle, en <code>docs/trazado-madrid-sevilla.md</code>.</td></tr>
       <tr><td>Valores de la PZB (PZB-01 a PZB-09)</td><td>Ril 483 de DB InfraGO y las demás fuentes de abajo.</td></tr>
       <tr><td>Carga remolcada y vagones (TRN-04), tracción</td><td>Fórmulas de la especificación; los tests reproducen 2836 t y 2303 t en 5 ‰, 25 / 36 / 25 / 26 / 23 vagones y 2 min 25 s de un IC hasta 160 km/h. Los valores de tracción y frenado de cada tipo, en las fuentes de material rodante.</td></tr>
