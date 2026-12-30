@@ -1,6 +1,7 @@
 //! Draws an [`App`]: the input panel and the grouped report side by side (stacked on narrow
 //! terminals), the forecast below them when the terminal is tall enough, then the disclaimer and
-//! the help line. It only reads the state.
+//! the help line. When the whole report does not fit, a compact one starts with the total. It only
+//! reads the state.
 
 use std::iter::once;
 use std::slice;
@@ -43,6 +44,10 @@ const MARKER: &str = "●";
 const MILESTONE_DATE: &str = "%b-%d";
 /// A blank line, the heading, the timeline, the dates and the amounts.
 const MILESTONE_ROWS: usize = 5;
+/// Replaces the good wishes on the compact report's border.
+const COMPACT_HINT: &str = "Enlarge the terminal for the full report";
+/// The compact report's borders and its total.
+const COMPACT_MIN_HEIGHT: u16 = 3;
 const HELP: &str = "Tab/↓ next · Shift+Tab/↑ previous · ←/→ change type · Del clear · Esc/q quit";
 
 /// Draws `app` on the whole frame.
@@ -50,7 +55,8 @@ pub fn draw(app: &App, frame: &mut Frame) {
     let area = frame.area();
     let side_by_side = area.width >= SIDE_BY_SIDE_MIN_WIDTH;
     let main_height = if side_by_side {
-        Constraint::Length(report_height())
+        // Never more than what the footer and the help line leave.
+        Constraint::Length(report_height().min(area.height.saturating_sub(2)))
     } else {
         Constraint::Fill(1)
     };
@@ -86,16 +92,21 @@ pub fn draw(app: &App, frame: &mut Frame) {
             .spacing(1)
             .areas(main)
     } else {
-        Layout::vertical([Constraint::Length(input_height()), Constraint::Fill(1)]).areas(main)
+        // The report keeps room for its total, even if the input panel has to shrink.
+        let input = input_height().min(main.height.saturating_sub(COMPACT_MIN_HEIGHT));
+        Layout::vertical([Constraint::Length(input), Constraint::Fill(1)]).areas(main)
     };
 
     frame.render_widget(
         Paragraph::new(input_lines(app)).block(panel(" Input ", Color::Cyan)),
         input_area,
     );
-    let report_block = panel(" Report ", Color::Green)
-        .title_bottom(Line::from(format!(" {GOOD_LUCK} ")).green().right_aligned());
+    let compact = report_area.height < report_height();
+    let report_block = report_panel(compact);
     match app.report() {
+        Ok(report) if compact => {
+            frame.render_widget(compact_table(&report).block(report_block), report_area);
+        }
         Ok(report) => frame.render_widget(report_table(&report).block(report_block), report_area),
         Err(error) => frame.render_widget(
             Paragraph::new(Line::from(format!("⚠ {error}")).red().bold())
@@ -143,41 +154,72 @@ fn choice_text(dismissal: Dismissal) -> String {
     format!("◀ {dismissal} ▶")
 }
 
+/// The report's panel. The compact one has no vertical padding, and says how to see the rest.
+fn report_panel(compact: bool) -> Block<'static> {
+    let block = panel(" Report ", Color::Green);
+    if compact {
+        block
+            .padding(Padding::horizontal(PADDING.left))
+            .title_bottom(Line::from(format!(" {COMPACT_HINT} ")).yellow())
+    } else {
+        block.title_bottom(Line::from(format!(" {GOOD_LUCK} ")).green().right_aligned())
+    }
+}
+
+/// The total first, then as many concepts as fit, for a panel too short for [`report_table`].
+fn compact_table(report: &Report) -> Table<'static> {
+    let concepts = GROUPS
+        .iter()
+        .flat_map(|group| group.concepts)
+        .map(|concept| concept_row(*concept, report));
+    let rows: Vec<Row> = once(total_row(report)).chain(concepts).collect();
+    Table::new(rows, columns(report))
+}
+
 /// The grouped report: a header, each group under an orange heading, and the total.
 fn report_table(report: &Report) -> Table<'static> {
     let rule = || Row::new([RULE, RULE]).dark_gray();
-    let concepts = GROUPS.iter().flat_map(|group| group.concepts);
-    let value_width = value_width(
-        concepts.chain(once(&Concept::Total)),
-        slice::from_ref(report),
-    );
     let groups = GROUPS.iter().map(|group| {
         let heading = Row::new([group.title]).style(Style::new().fg(ORANGE).bold());
-        let items = group.concepts.iter().map(move |concept| {
-            Row::new([
-                Cell::from(format!("{INDENT}{}", concept.label())),
-                value_cell(concept.value(report)).cyan(),
-            ])
-        });
+        let items = group
+            .concepts
+            .iter()
+            .map(move |concept| concept_row(*concept, report));
         once(heading).chain(items)
     });
-    let total = Row::new([
-        Cell::from(Concept::Total.label()).bold(),
-        value_cell(Concept::Total.value(report)).green().bold(),
-    ]);
     let rows: Vec<Row> = once(rule())
         .chain(separated(groups, || Row::new([""; 2])))
-        .chain([rule(), total])
+        .chain([rule(), total_row(report)])
         .collect();
-    Table::new(
-        rows,
-        [Constraint::Fill(1), Constraint::Length(to_u16(value_width))],
-    )
-    .header(
+    Table::new(rows, columns(report)).header(
         Row::new([Cell::from("Concept"), value_cell("Value".to_owned())])
             .gray()
             .bold(),
     )
+}
+
+/// The table's columns: the concepts, and the values as wide as the longest one.
+fn columns(report: &Report) -> [Constraint; 2] {
+    let concepts = GROUPS.iter().flat_map(|group| group.concepts);
+    let width = value_width(
+        concepts.chain(once(&Concept::Total)),
+        slice::from_ref(report),
+    );
+    [Constraint::Fill(1), Constraint::Length(to_u16(width))]
+}
+
+fn concept_row(concept: Concept, report: &Report) -> Row<'static> {
+    Row::new([
+        Cell::from(format!("{INDENT}{}", concept.label())),
+        value_cell(concept.value(report)).cyan(),
+    ])
+}
+
+fn total_row(report: &Report) -> Row<'static> {
+    Row::new([
+        Cell::from(Concept::Total.label()).bold(),
+        value_cell(Concept::Total.value(report)).green().bold(),
+    ])
 }
 
 /// The columns that the longest value of `concepts` in `reports` takes, [`MIN_VALUE_WIDTH`] at
@@ -515,6 +557,39 @@ mod tests {
         let narrow = screen(&app(), 60, 40);
         assert!(!titles_on_one_row(&narrow), "{narrow}");
         assert_shows(&narrow, &["24,358"]);
+    }
+
+    #[test]
+    fn the_total_shows_on_short_terminals_with_a_hint() {
+        [(70, 24), (70, 18), (60, 10), (80, 21), (80, 16), (76, 10)]
+            .into_iter()
+            .for_each(|(width, height)| {
+                let text = screen(&app(), width, height);
+                assert_shows(
+                    &text,
+                    &[
+                        "TOTAL SEVERANCE PAY",
+                        "24,358",
+                        COMPACT_HINT,
+                        "Disclaimer",
+                        "Tab/↓",
+                    ],
+                );
+            });
+        [(70, 37), (80, 22)]
+            .into_iter()
+            .for_each(|(width, height)| {
+                let text = screen(&app(), width, height);
+                assert_shows(&text, &["TOTAL SEVERANCE PAY", GOOD_LUCK]);
+                assert!(!text.contains(COMPACT_HINT), "{text}");
+            });
+    }
+
+    #[test]
+    fn the_compact_report_shows_the_concepts_that_fit() {
+        let text = screen(&app(), 70, 24);
+        assert_shows(&text, &["Annual pay", "145.21", "2026-11-07"]);
+        assert!(!text.contains("Days of salary"), "{text}");
     }
 
     #[test]

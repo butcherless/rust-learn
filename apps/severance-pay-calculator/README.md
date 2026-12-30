@@ -80,6 +80,8 @@ ET), and the taxation of the severance.
 Invalid input shows an error in place of the report and never blocks typing. An annual pay with
 thousands separators, such as `53.000`, is invalid, because it could also mean 53. The panels sit side
 by side from 76 columns, and the forecast appears when the terminal is tall enough, with the milestones if there is room.
+When the whole report does not fit (below 22 rows, or 37 with the panels stacked), a compact one shows the total first and then the
+values that fit.
 
 | Exit code | Meaning |
 |---|---|
