@@ -6,6 +6,9 @@
 //! - `KindDto` repite a propósito los nombres de `MarkKind`, porque son el formato del fichero; el
 //!   dominio no conoce serde.
 //! - `decode` valida a través de los constructores del dominio.
+//! - Un campo desconocido es un error: el siguiente guardado lo borraría. `decode` mira antes la
+//!   versión (`VersionDto`), para que un fichero de una versión posterior dé `DecodeError::Version` y
+//!   no un campo desconocido.
 //! - `load` devuelve un `Calendar` vacío si el fichero no existe.
 //! - `weekend` y `reduced_days` son nombres de día en inglés; si faltan, toman el valor por
 //!   defecto.
@@ -78,7 +81,14 @@ pub enum StoreError {
     },
 }
 
+/// Solo la versión del fichero, sin mirar el resto.
+#[derive(Debug, Deserialize)]
+struct VersionDto {
+    version: u32,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct FileDto {
     version: u32,
     #[serde(default = "default_weekend")]
@@ -93,6 +103,7 @@ struct FileDto {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct HoursDto {
     laborable: f64,
     reducido: f64,
@@ -132,6 +143,7 @@ impl HoursDto {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct YearDto {
     year: i16,
     #[serde(default = "default_quota")]
@@ -143,6 +155,7 @@ struct YearDto {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct MarkDto {
     id: u32,
     kind: KindDto,
@@ -252,9 +265,6 @@ impl TryFrom<FileDto> for Calendar {
     type Error = DecodeError;
 
     fn try_from(dto: FileDto) -> Result<Self, Self::Error> {
-        if !(1..=VERSION).contains(&dto.version) {
-            return Err(DecodeError::Version(dto.version));
-        }
         let weekend = parse_weekdays(&dto.weekend)?;
         let reduced_days = parse_weekdays(&dto.reduced_days)?;
         // Las de la raíz (versión 1) se comprueban aunque no haya años.
@@ -304,6 +314,10 @@ impl From<&Calendar> for FileDto {
 
 /// Lee un calendario de un texto JSON, comprobando todas las reglas.
 pub fn decode(text: &str) -> Result<Calendar, DecodeError> {
+    let VersionDto { version } = serde_json::from_str(text)?;
+    if !(1..=VERSION).contains(&version) {
+        return Err(DecodeError::Version(version));
+    }
     serde_json::from_str::<FileDto>(text)?.try_into()
 }
 
@@ -472,7 +486,10 @@ mod tests {
         };
         [
             ("{".to_owned(), "EOF while parsing an object at line 1 column 1"),
-            (r#"{ "version": 3 }"#.to_owned(), "versión 3 no soportada; se esperaba la 2 o anterior"),
+            (
+                r#"{ "version": 3, "new": 1 }"#.to_owned(),
+                "versión 3 no soportada; se esperaba la 2 o anterior",
+            ),
             (
                 r#"{ "version": 1, "weekend": ["sabado"] }"#.to_owned(),
                 "día de la semana no válido: «sabado»; usa monday, tuesday… sunday",
@@ -518,6 +535,38 @@ mod tests {
                 decode(&text).map_err(|error| error.to_string()).err().as_deref(),
                 Some(message),
                 "{text}"
+            );
+        });
+    }
+
+    #[test]
+    fn rf_11_unknown_fields_are_rejected_instead_of_lost() {
+        [
+            ("file", r#"{ "version": 2, "reduced_day": ["monday"] }"#, "reduced_day"),
+            (
+                "year",
+                r#"{ "version": 2, "years": [{ "year": 2026, "vacation_cuota": 10 }] }"#,
+                "vacation_cuota",
+            ),
+            (
+                "hours",
+                r#"{ "version": 2, "years": [{ "year": 2026, "hours": { "laborable": 8, "reducido": 6, "laborable_verano": 8, "reducido_verano": 6, "noche": 5 } }] }"#,
+                "noche",
+            ),
+            (
+                "mark",
+                r#"{ "version": 2, "years": [{ "year": 2026, "marks": [{ "id": 1, "kind": "festivo", "from": "2026-03-03", "to": "2026-03-03", "desc": "x" }] }] }"#,
+                "desc",
+            ),
+        ]
+        .into_iter()
+        .for_each(|(case, text, field)| {
+            let error = decode(text).map_err(|error| error.to_string()).err();
+            assert!(
+                error.as_ref().is_some_and(
+                    |error| error.starts_with(&format!("unknown field `{field}`, expected "))
+                ),
+                "{case}: {error:?}"
             );
         });
     }
