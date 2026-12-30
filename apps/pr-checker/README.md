@@ -89,7 +89,7 @@ repository replace the old ones as they arrive.
 | `m`, then `y` | Merge the selected pull request |
 | `c`, then `y` | Close the selected pull request without merging |
 | `r` | Fetch the pull requests and the workflow runs again (ignored while fetching) |
-| `q` / `Esc` / `Ctrl+C` | Quit |
+| `q` / `Esc` / `Ctrl+C` | Quit. If a merge or close is in progress, wait for it first; if it fails, stay to show why |
 
 ## Configuration
 

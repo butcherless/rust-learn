@@ -98,7 +98,7 @@ pub enum Message {
     Cancel,
     /// Fetch the pull requests again.
     Refresh,
-    /// Leave the UI.
+    /// Leave the UI, after the merge or close in progress if there is one.
     Quit,
     /// Half a second passed while fetching: the light blinks (FR13).
     Tick,
@@ -199,6 +199,8 @@ pub struct App {
     confirming: Option<(Action, PrRef)>,
     /// The pull request being merged or closed. Only one at a time.
     acting: Option<(Action, PrRef)>,
+    /// Whether to leave once the merge or close in progress is done.
+    quitting: bool,
     /// The latest unfinished workflow runs of each project, in the order of the configuration:
     /// `None` until its first ones arrive. A refresh keeps them until the new ones arrive.
     runs: Vec<Option<RunsReport>>,
@@ -237,6 +239,7 @@ impl App {
             fetch: None,
             confirming: None,
             acting: None,
+            quitting: false,
             runs: vec![None; projects.len()],
             done: Vec::new(),
         };
@@ -299,6 +302,9 @@ impl App {
         if let Some((action, pull_request)) = &self.confirming {
             return format!("{} {pull_request}", action.confirmation());
         }
+        if let (true, Some((action, pull_request))) = (self.quitting, &self.acting) {
+            return format!("{} {pull_request}, then quitting…", action.running());
+        }
         match &self.status {
             Status::Loading => format!(
                 "{LOADING} {}/{}",
@@ -332,6 +338,14 @@ impl App {
     /// Computes the next state for `message`, and the effect the event loop must perform.
     pub fn update(self, message: Message) -> (Self, Effect) {
         match message {
+            // Leaving now would drop the request, sent or not, without telling its result.
+            Message::Quit if self.acting.is_some() => (
+                Self {
+                    quitting: true,
+                    ..self.unconfirmed()
+                },
+                Effect::None,
+            ),
             Message::Quit => (self, Effect::Quit),
             // Any other key cancels a merge or close waiting for its confirmation.
             // A fetch in progress is not restarted.
@@ -343,7 +357,7 @@ impl App {
             Message::Act(action) => (self.ask_selected(action), Effect::None),
             Message::Confirm => self.confirmed(),
             Message::Acted(action, pull_request, result) => {
-                (self.acted(action, pull_request, result), Effect::None)
+                self.acted(action, pull_request, result)
             }
             Message::Tick => (self.ticked(), Effect::None),
             Message::Fetched(index, report) => (self.fetched(index, report), Effect::None),
@@ -527,12 +541,25 @@ impl App {
         }
     }
 
-    fn acted(self, action: Action, pull_request: PrRef, result: Result<(), SourceError>) -> Self {
+    /// Ends the merge or close in progress. If the user asked to quit meanwhile, a success leaves,
+    /// and a failure stays to show why.
+    fn acted(
+        self,
+        action: Action,
+        pull_request: PrRef,
+        result: Result<(), SourceError>,
+    ) -> (Self, Effect) {
+        let effect = if self.quitting && result.is_ok() {
+            Effect::Quit
+        } else {
+            Effect::None
+        };
         let app = Self {
             acting: None,
+            quitting: false,
             ..self
         };
-        match result {
+        let app = match result {
             Ok(()) => Self {
                 done: app
                     .done
@@ -545,7 +572,8 @@ impl App {
             .map_slots(|slots| slots)
             .with_status(Status::Acted(action, pull_request)),
             Err(error) => app.with_status(Status::ActFailed(action, pull_request, error)),
-        }
+        };
+        (app, effect)
     }
 }
 
@@ -879,6 +907,30 @@ mod tests {
     fn quit_asks_to_leave() {
         assert_eq!(loaded().update(Message::Quit).1, Effect::Quit);
         assert_eq!(loading().update(Message::Quit).1, Effect::Quit);
+    }
+
+    #[test]
+    fn quitting_waits_for_the_action_in_progress_and_stays_if_it_fails() {
+        let (waiting, effect) = run(
+            loaded(),
+            [
+                Message::Act(Action::Merge),
+                Message::Confirm,
+                Message::Quit,
+                Message::Quit,
+            ],
+        );
+        assert_eq!(effect, Effect::None);
+        assert_eq!(waiting.status(), "Merging a/b#1, then quitting…");
+
+        let acted = |result| Message::Acted(Action::Merge, first_pull_request(), result);
+        let (_, effect) = waiting.clone().update(acted(Ok(())));
+        assert_eq!(effect, Effect::Quit);
+
+        let (failed, effect) = waiting.update(acted(Err(SourceError::NotMergeable)));
+        assert_eq!(effect, Effect::None);
+        assert_eq!(failed.status(), "Cannot merge a/b#1: not mergeable");
+        assert_eq!(failed.update(Message::Quit).1, Effect::Quit);
     }
 
     #[test]
