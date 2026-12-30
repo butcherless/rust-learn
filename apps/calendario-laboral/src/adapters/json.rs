@@ -12,7 +12,8 @@
 //! - `load` devuelve un `Calendar` vacío si el fichero no existe.
 //! - `weekend` y `reduced_days` son nombres de día en inglés; si faltan, toman el valor por
 //!   defecto.
-//! - `save` escribe `<fichero>.tmp` y lo renombra.
+//! - `save` escribe `<fichero>.tmp` y lo renombra. Si la ruta es un enlace simbólico, lo hace junto
+//!   al fichero al que apunta (`real_path`), para no sustituir el enlace.
 //! - Escribe la versión 2 (`VERSION`), con `hours` en cada año. Lee también la 1: sus `hours` de la
 //!   raíz se aplican a los años sin las suyas, y el primer cambio guarda el fichero en la versión
 //!   2.
@@ -341,18 +342,30 @@ pub fn load(path: &Path) -> Result<Calendar, StoreError> {
     }
 }
 
+/// El fichero que hay que escribir: `path` o, si es un enlace simbólico, su destino, aunque aún no
+/// exista.
+fn real_path(path: &Path) -> PathBuf {
+    fs::canonicalize(path)
+        .or_else(|_| {
+            fs::read_link(path)
+                .map(|target| path.parent().unwrap_or_else(|| Path::new("")).join(target))
+        })
+        .unwrap_or_else(|_| path.to_owned())
+}
+
 /// Guarda el calendario en `path`. Escribe un fichero temporal al lado y lo renombra, así un
 /// fallo nunca deja un calendario a medio escribir (RN-13).
 pub fn save(path: &Path, calendar: &Calendar) -> Result<(), StoreError> {
+    let real = real_path(path);
     let temporary = PathBuf::from(
-        [path.as_os_str(), ".tmp".as_ref()]
+        [real.as_os_str(), ".tmp".as_ref()]
             .into_iter()
             .collect::<OsString>(),
     );
     encode(calendar)
         .map_err(io::Error::other)
         .and_then(|json| fs::write(&temporary, json))
-        .and_then(|()| fs::rename(&temporary, path))
+        .and_then(|()| fs::rename(&temporary, &real))
         .map_err(|source| StoreError::Write {
             path: path.to_owned(),
             source,
@@ -580,6 +593,32 @@ mod tests {
         let leftovers = fs::exists(PathBuf::from(format!("{}.tmp", path.display())));
         assert_eq!(leftovers.ok(), Some(false));
         assert!(fs::remove_file(&path).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rf_11_saving_through_a_symbolic_link_changes_its_target() {
+        let calendar = marked(&[(MarkKind::Holiday, "2026-03-03", "2026-03-03")]);
+        [("existing", true), ("not-yet", false)]
+            .into_iter()
+            .for_each(|(case, exists)| {
+                let target = temp_path(&format!("target-{case}"));
+                let link = temp_path(&format!("link-{case}"));
+                if exists {
+                    assert!(save(&target, &Calendar::default()).is_ok(), "{case}");
+                }
+                // El destino es relativo al directorio del enlace.
+                let relative = target.file_name().expect("file name");
+                assert!(
+                    std::os::unix::fs::symlink(relative, &link).is_ok(),
+                    "{case}"
+                );
+                assert!(save(&link, &calendar).is_ok(), "{case}");
+                assert!(link.is_symlink(), "{case}");
+                assert_eq!(load(&target).ok(), Some(calendar.clone()), "{case}");
+                assert!(fs::remove_file(&link).is_ok(), "{case}");
+                assert!(fs::remove_file(&target).is_ok(), "{case}");
+            });
     }
 
     #[test]
