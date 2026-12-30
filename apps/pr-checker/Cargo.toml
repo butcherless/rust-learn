@@ -13,10 +13,10 @@ crossterm = { version = "0.29.0", features = ["event-stream"] }
 futures = "0.3.34"
 open = "5.4.5"
 ratatui = "0.30.2"
-reqwest = { version = "0.13.5", features = ["json"] }
+reqwest = { version = "0.13.6", features = ["json"] }
 serde = { version = "1.0.230", features = ["derive"] }
-thiserror = "2.0.24"
-tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "sync", "time"] }
+thiserror = "2.0.27"
+tokio = { version = "1.55.1", features = ["macros", "rt-multi-thread", "sync", "time"] }
 toml = "1.2.3"
 
 [dev-dependencies]
