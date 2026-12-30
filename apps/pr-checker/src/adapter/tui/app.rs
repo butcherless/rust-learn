@@ -433,10 +433,17 @@ impl App {
         }
     }
 
+    /// Ends the fetch. The summary only replaces its progress: what else happened meanwhile, such
+    /// as a merge that failed, stays for the user to read.
     fn finished(self) -> Self {
+        let status = if self.status == Status::Loading {
+            Status::Summary
+        } else {
+            self.status
+        };
         Self {
             fetch: None,
-            status: Status::Summary,
+            status,
             ..self
         }
     }
@@ -668,6 +675,13 @@ pub mod fixtures {
             .collect()
     }
 
+    /// The messages of a refresh that brings `reports`, in order, and finishes.
+    pub fn refresh_of(reports: Vec<ProjectReport>) -> Vec<Message> {
+        iter::once(Message::Refresh)
+            .chain(fetch_of(reports))
+            .collect()
+    }
+
     /// Applies `messages` in order, returning the final state and the last effect.
     pub fn run(app: App, messages: impl IntoIterator<Item = Message>) -> (App, Effect) {
         messages
@@ -739,7 +753,7 @@ mod tests {
 
     use super::fixtures::{
         FIRST_URL, closed, fetch_of, first_pull_request, key, loaded, loaded_with, loading, merged,
-        reports, run, url,
+        refresh_of, reports, run, url,
     };
     use crate::adapter::view::fixtures::{pull_request, report};
     use crate::adapter::view::{RowKind, rows};
@@ -1054,7 +1068,7 @@ mod tests {
             "already merged"
         );
 
-        let still_listed = run(app.clone(), fetch_of(reports())).0;
+        let still_listed = run(app.clone(), refresh_of(reports())).0;
         assert_eq!(first_switch(&still_listed), Some(Checkbox::On));
         assert_eq!(still_listed.rows()[0].kind, RowKind::MergedPullRequest);
         assert_eq!(
@@ -1073,6 +1087,32 @@ mod tests {
         let dropped = run(app, [Message::Fetched(0, without_it)]).0;
         assert_eq!(first_switch(&dropped), Some(Checkbox::Off));
         assert_eq!(dropped.rows()[0].kind, RowKind::OpenPullRequest);
+    }
+
+    #[test]
+    fn the_end_of_a_fetch_keeps_what_an_action_said() {
+        let ask = [
+            Message::Refresh,
+            Message::Act(Action::Merge),
+            Message::Confirm,
+        ];
+        let acted = |result| Message::Acted(Action::Merge, first_pull_request(), result);
+        [
+            ("in progress", None, "Merging a/b#1…"),
+            ("done", Some(acted(Ok(()))), "Merged a/b#1"),
+            (
+                "failed",
+                Some(acted(Err(SourceError::NotMergeable))),
+                "Cannot merge a/b#1: not mergeable",
+            ),
+        ]
+        .into_iter()
+        .for_each(|(case, result, status)| {
+            let messages = ask.clone().into_iter().chain(result);
+            let app = run(loaded(), messages.chain(fetch_of(reports()))).0;
+            assert_eq!(app.status(), status, "{case}");
+            assert_eq!(app.light(), Light::Failed, "{case}: the fetch ended");
+        });
     }
 
     #[test]
@@ -1203,7 +1243,7 @@ mod tests {
                 );
             });
 
-        let still_listed = run(app.clone(), fetch_of(reports())).0;
+        let still_listed = run(app.clone(), refresh_of(reports())).0;
         assert_eq!(still_listed.rows()[0].kind, RowKind::ClosedPullRequest);
         assert_eq!(
             still_listed.status(),
