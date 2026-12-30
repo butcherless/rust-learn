@@ -78,6 +78,6 @@ The shared rules are in the root `CLAUDE.md`. In this project:
 
 ## Library versions
 
-- **ratatui 0.30**: use `try_init` and `try_restore`; `init` panics.
+- **ratatui 0.30**: use `try_init` and `try_restore`; `init` panics. `try_init` leaves raw mode on when it fails, so `run` calls `try_restore` then too.
 - Import crossterm through `ratatui::crossterm`. There is no direct crossterm dependency, which avoids compiling two copies.
 - **jiff 1.0** (`civil::Date`): dates are parsed with its `FromStr`, strict ISO 8601 in both the flags and the form, so `2021-10-1` is not a date. `checked_add(n.months())` clamps to the month's last day like chrono's `checked_add_months`, and `a - b` is a `Span` whose `get_days()` never fails.

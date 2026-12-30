@@ -15,9 +15,14 @@ use crate::domain::Input;
 use crate::tui::app::{App, Effect, message};
 
 /// Runs the UI, starting from `input`'s values, until the user quits. The terminal is restored
-/// also when the loop fails.
+/// also when the start or the loop fails.
 pub fn run(input: Input) -> io::Result<()> {
-    let mut terminal = ratatui::try_init()?;
+    let mut terminal = ratatui::try_init().inspect_err(|_| {
+        // `try_init` turns raw mode on first and undoes nothing if a later step fails. Restoring
+        // can fail for the same reason, but it turns raw mode off first; the start's error is
+        // the one to report.
+        let _ = ratatui::try_restore();
+    })?;
     let result = event_loop(&mut terminal, App::from(input));
     let restored = ratatui::try_restore();
     result.and(restored)
