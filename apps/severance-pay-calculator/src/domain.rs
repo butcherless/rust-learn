@@ -258,9 +258,11 @@ pub fn months_later(date: Date, months: u32) -> Option<Date> {
     date.checked_add(i64::from(months).months()).ok()
 }
 
-/// The largest multiple of `step` that the report's total reaches.
+/// The largest multiple of `step` that the report's total reaches. The total is rounded to cents
+/// first, because `f64` can leave one that is exactly a multiple just below it.
 pub fn milestone(report: &Report, step: f64) -> f64 {
-    (report.total / step).floor() * step
+    let cents = (report.total * 100.0).round();
+    (cents / 100.0 / step).floor() * step
 }
 
 /// Formats `value` with `decimals` decimals and a comma every three digits, like Python's
@@ -585,6 +587,22 @@ mod tests {
         ]
         .map(|(date, level, total)| (date.to_owned(), level, total.to_owned()));
         assert_eq!(summary, expected);
+    }
+
+    #[test]
+    fn a_total_exactly_on_a_multiple_reaches_it() {
+        // 146 months × 20 / 12 × 94,500 / 365 = 63,000, which `f64` leaves just below.
+        let input = Input {
+            annual_pay: 94_500.0,
+            dismissal: Dismissal::Objective,
+            initial_date: date(2010, 1, 1),
+            current_date: date(2022, 1, 15),
+        };
+        let first = milestones(input, 1_000.0, 12)
+            .expect("valid input")
+            .first()
+            .map(|r| (r.input.current_date, r.months, milestone(r, 1_000.0)));
+        assert_eq!(first, Some((date(2022, 2, 1), 146, 63_000.0)));
     }
 
     #[test]
