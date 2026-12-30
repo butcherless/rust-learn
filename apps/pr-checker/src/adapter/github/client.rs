@@ -89,11 +89,20 @@ pub struct GithubClient {
 impl GithubClient {
     /// Creates a client for the API at `base_url`.
     pub fn new(base_url: &str, token: GithubToken) -> Result<Self, GithubClientError> {
+        Self::with_timeout(base_url, token, REQUEST_TIMEOUT)
+    }
+
+    /// Creates a client for the API at `base_url` whose requests fail after `timeout`.
+    pub fn with_timeout(
+        base_url: &str,
+        token: GithubToken,
+        timeout: Duration,
+    ) -> Result<Self, GithubClientError> {
         let base_url = Url::parse(base_url)
             .ok()
             .filter(|url| !url.cannot_be_a_base())
             .ok_or_else(|| GithubClientError::InvalidBaseUrl(base_url.to_owned()))?;
-        let http = Client::builder().timeout(REQUEST_TIMEOUT).build()?;
+        let http = Client::builder().timeout(timeout).build()?;
         Ok(Self {
             http,
             base_url,
@@ -136,11 +145,7 @@ impl GithubClient {
         Ok(url)
     }
 
-    fn pull_url(&self, project: &Project, number: u64) -> Result<Url, SourceError> {
-        self.pulls_path(project, &[&number.to_string()])
-    }
-
-    fn close_url(&self, project: &Project, number: PrNumber) -> Result<Url, SourceError> {
+    fn pull_url(&self, project: &Project, number: PrNumber) -> Result<Url, SourceError> {
         self.pulls_path(project, &[&number.to_string()])
     }
 
@@ -182,6 +187,42 @@ impl GithubClient {
         response.json::<T>().await.map_err(body_error)
     }
 
+    /// Sends a request that changes something, and gives the status of its answer, or `None` when
+    /// it may have been done without an answer that says so: the connection was lost or timed out
+    /// after being made, or GitHub answered with a server error, as it does when it takes more
+    /// than 10 seconds.
+    async fn write(
+        &self,
+        request: RequestBuilder,
+    ) -> Result<Option<(StatusCode, RateHeaders)>, SourceError> {
+        let _permit = self.queue().await?;
+        match request.send().await {
+            Ok(response) if response.status().is_server_error() => Ok(None),
+            Ok(response) => Ok(Some((
+                response.status(),
+                RateHeaders::from(response.headers()),
+            ))),
+            Err(error) if error.is_connect() => Err(transport_error(error)),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// Reads the pull request to learn whether a change without an answer was `done`. If it was
+    /// not, or can't be read, it may still be on its way, so the result is unknown.
+    async fn check(
+        &self,
+        project: &Project,
+        number: PrNumber,
+        done: impl Fn(&PullRequestDto) -> bool,
+    ) -> Result<(), SourceError> {
+        self.get(self.pull_url(project, number)?)
+            .await
+            .ok()
+            .filter(done)
+            .map(|_| ())
+            .ok_or(SourceError::Unconfirmed)
+    }
+
     /// Merges the pull request if its head is still `head`, so commits pushed after it was fetched
     /// are never merged unseen. Any success status means it was merged, so the body is not read.
     async fn put_merge(
@@ -190,45 +231,36 @@ impl GithubClient {
         number: PrNumber,
         head: &CommitSha,
     ) -> Result<(), SourceError> {
-        let _permit = self.queue().await?;
-        let response = self
+        let request = self
             .request(Method::PUT, self.merge_url(project, number)?)
             .json(&MergeRequestDto {
                 merge_method: MERGE_METHOD,
                 sha: head.as_str(),
-            })
-            .send()
-            .await
-            .map_err(transport_error)?;
-
-        let status = response.status();
-        if status.is_success() {
-            Ok(())
-        } else {
-            Err(map_merge_status(
-                status,
-                RateHeaders::from(response.headers()),
-            ))
+            });
+        match self.write(request).await? {
+            Some((status, _)) if status.is_success() => Ok(()),
+            Some((status, rate)) => Err(map_merge_status(status, rate)),
+            None => self.check(project, number, |dto| dto.merged).await,
         }
     }
 
     /// Closes the pull request. Any success status means it was closed, so the body is not read.
     async fn patch_closed(&self, project: &Project, number: PrNumber) -> Result<(), SourceError> {
-        let _permit = self.queue().await?;
-        let response = self
-            .request(Method::PATCH, self.close_url(project, number)?)
+        let request = self
+            .request(Method::PATCH, self.pull_url(project, number)?)
             .json(&UpdateRequestDto {
                 state: CLOSED_STATE,
-            })
-            .send()
-            .await
-            .map_err(transport_error)?;
-
-        let status = response.status();
-        if status.is_success() {
-            Ok(())
-        } else {
-            Err(map_status(status, RateHeaders::from(response.headers())))
+            });
+        match self.write(request).await? {
+            Some((status, _)) if status.is_success() => Ok(()),
+            Some((status, rate)) => Err(map_status(status, rate)),
+            None => {
+                // A merged pull request is closed too, but not by this request.
+                self.check(project, number, |dto| {
+                    dto.state == CLOSED_STATE && !dto.merged
+                })
+                .await
+            }
         }
     }
 
@@ -237,7 +269,10 @@ impl GithubClient {
     async fn fetch(&self, project: &Project) -> Result<Vec<PullRequest>, SourceError> {
         let listed: Vec<PullRequestDto> = self.get(self.pulls_url(project)?).await?;
         stream::iter(listed)
-            .map(|dto| async move { self.get(self.pull_url(project, dto.number)?).await })
+            .map(|dto| async move {
+                self.get(self.pull_url(project, PrNumber::from(dto.number))?)
+                    .await
+            })
             .buffered(DETAIL_CONCURRENCY)
             .map_ok(to_domain)
             .try_collect()

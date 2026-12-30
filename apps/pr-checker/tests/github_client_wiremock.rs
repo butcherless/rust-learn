@@ -292,6 +292,100 @@ async fn a_close_without_permission_is_unauthorized() {
     assert_eq!(close_on(mock).await, Err(SourceError::Unauthorized));
 }
 
+/// How long the client of the tests below waits for an answer.
+const TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Merges and closes pull request #7 on a server that answers both with `write`, and then the
+/// pull request with `read`.
+async fn write_and_read(
+    write: ResponseTemplate,
+    read: ResponseTemplate,
+) -> [Result<(), SourceError>; 2] {
+    let server = MockServer::start().await;
+    let mocks = [
+        merge(7).respond_with(write.clone()),
+        Mock::given(method("PATCH")).respond_with(write),
+        pull(7).respond_with(read),
+    ];
+    join_all(mocks.into_iter().map(|mock| mock.mount(&server))).await;
+    let client =
+        GithubClient::with_timeout(&server.uri(), GithubToken::new(TOKEN), TIMEOUT).unwrap();
+    let (widgets, number) = (project(PROJECT), PrNumber::from(7));
+    let head = CommitSha::from(HEAD.to_owned());
+    [
+        client.merge(&widgets, number, &head).await,
+        client.close(&widgets, number).await,
+    ]
+}
+
+/// GitHub may do the change and still not say so in time, so the pull request tells.
+#[tokio::test]
+async fn a_change_without_an_answer_is_checked_on_the_pull_request() {
+    let state = |state: &str, merged: bool| {
+        let body = with_field(pull_request_json(7, false), "state", json!(state));
+        ResponseTemplate::new(200).set_body_json(with_field(body, "merged", json!(merged)))
+    };
+    let late = || ResponseTemplate::new(200).set_delay(4 * TIMEOUT);
+    let unknown = || Err(SourceError::Unconfirmed);
+    let cases = [
+        (
+            "late, merged",
+            late(),
+            state("closed", true),
+            [Ok(()), unknown()],
+        ),
+        (
+            "late, closed",
+            late(),
+            state("closed", false),
+            [unknown(), Ok(())],
+        ),
+        (
+            "late, open",
+            late(),
+            state("open", false),
+            [unknown(), unknown()],
+        ),
+        (
+            "late, unreadable",
+            late(),
+            ResponseTemplate::new(500),
+            [unknown(), unknown()],
+        ),
+        (
+            "server error, merged",
+            ResponseTemplate::new(502),
+            state("closed", true),
+            [Ok(()), unknown()],
+        ),
+    ];
+
+    let results = join_all(cases.map(|(case, write, read, expected)| async move {
+        (case, write_and_read(write, read).await, expected)
+    }))
+    .await;
+
+    results
+        .into_iter()
+        .for_each(|(case, result, expected)| assert_eq!(result, expected, "{case}"));
+}
+
+#[tokio::test]
+async fn a_change_that_never_reached_github_is_unavailable() {
+    // Bind a free port, then close it, so connecting is refused.
+    let address = TcpListener::bind("127.0.0.1:0")
+        .and_then(|listener| listener.local_addr())
+        .unwrap();
+    let client = GithubClient::new(&format!("http://{address}"), GithubToken::new(TOKEN)).unwrap();
+
+    let result = client.close(&project(PROJECT), PrNumber::from(7)).await;
+
+    assert!(
+        matches!(result, Err(SourceError::Unavailable(_))),
+        "result: {result:?}"
+    );
+}
+
 /// A workflow run as the API returns it, with only the fields that are read.
 fn run_json(name: &str, status: &str) -> Value {
     json!({"name": name, "head_branch": "main", "event": "push", "status": status})

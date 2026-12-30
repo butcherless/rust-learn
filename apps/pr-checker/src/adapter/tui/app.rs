@@ -318,6 +318,10 @@ impl App {
             Status::Unsafe(url) => format!("Not opening an address that is not https: {url}"),
             Status::Acting(action, pull_request) => format!("{} {pull_request}…", action.running()),
             Status::Acted(action, pull_request) => format!("{} {pull_request}", action.done()),
+            // It may have been done, so it doesn't say that it could not.
+            Status::ActFailed(action, pull_request, error @ SourceError::Unconfirmed) => {
+                format!("{} {pull_request}: {error}", action.running())
+            }
             Status::ActFailed(action, pull_request, error) => {
                 format!("Cannot {} {pull_request}: {error}", action.verb())
             }
@@ -1132,6 +1136,27 @@ mod tests {
         .0;
         assert_eq!(first_switch(&app), Some(Checkbox::Off));
         assert_eq!(app.status(), "Cannot merge a/b#1: not mergeable");
+    }
+
+    #[test]
+    fn an_action_without_an_answer_does_not_claim_that_it_failed() {
+        [
+            (Action::Merge, "Merging a/b#1"),
+            (Action::Close, "Closing a/b#1"),
+        ]
+        .into_iter()
+        .for_each(|(action, start)| {
+            let result = Err(SourceError::Unconfirmed);
+            let messages = [
+                Message::Act(action),
+                Message::Confirm,
+                Message::Acted(action, first_pull_request(), result),
+            ];
+            assert_eq!(
+                run(loaded(), messages).0.status(),
+                format!("{start}: no answer, refresh to see whether it was done")
+            );
+        });
     }
 
     #[test]

@@ -35,6 +35,9 @@ pub enum SourceError {
     /// The pull request has other commits at its head than the ones that were fetched.
     #[error("its commits changed, refresh and review them")]
     HeadChanged,
+    /// A merge or close was sent, but no answer says whether it was done.
+    #[error("no answer, refresh to see whether it was done")]
+    Unconfirmed,
 }
 
 /// `, retry in N s` when the wait is known, and nothing otherwise.

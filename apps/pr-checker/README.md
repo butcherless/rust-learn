@@ -69,9 +69,12 @@ says `closed`, and the summary counts it as closed. The other column's checkbox 
 stays like that until a fetch no longer lists it.
 
 Only the commits that were fetched are merged: if someone pushes more afterwards, GitHub refuses
-the merge and the status line asks you to refresh and review them. If GitHub refuses (conflicts, a draft or a branch
-rule for a merge, missing permission for either), the row stays orange and the status line says
-why.
+the merge and the status line asks you to refresh and review them. When GitHub doesn't answer in
+time, the pull request is read again to see whether it was merged or closed; if that doesn't tell,
+the status line says so, and a refresh (`r`) shows it once GitHub finishes.
+
+If GitHub refuses (conflicts, a draft or a branch rule for a merge, missing permission for
+either), the row stays orange and the status line says why.
 
 Below the pull requests, a **Running workflows** panel lists the GitHub Actions runs of every
 repository that have not finished: project, workflow, branch, event and status, in orange while in

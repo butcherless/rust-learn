@@ -19,6 +19,11 @@ pub struct PullRequestDto {
     /// it is `null` while GitHub computes it.
     #[serde(default)]
     pub mergeable: Option<bool>,
+    /// `open` or `closed`, also once merged.
+    pub state: String,
+    /// Whether it was merged. Only the single pull request endpoint returns it.
+    #[serde(default)]
+    pub merged: bool,
     /// The branch it wants to merge.
     pub head: HeadDto,
 }
