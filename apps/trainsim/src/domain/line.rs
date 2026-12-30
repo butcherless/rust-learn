@@ -8,6 +8,7 @@
 //! - [`Line::crossed_junctions`] da las juntas que cruza un punto del tren al moverse (COM-02).
 //! - [`Line::profile`] da sus rampas (GEO-13) y [`Line::admits_grade`], lo que exigen a la carga
 //!   de los mercancías (TRN-14).
+//! - [`Place::plane`] proyecta las coordenadas de una estación en el mapa (GEO-14).
 //! - [`Line::canton_name`] y [`Line::group_name`] nombran cantones y grupos (GEO-06).
 
 use std::ops::Range;
@@ -119,6 +120,31 @@ pub struct Station {
     pub pk: Meters,
     /// Sobre el nivel del mar; `None` si no hay fuente (GEO-12). Solo se muestra.
     pub altitude: Option<Meters>,
+    /// Dónde está; `None` si no se ha buscado (GEO-14). Solo se muestra, en el mapa.
+    pub place: Option<Place>,
+}
+
+/// Un punto del terreno: latitud y longitud en grados (GEO-14).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub lat: f64,
+    pub lon: f64,
+}
+
+/// El paralelo en el que el mapa no deforma, en grados: el del centro de Madrid – Sevilla (GEO-14).
+const MAP_PARALLEL: f64 = 38.9;
+/// Los km de un grado de latitud.
+const KM_PER_DEGREE: f64 = 111.32;
+
+impl Place {
+    /// Su proyección en el mapa, en km hacia el este y hacia el sur: equirrectangular, que en una
+    /// línea de este tamaño conserva las distancias con un error menor del 3 % (GEO-14).
+    pub fn plane(self) -> (f64, f64) {
+        (
+            self.lon * MAP_PARALLEL.to_radians().cos() * KM_PER_DEGREE,
+            -self.lat * KM_PER_DEGREE,
+        )
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -233,27 +259,56 @@ pub struct Line {
     profile: Profile,
 }
 
-/// Las 18 estaciones de la línea Madrid – Sevilla, con códigos propios del simulador, su PK y su
-/// altitud (GEO-12). De dónde sale cada altitud está en `docs/trazado-madrid-sevilla.md`.
-const MADRID_SEVILLA: [(&str, &str, Meters, Meters); 18] = [
-    ("MPA", "Madrid-Puerta de Atocha", 0.0, 627.0),
-    ("ARJ", "Aranjuez", 48_700.0, 493.63),
-    ("VCA", "Villacañas", 120_000.0, 672.28),
-    ("ASJ", "Alcázar de San Juan", 148_100.0, 648.78),
-    ("MZN", "Manzanares", 197_300.0, 656.56),
-    ("VDP", "Valdepeñas", 224_900.0, 698.45),
-    ("LBZ", "Linares-Baeza", 314_700.0, 281.02),
-    ("ESP", "Espeluy", 340_900.0, 248.53),
-    ("AND", "Andújar", 362_800.0, 199.0),
-    ("VDR", "Villa del Río", 387_400.0, 166.73),
-    ("MTR", "Montoro", 397_600.0, 199.0),
-    ("COR", "Córdoba", 442_000.0, 125.0),
-    ("PSD", "Posadas", 472_500.0, 90.0),
-    ("PDR", "Palma del Río", 492_800.0, 63.0),
-    ("LDR", "Lora del Río", 515_900.0, 41.0),
-    ("BRN", "Brenes", 550_100.0, 22.0),
-    ("LRC", "La Rinconada", 559_900.0, 14.35),
-    ("SSJ", "Sevilla-Santa Justa", 571_100.0, 9.0),
+/// Las 18 estaciones de la línea Madrid – Sevilla, con códigos propios del simulador, su PK, su
+/// altitud (GEO-12) y sus coordenadas (GEO-14): latitud y longitud, en grados. De dónde salen está
+/// en `docs/trazado-madrid-sevilla.md`.
+const MADRID_SEVILLA: [(&str, &str, Meters, Meters, f64, f64); 18] = [
+    (
+        "MPA",
+        "Madrid-Puerta de Atocha",
+        0.0,
+        627.0,
+        40.4075,
+        -3.69167,
+    ),
+    ("ARJ", "Aranjuez", 48_700.0, 493.63, 40.03488, -3.61828),
+    ("VCA", "Villacañas", 120_000.0, 672.28, 39.62197, -3.33033),
+    (
+        "ASJ",
+        "Alcázar de San Juan",
+        148_100.0,
+        648.78,
+        39.39572,
+        -3.20567,
+    ),
+    ("MZN", "Manzanares", 197_300.0, 656.56, 39.0058, -3.37065),
+    ("VDP", "Valdepeñas", 224_900.0, 698.45, 38.7634, -3.39592),
+    (
+        "LBZ",
+        "Linares-Baeza",
+        314_700.0,
+        281.02,
+        38.06919,
+        -3.58928,
+    ),
+    ("ESP", "Espeluy", 340_900.0, 248.53, 38.01014, -3.83225),
+    ("AND", "Andújar", 362_800.0, 199.0, 38.02819, -4.06603),
+    ("VDR", "Villa del Río", 387_400.0, 166.73, 37.9814, -4.28382),
+    ("MTR", "Montoro", 397_600.0, 199.0, 38.00801, -4.38234),
+    ("COR", "Córdoba", 442_000.0, 125.0, 37.88848, -4.78958),
+    ("PSD", "Posadas", 472_500.0, 90.0, 37.80394, -5.10631),
+    ("PDR", "Palma del Río", 492_800.0, 63.0, 37.71808, -5.29278),
+    ("LDR", "Lora del Río", 515_900.0, 41.0, 37.66114, -5.53097),
+    ("BRN", "Brenes", 550_100.0, 22.0, 37.5463, -5.86677),
+    ("LRC", "La Rinconada", 559_900.0, 14.35, 37.48, -5.94009),
+    (
+        "SSJ",
+        "Sevilla-Santa Justa",
+        571_100.0,
+        9.0,
+        37.39247,
+        -5.97481,
+    ),
 ];
 
 /// Los puntos intermedios del perfil de Madrid – Sevilla, `(PK, altitud)`: **inventados**, con el
@@ -470,18 +525,19 @@ impl Line {
             "Madrid – Sevilla",
             MADRID_SEVILLA
                 .iter()
-                .map(|&(code, name, pk, altitude)| Station {
+                .map(|&(code, name, pk, altitude, lat, lon)| Station {
                     code,
                     name,
                     pk,
                     altitude: Some(altitude),
+                    place: Some(Place { lat, lon }),
                 })
                 .collect(),
         )
         .map(|line| {
             let mut points: Vec<(Meters, Meters)> = MADRID_SEVILLA
                 .iter()
-                .map(|&(_, _, pk, altitude)| (pk, altitude))
+                .map(|&(_, _, pk, altitude, _, _)| (pk, altitude))
                 .chain(MADRID_SEVILLA_PROFILE)
                 .collect();
             points.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -532,6 +588,7 @@ impl Line {
                     name,
                     pk,
                     altitude: None,
+                    place: None,
                 })
                 .collect(),
             CantonRule::Braking(ETCS_BRAKING_CANTON),
@@ -880,6 +937,7 @@ mod tests {
             name: code,
             pk,
             altitude: None,
+            place: None,
         }
     }
 
@@ -968,6 +1026,25 @@ mod tests {
         assert_eq!(sevilla.last(), Some(&Some(9.0)));
         let valencia = altitudes(&Line::madrid_valencia().expect("línea válida"));
         assert!(valencia.iter().all(Option::is_none), "{valencia:?}");
+    }
+
+    #[test]
+    fn geo_14_only_madrid_sevilla_has_places_and_they_fit_its_pks() {
+        let line = line();
+        line.stations().windows(2).for_each(|ends| {
+            let [(x0, y0), (x1, y1)] =
+                [0, 1].map(|i| ends[i].place.expect("tiene coordenadas").plane());
+            let straight = 1000.0 * (x1 - x0).hypot(y1 - y0);
+            let track = ends[1].pk - ends[0].pk;
+            // La vía nunca es más corta que la recta, ni da rodeos de más del 40 %.
+            assert!(
+                (1.0..1.4).contains(&(track / straight)),
+                "{}: {track} m de vía y {straight} m en línea recta",
+                ends[1].name
+            );
+        });
+        let valencia = Line::madrid_valencia().expect("línea válida");
+        assert!(valencia.stations().iter().all(|s| s.place.is_none()));
     }
 
     #[test]

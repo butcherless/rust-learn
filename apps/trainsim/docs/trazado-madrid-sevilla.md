@@ -1,4 +1,4 @@
-# Altitudes y perfil de pendientes de Madrid – Sevilla
+# Altitudes, coordenadas y perfil de pendientes de Madrid – Sevilla
 
 De dónde sale la altitud de cada estación de la tabla `MADRID_SEVILLA` de `src/domain/line.rs` (regla GEO-12). La línea es la convencional, por Alcázar de San Juan y Linares-Baeza, no la de alta velocidad. Consultado el 29-12-2026; **sin contrastar con Adif**.
 
@@ -36,6 +36,33 @@ De dónde sale la altitud de cada estación de la tabla `MADRID_SEVILLA` de `src
 - **Villacañas y Linares-Baeza**: la ficha y los modelos difieren entre 6 y 9 m; se mantiene la ficha.
 - **Altitud de la población**: no se usa, porque se mide en otro punto (Madrid 657 m, Córdoba 111 m, Brenes 18 m, según Wikipedia).
 - **Pendientes de la tabla**: son medias entre estaciones y ocultan las rampas reales, como las de Despeñaperros entre Valdepeñas y Linares-Baeza.
+
+## Coordenadas
+
+Las de la ficha de cada estación en Wikipedia en español, redondeadas a cinco decimales (GEO-14); consultadas el 30-12-2026 y **sin contrastar con Adif**. Solo sirven para dibujar el mapa (IMP-20).
+
+| Código | Estación | Latitud (°) | Longitud (°) |
+|:--|:--|--:|--:|
+| MPA | Madrid-Puerta de Atocha | 40,4075 | −3,69167 |
+| ARJ | Aranjuez | 40,03488 | −3,61828 |
+| VCA | Villacañas | 39,62197 | −3,33033 |
+| ASJ | Alcázar de San Juan | 39,39572 | −3,20567 |
+| MZN | Manzanares | 39,0058 | −3,37065 |
+| VDP | Valdepeñas | 38,7634 | −3,39592 |
+| LBZ | Linares-Baeza | 38,06919 | −3,58928 |
+| ESP | Espeluy | 38,01014 | −3,83225 |
+| AND | Andújar | 38,02819 | −4,06603 |
+| VDR | Villa del Río | 37,9814 | −4,28382 |
+| MTR | Montoro | 38,00801 | −4,38234 |
+| COR | Córdoba | 37,88848 | −4,78958 |
+| PSD | Posadas | 37,80394 | −5,10631 |
+| PDR | Palma del Río | 37,71808 | −5,29278 |
+| LDR | Lora del Río | 37,66114 | −5,53097 |
+| BRN | Brenes | 37,5463 | −5,86677 |
+| LRC | La Rinconada | 37,48 | −5,94009 |
+| SSJ | Sevilla-Santa Justa | 37,39247 | −5,97481 |
+
+Entre cada dos estaciones, los km de vía son entre 1,01 y 1,36 veces la línea recta, así que las coordenadas son coherentes con los PK. El mapa une las estaciones con rectas: no dibuja el trazado real.
 
 ## Perfil de pendientes (inventado)
 

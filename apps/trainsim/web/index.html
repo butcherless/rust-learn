@@ -86,6 +86,7 @@
   tr.picked td { background: #12333b; }
   tr[data-train] { cursor: pointer; }
   .hidden { display: none !important; }
+  a { color: var(--accent); }
   table { border-collapse: collapse; width: 100%; }
   th, td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
   th { color: var(--muted); font-weight: 500; }
@@ -128,6 +129,7 @@
   <div class="clock"><span>Madrid</span><b id="madrid">--:--:--</b></div>
   <label>Factor <select id="factor"></select></label>
   <button id="pause">Pausa</button>
+  <a href="/map" target="_blank" id="map-link" class="hidden">Mapa</a>
   <span id="status" class="status">conectando…</span>
   <div class="summary" id="summary"></div>
 </header>
@@ -230,6 +232,7 @@ function buildControls(p) {
   options($("kind"), s.kinds, (k) => k.code, (k) => k.name);
   options($("grade"), s.grades, (g) => g.value, (g) => g.text);
   $("slope-box").classList.toggle("hidden", !s.slopes_enabled);
+  $("map-link").classList.toggle("hidden", !p.rows[0].from.map);
   options($("slope-section"), p.rows.map((r, i) => [i, `${r.from.code}–${r.to.code}`]), ([i]) => i, ([, t]) => t);
   options($("slope"), s.slopes, (v) => v.value, (v) => v.text);
   options($("minutes"), s.intervals, (m) => m, (m) => m);

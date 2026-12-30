@@ -125,13 +125,30 @@ clap sale con 2.
 - **Registro**: los últimos 150 avisos, el más reciente arriba, con la hora UTC de quien los emite.
 - **Tablas**: los tramos, los tipos de tren y la carga de los mercancías con la pendiente actual.
 
+## El mapa
+
+El enlace **Mapa** de la cabecera abre `http://127.0.0.1:8080/map`, una vista aparte de la línea
+Madrid – Sevilla entera, a escala y con el norte arriba. Entre estaciones la vía es una recta, no el
+trazado real. Madrid – Valencia no tiene mapa.
+
+- Cada **tren** va a la derecha de su sentido de la marcha, con el color de su tipo: una flecha los
+  viajeros y un bloque las mercancías. Lleva un anillo rojo si está parado.
+- Su **etiqueta** es el nombre; **Velocidad en la etiqueta** le añade los km/h. Las etiquetas se
+  apartan para no pisarse; si alguna no cabe, su tren se sigue viendo.
+- Al pulsar un tren, en el mapa o en la lista, se ven su sentido, velocidad, PK, próxima estación,
+  ETA, estado y composición.
+
+El mapa no envía órdenes: el factor de tiempo y la pausa se cambian en el puesto de mando.
+
+## Qué sabe el puesto
+
 La ETA, el tren anterior, el PK, la velocidad, la PZB y la posición de cada tren en el cuadro los da
 el simulador: un CTC
 real no los conoce, y el puesto no los usa para decidir.
 
 ## API
 
-La página usa las tres primeras rutas; todas sirven para guiones:
+El puesto de mando usa las tres primeras rutas y el mapa, solo `GET /events`; todas sirven para guiones:
 
 - `GET /events`: el panel en JSON cada 250 ms de media (Server-Sent Events).
 - `GET /state`: el panel en JSON una vez.

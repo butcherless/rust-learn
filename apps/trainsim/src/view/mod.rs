@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::domain::interlocking::{CtcState, CtcTrack, Siding, SidingStage, TrainRecord};
 use crate::domain::line::{
-    CantonId, Line, Protection, SIDING_LENGTH, SIDING_OVERLAP, SIDING_SPAN, Station, Track,
+    CantonId, Line, Place, Protection, SIDING_LENGTH, SIDING_OVERLAP, SIDING_SPAN, Station, Track,
 };
 use crate::domain::log::Level;
 use crate::domain::post::{Post, TrafficInterval};
@@ -79,6 +79,23 @@ pub struct StationRef {
     pub pk: String,
     /// En metros enteros, con su unidad; `None` si la línea no la tiene (GEO-12).
     pub altitude: Option<String>,
+    /// Dónde cae en el mapa (IMP-20); `None` si la línea no tiene coordenadas (GEO-14).
+    pub map: Option<MapPoint>,
+}
+
+/// Un punto del mapa, en km hacia el este y hacia el sur, con un decimal (GEO-14).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct MapPoint {
+    pub east: f64,
+    pub south: f64,
+}
+
+impl From<Place> for MapPoint {
+    fn from(place: Place) -> MapPoint {
+        let (east, south) = place.plane();
+        let [east, south] = [east, south].map(|km| (km * 10.0).round() / 10.0);
+        MapPoint { east, south }
+    }
 }
 
 /// Una fila del cuadro: un tramo.
@@ -384,6 +401,7 @@ fn station_ref(s: &Station) -> StationRef {
         name: s.name,
         pk: format_km(s.pk),
         altitude: s.altitude.map(|m| format!("{m:.0} m")),
+        map: s.place.map(MapPoint::from),
     }
 }
 
@@ -1203,6 +1221,25 @@ mod tests {
             assert_eq!(row.from.altitude.as_deref(), from, "{}", line.name);
             assert_eq!(row.to.altitude.as_deref(), to, "{}", line.name);
         });
+    }
+
+    #[test]
+    fn imp_20_the_panel_places_the_stations_only_where_the_line_has_coordinates() {
+        let places = |line: Arc<Line>| -> Vec<Option<MapPoint>> {
+            let sim = Simulation::new(Arc::clone(&line), start(), Options::default());
+            let rows = view(&sim, &line).rows;
+            rows.iter().flat_map(|r| [r.from.map, r.to.map]).collect()
+        };
+        let sevilla = places(shared_line());
+        let (madrid, last) = (sevilla[0], sevilla[sevilla.len() - 1]);
+        let (madrid, last) = madrid.zip(last).expect("la línea tiene mapa");
+        assert!(sevilla.iter().all(Option::is_some));
+        assert!(
+            last.east < madrid.east && last.south > madrid.south,
+            "Sevilla, al suroeste"
+        );
+        let valencia = Arc::new(Line::madrid_valencia().expect("línea válida"));
+        assert!(places(valencia).iter().all(Option::is_none));
     }
 
     #[test]

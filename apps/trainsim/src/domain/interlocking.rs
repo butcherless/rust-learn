@@ -1372,18 +1372,21 @@ mod tests {
                     name: "A",
                     pk: 0.0,
                     altitude: None,
+                    place: None,
                 },
                 crate::domain::line::Station {
                     code: "B",
                     name: "B",
                     pk: 2_500.0,
                     altitude: None,
+                    place: None,
                 },
                 crate::domain::line::Station {
                     code: "C",
                     name: "C",
                     pk: 3_000.0,
                     altitude: None,
+                    place: None,
                 },
             ],
         )

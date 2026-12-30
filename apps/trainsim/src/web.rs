@@ -1,4 +1,4 @@
-//! El adaptador web (IMP-11): `GET /` sirve la página, `GET /events` empuja el panel cada 250 ms
+//! El adaptador web (IMP-11): `GET /` sirve la página, `GET /map` el mapa de la línea (IMP-20), `GET /events` empuja el panel cada 250 ms
 //! de media de tiempo real, con dispersión (TMP-10), como Server-Sent Events, `GET /state` lo da una vez, `GET /trains` y `GET /trains/{number}` dan los viajes (IMP-14) y
 //! `POST /orders` recibe las órdenes del operador. La
 //! página solo pinta lo que calcula [`crate::view`] y envía órdenes; no decide nada.
@@ -39,6 +39,7 @@ pub const PANEL_PERIOD: Duration = Duration::from_millis(250);
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
 const INDEX: &str = include_str!("../web/index.html");
+const MAP: &str = include_str!("../web/map.html");
 
 /// Una orden de la página. Los nombres son los del JSON que envía; serde rechaza una vía, un
 /// tipo, un mensaje, una pendiente, un intervalo o un factor que no existan.
@@ -213,6 +214,10 @@ async fn index() -> Html<&'static str> {
     Html(INDEX)
 }
 
+async fn map() -> Html<&'static str> {
+    Html(MAP)
+}
+
 async fn state(State(handles): State<Arc<Handles>>) -> axum::Json<Panel> {
     axum::Json(snapshot(&handles))
 }
@@ -271,6 +276,7 @@ fn real(wait: SignedDuration) -> Duration {
 pub fn router(handles: Arc<Handles>, closing: CancellationToken) -> Router {
     Router::new()
         .route("/", get(index))
+        .route("/map", get(map))
         .route("/state", get(state))
         .route("/trains", get(trains))
         .route("/trains/{number}", get(train))
@@ -501,21 +507,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn imp_11_the_page_and_the_state_are_served() {
+    async fn imp_11_imp_20_the_pages_and_the_state_are_served() {
         let handles = handles();
-        let response = router(Arc::clone(&handles), CancellationToken::new())
-            .oneshot(
-                Request::get("/")
-                    .body(Body::empty())
-                    .expect("petición válida"),
-            )
-            .await
-            .expect("el router responde");
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = to_bytes(response.into_body(), usize::MAX)
-            .await
-            .expect("cuerpo legible");
-        assert!(String::from_utf8_lossy(&bytes).contains("<title>Puesto de mando</title>"));
+        let pages = [
+            ("/", "<title>Puesto de mando</title>"),
+            ("/map", "<title>Mapa de la línea</title>"),
+        ];
+        for (path, title) in pages {
+            let response = router(Arc::clone(&handles), CancellationToken::new())
+                .oneshot(
+                    Request::get(path)
+                        .body(Body::empty())
+                        .expect("petición válida"),
+                )
+                .await
+                .expect("el router responde");
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let bytes = to_bytes(response.into_body(), usize::MAX)
+                .await
+                .expect("cuerpo legible");
+            assert!(String::from_utf8_lossy(&bytes).contains(title), "{path}");
+        }
         let response = router(Arc::clone(&handles), CancellationToken::new())
             .oneshot(
                 Request::get("/state")

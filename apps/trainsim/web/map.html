@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mapa de la línea</title>
+<!--
+  El mapa de la línea (especificación, IMP-20): las estaciones en su sitio y cada tren con su
+  símbolo y su etiqueta. Pinta el mismo panel que index.html (GET /events) y no envía órdenes.
+-->
+<style>
+  :root { color-scheme: dark;
+    --bg: #0e1116; --panel: #161b22; --line: #2b3240; --text: #d7dde6; --muted: #8b95a5; --rail: #6b7585;
+    --selected: #22d3ee; --hp0: #ff5a49; --accent: #4aa3ff; }
+  * { box-sizing: border-box; min-width: 0; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; overflow-x: clip; }
+  header { padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; }
+  h1 { font-size: 20px; line-height: 1.15; margin: 0; }
+  header p { margin: 0; color: var(--muted); }
+  a { color: var(--accent); }
+  button { background: #222b38; color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 6px 12px; font: inherit; cursor: pointer; }
+  button[aria-pressed=true] { background: var(--text); color: var(--bg); border-color: var(--text); font-weight: 600; }
+  button:focus-visible { outline: 2px solid var(--selected); outline-offset: 2px; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 290px; border-block: 1px solid var(--line); background: var(--panel); }
+  main[hidden] { display: none; }
+  #map { display: block; width: 100%; touch-action: manipulation; }
+  aside { border-left: 1px solid var(--line); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+  h2 { font-size: 15px; margin: 0 0 6px; }
+  dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; margin: 0; }
+  dt { color: var(--muted); } dd { margin: 0; }
+  #list { display: flex; flex-wrap: wrap; gap: 5px; align-content: start; max-height: 520px; overflow-y: auto; padding: 3px; }
+  #list button { padding: 5px 8px; font-size: 13px; border-left: 5px solid var(--c); }
+  @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } aside { border-left: 0; border-top: 1px solid var(--line); } }
+
+  svg text { font-family: system-ui, sans-serif; fill: var(--text); }
+  .bed { fill: none; stroke: #10151c; stroke-width: 11; stroke-linejoin: round; }
+  .rail { fill: none; stroke: var(--rail); stroke-width: 1.8; stroke-linejoin: round; }
+  .station circle { fill: var(--panel); stroke: #e8edf4; stroke-width: 2.2; }
+  .station.end circle { fill: #e8edf4; }
+  svg .name { font-size: 13px; fill: #b6c0ce; paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
+  svg .end .name { font-weight: 700; font-size: 15px; fill: #fff; }
+  .scale { stroke: var(--muted); fill: none; }
+  .north { fill: var(--muted); }
+  svg .aid { fill: var(--muted); font-size: 12px; }
+  .train { cursor: pointer; }
+  .train path { fill: var(--c); stroke: #0a0d11; stroke-width: 1.4; stroke-linejoin: round; }
+  .train .lead { stroke: var(--c); opacity: .75; }
+  .train text { font-size: 12.5px; font-weight: 650; fill: var(--c); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; }
+  .train .stop { fill: none; stroke: var(--hp0); stroke-width: 2.4; }
+  .train.picked path { stroke: var(--selected); stroke-width: 2.6; }
+  .train.picked text { fill: var(--selected); font-size: 14px; }
+  .train.stale { opacity: .4; }
+  .train .hit { fill: transparent; }
+  /* Los tonos de index.html, algo más claros donde el texto lo necesita. */
+  .k-intercity { --c: #8f99ff; } .k-alvia { --c: #d98aff; } .k-regional { --c: #3ddbc0; }
+  .k-tanks { --c: #c9a27a; } .k-containers { --c: #6fb0ea; } .k-coal { --c: #d9d2bb; } .k-coils { --c: #a6c94a; } .k-cars { --c: #dca0c4; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">Mapa de la línea</h1>
+  <p><span id="count">0</span> trenes · <span id="clock">--:--:--</span> (Madrid) · <span id="factor"></span> · <span id="status">conectando…</span></p>
+  <button id="speeds" aria-pressed="false">Velocidad en la etiqueta</button>
+  <a href="/">Puesto de mando</a>
+</header>
+<main id="main">
+  <svg id="map" role="img" aria-label="Mapa de la línea con sus trenes"></svg>
+  <aside>
+    <div><h2 id="who">Sin trenes en la línea</h2><dl id="facts"></dl></div>
+    <div><h2>Trenes</h2><div id="list"></div></div>
+  </aside>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+// Las medidas del mapa, en píxeles: lo más alto que llega a ser y sus márgenes (arriba, derecha,
+// abajo, izquierda), con otros en una pantalla estrecha.
+const MAP = { tall: 800, pad: [36, 175, 44, 105], narrow: 620, tightPad: [30, 120, 36, 70] };
+// A qué lado de su estación va cada nombre; los demás, a la derecha.
+const SIDES = { ESP: "S", AND: "N", VDR: "S", MTR: "N", COR: "N", PSD: "N", PDR: "S", LDR: "N", BRN: "W", LRC: "W" };
+// Los huecos posibles de una etiqueta: por fuera de su vía, cada vez más lejos y corridos a los lados.
+const SLOTS = [6, 20, 36, 54, 74].flatMap((d) => [0, 16, -16, 34, -34].map((s) => [d, s]));
+// Los símbolos, con el frente a la derecha: viajeros y mercancías.
+const SHAPES = { passenger: "M-8 -6L2 -6L10 0L2 6L-8 6Z", freight: "M-9 -5.5H8V5.5H-9Z" };
+
+let stations = null; // con su PK en metros
+let trains = [];
+let picked = null; // número del tren seleccionado
+let speeds = false;
+let scene = null; // el tamaño del mapa, las estaciones en píxeles y los huecos de sus nombres
+const slots = new Map(); // el hueco que ocupaba cada etiqueta, para que no salte
+
+function receive(panel) {
+  if (!stations) start(panel);
+  const before = trains.map((t) => t.number).join();
+  // Sin instrumentación aún no se sabe dónde está.
+  trains = panel.trains.filter((t) => t.sim);
+  $("count").textContent = trains.length;
+  $("clock").textContent = panel.header.madrid || "—";
+  $("factor").textContent = panel.header.paused ? "en pausa" : `×${panel.header.factor}`;
+  if (!trains.some((t) => t.number === picked)) picked = trains[0]?.number ?? null;
+  if (trains.map((t) => t.number).join() !== before) {
+    $("list").innerHTML = trains.map((t) => `<button class="k-${esc(t.kind)}" data-train="${t.number}">${esc(t.label)}</button>`).join("");
+    [...slots.keys()].filter((n) => !trains.some((t) => t.number === n)).forEach((n) => slots.delete(n));
+  }
+  paint();
+}
+
+function start(panel) {
+  const rows = panel.rows;
+  stations = [{ ...rows[0].from, at: rows[0].start }, ...rows.map((r) => ({ ...r.to, at: r.end }))];
+  const line = `${stations[0].name} – ${stations[stations.length - 1].name}`;
+  const placed = stations.every((s) => s.map);
+  $("title").textContent = placed ? `Mapa ${line}` : `No hay mapa de ${line}`;
+  $("main").hidden = !placed;
+  layout();
+}
+
+const placed = () => stations !== null && !$("main").hidden;
+
+// Encaja el mapa en el ancho disponible, con la misma escala en los dos ejes, y pinta lo fijo.
+function layout() {
+  if (!placed()) return;
+  const width = $("map").clientWidth;
+  const [top, right, bottom, left] = width < MAP.narrow ? MAP.tightPad : MAP.pad;
+  const [xs, ys] = [stations.map((s) => s.map.east), stations.map((s) => s.map.south)];
+  const [x0, y0] = [Math.min(...xs), Math.min(...ys)];
+  const [w, h] = [Math.max(...xs) - x0, Math.max(...ys) - y0];
+  const scale = Math.min((width - left - right) / w, (MAP.tall - top - bottom) / h);
+  const start = left + (width - left - right - scale * w) / 2;
+  const points = stations.map((s) => ({ pk: s.at, x: start + scale * (s.map.east - x0), y: top + scale * (s.map.south - y0) }));
+  scene = { width, height: top + bottom + scale * h, scale, points, names: [] };
+  slots.clear();
+  paintLine();
+}
+
+// Dónde cae un PK, en proporción entre sus dos estaciones, y hacia dónde va allí la vía 1.
+function locate(pk) {
+  const p = scene.points;
+  const next = p.findIndex((v, i) => i > 0 && v.pk >= pk);
+  const i = next < 0 ? p.length - 1 : next;
+  const [a, b] = [p[i - 1], p[i]];
+  const f = (pk - a.pk) / (b.pk - a.pk), long = Math.hypot(b.x - a.x, b.y - a.y);
+  return { x: a.x + f * (b.x - a.x), y: a.y + f * (b.y - a.y), dx: (b.x - a.x) / long, dy: (b.y - a.y) / long };
+}
+
+// Una paralela a la línea, a `d` píxeles a la derecha de la vía 1.
+function parallel(d) {
+  const p = scene.points;
+  const normals = p.slice(1).map((b, i) => {
+    const long = Math.hypot(b.x - p[i].x, b.y - p[i].y);
+    return [-(b.y - p[i].y) / long, (b.x - p[i].x) / long];
+  });
+  return p.map((v, i) => {
+    const [m, n] = [normals[Math.max(i - 1, 0)], normals[Math.min(i, normals.length - 1)]];
+    const s = d / Math.max(1 + m[0] * n[0] + m[1] * n[1], .5);
+    return `${(v.x + s * (m[0] + n[0])).toFixed(1)},${(v.y + s * (m[1] + n[1])).toFixed(1)}`;
+  }).join(" ");
+}
+
+const textWidth = (text, size) => text.length * size * .56 + 4;
+const overlap = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+function paintLine() {
+  const { width, height, scale, points } = scene;
+  const marks = stations.map((s, i) => {
+    const { x, y } = points[i];
+    const end = i === 0 || i === stations.length - 1;
+    const name = width < MAP.narrow ? s.name.split("-")[0] : s.name;
+    const size = end ? 15 : 13, w = textWidth(name, size);
+    const [tx, ty, anchor] = { E: [x + 15, y + 5, "start"], W: [x - 15, y + 5, "end"], N: [x, y - 16, "middle"], S: [x - 12, y + 27, "start"] }[SIDES[s.code] ?? "E"];
+    scene.names.push({ x: tx - { start: 0, middle: w / 2, end: w }[anchor], y: ty - size, w, h: size + 4 });
+    return `<g class="station${end ? " end" : ""}"><title>${esc(`${s.name} · PK ${s.pk}${s.altitude ? ` · altitud ${s.altitude}` : ""}`)}</title>
+      <text class="name" x="${tx}" y="${ty}" text-anchor="${anchor}">${esc(name)}</text><circle cx="${x}" cy="${y}" r="${end ? 7 : 5}"/></g>`;
+  }).join("");
+  const foot = height - 24;
+  $("map").setAttribute("height", height);
+  $("map").innerHTML = `<path class="scale" d="M24 ${foot - 5}V${foot}H${24 + 50 * scale}V${foot - 5}"/><text class="aid" x="24" y="${foot - 10}">50 km</text>
+    <path class="north" d="M30 44L36 24L42 44L36 39Z"/><text class="aid" x="32" y="60">N</text>
+    <polyline class="bed" points="${parallel(0)}"/><polyline class="rail" points="${parallel(3)}"/><polyline class="rail" points="${parallel(-3)}"/>${marks}<g id="trains"></g>`;
+}
+
+// Busca a cada etiqueta un hueco que no pise la vía, los nombres, los trenes ni otra etiqueta. La
+// del tren seleccionado va primero; la que no cabe no se pinta, pero su tren sí.
+function placeLabels(marks) {
+  const p = scene.points;
+  const steps = Array.from({ length: 200 }, (_, i) => locate(p[0].pk + (p[p.length - 1].pk - p[0].pk) * i / 199));
+  const taken = [...scene.names, ...marks.map((m) => ({ x: m.x - 8, y: m.y - 8, w: 16, h: 16 })), ...steps.map(({ x, y }) => ({ x: x - 5, y: y - 5, w: 10, h: 10 }))];
+  return [...marks].sort((a, b) => (b.number === picked) - (a.number === picked)).map((m) => {
+    const w = textWidth(m.text, m.number === picked ? 14 : 12.5), h = 15;
+    const reach = Math.abs(m.nx) * w / 2 + Math.abs(m.ny) * h / 2;
+    const box = ([d, s]) => ({ x: m.x + m.nx * (8 + d + reach) - m.ny * s - w / 2, y: m.y + m.ny * (8 + d + reach) + m.nx * s - h / 2, w, h });
+    const free = (slot) => {
+      const b = box(slot);
+      return b.x > 2 && b.y > 2 && b.x + w < scene.width - 2 && b.y + h < scene.height - 2 && !taken.some((o) => overlap(b, o));
+    };
+    const before = slots.get(m.number);
+    const slot = before && free(before) ? before : SLOTS.find(free);
+    if (!slot) { slots.delete(m.number); return m; }
+    slots.set(m.number, slot);
+    taken.push(box(slot));
+    return { ...m, box: box(slot), far: slot !== SLOTS[0] };
+  });
+}
+
+function label({ x, y, box, far, text }) {
+  if (!box) return "";
+  const near = (v, from, size) => Math.min(Math.max(v, from), from + size);
+  const lead = far ? `<line class="lead" x1="${x}" y1="${y}" x2="${near(x, box.x, box.w)}" y2="${near(y, box.y, box.h)}"/>` : "";
+  return `${lead}<text x="${box.x + box.w / 2}" y="${box.y + box.h / 2 + 4.5}" text-anchor="middle">${esc(text)}</text>`;
+}
+
+function paintTrains() {
+  const marks = trains.map((t) => {
+    const p = locate(t.sim.head), way = t.track === 1 ? 1 : -1;
+    const [dx, dy] = [p.dx * way, p.dy * way];
+    // Cada tren va a la derecha de su sentido de la marcha.
+    return { ...t, x: p.x - 9 * dy, y: p.y + 9 * dx, nx: -dy, ny: dx, angle: Math.atan2(dy, dx) * 180 / Math.PI,
+      text: speeds ? `${t.label} · ${t.sim.kmh}` : t.label };
+  });
+  $("trains").innerHTML = placeLabels(marks).reverse().map((m) => {
+    const cls = ["train", `k-${m.kind}`, m.number === picked ? "picked" : "", m.sim.stale ? "stale" : ""].join(" ");
+    return `<g class="${esc(cls)}" data-train="${m.number}"><title>${esc(`${m.label} · ${m.sim.kmh} km/h · ${m.sim.status}`)}</title>${label(m)}
+      ${m.sim.kmh < 1 ? `<circle class="stop" cx="${m.x}" cy="${m.y}" r="13"/>` : ""}
+      <path d="${SHAPES[m.family]}" transform="translate(${m.x} ${m.y}) rotate(${m.angle})"/><circle class="hit" cx="${m.x}" cy="${m.y}" r="15"/></g>`;
+  }).join("");
+}
+
+function paintFacts() {
+  const t = trains.find((x) => x.number === picked);
+  $("who").textContent = t ? t.label : "Sin trenes en la línea";
+  const next = t && (t.track === 1 ? stations.find((s) => s.at > t.sim.head) : stations.findLast((s) => s.at < t.sim.head));
+  const facts = t ? [
+    ["Sentido", `${stations[t.track === 1 ? stations.length - 1 : 0].name} (vía ${t.track})`], ["Velocidad", `${t.sim.kmh} km/h`], ["PK", t.sim.pk],
+    ["Próxima", next ? next.name : "—"], ["ETA", t.sim.eta], ["Estado", t.sim.status], ["Composición", t.composition],
+  ] : [];
+  $("facts").innerHTML = facts.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+}
+
+function paint() {
+  if (!placed()) return;
+  $("speeds").setAttribute("aria-pressed", String(speeds));
+  document.querySelectorAll("#list button").forEach((b) => b.setAttribute("aria-pressed", String(Number(b.dataset.train) === picked)));
+  paintTrains();
+  paintFacts();
+}
+
+const pick = (el) => { if (el) { picked = Number(el.dataset.train); paint(); } };
+// En el mapa, al apretar: los trenes se repintan cuatro veces por segundo y un clic se perdería.
+$("map").addEventListener("pointerdown", (e) => pick(e.target.closest("[data-train]")));
+$("list").addEventListener("click", (e) => pick(e.target.closest("[data-train]")));
+$("speeds").addEventListener("click", () => { speeds = !speeds; paint(); });
+addEventListener("resize", () => { layout(); paint(); });
+
+const events = new EventSource("/events");
+// Como en index.html: si el servidor vuelve tras caerse puede ser otra versión, y se recarga.
+let lost = false;
+events.onopen = () => {
+  if (lost) location.reload();
+  $("status").textContent = "en línea";
+};
+events.onmessage = (m) => receive(JSON.parse(m.data));
+events.onerror = () => { lost = true; $("status").textContent = "sin conexión"; };
+</script>
+</body>
+</html>

@@ -2,7 +2,7 @@
 
 Este fichero orienta a Claude Code cuando trabaja en el proyecto `trainsim` de este repositorio. Los comandos comunes, la CI y las convenciones están en el `CLAUDE.md` raíz (en inglés).
 
-Simulador del puesto de mando de dos líneas, Madrid – Sevilla (convencional, con PZB) y Madrid – Valencia (alta velocidad, con ETCS 2), con una web servida por el propio proceso. La línea se elige con `--line`; la segunda está en la sección «g)» de la especificación (GEO-08 a GEO-10, ETC-01 a ETC-06, TRN-13, IMP-18) y sus datos, sin contrastar con Adif, en `docs/trazado-madrid-valencia.md`. Las altitudes de las estaciones de Madrid – Sevilla (GEO-12), sus fuentes y el perfil de pendientes inventado (GEO-13, TRN-14) están en `docs/trazado-madrid-sevilla.md`.
+Simulador del puesto de mando de dos líneas, Madrid – Sevilla (convencional, con PZB) y Madrid – Valencia (alta velocidad, con ETCS 2), con una web servida por el propio proceso. La línea se elige con `--line`; la segunda está en la sección «g)» de la especificación (GEO-08 a GEO-10, ETC-01 a ETC-06, TRN-13, IMP-18) y sus datos, sin contrastar con Adif, en `docs/trazado-madrid-valencia.md`. Las altitudes de las estaciones de Madrid – Sevilla (GEO-12), sus coordenadas (GEO-14), sus fuentes y el perfil de pendientes inventado (GEO-13, TRN-14) están en `docs/trazado-madrid-sevilla.md`.
 - `README.md` es la guía de uso: opciones, el panel y la API de órdenes.
 - La fuente de verdad es `docs/especificacion-ctc.html`. Cada regla tiene un identificador (GEO-, BLQ-, SEN-, PZB-, TRN-, TMP-, COM-, IMP-…) y cada parámetro su fuente. Cada cambio de comportamiento o de valor se anota allí primero; lo que no tiene fuente pública se dice explícitamente como decisión del simulador. La sección «f) Versión 4» tiene los canales de comunicación (COM-) y la implementación (IMP-).
 
@@ -20,7 +20,7 @@ cargo test --manifest-path apps/trainsim/Cargo.toml --test simulation      # los
 cargo llvm-cov --manifest-path apps/trainsim/Cargo.toml                    # cobertura; --open para el HTML
 ```
 
-Tras tocar `view/`, `web.rs` o `web/index.html`, arranca la web y mírala: los tests comprueban el JSON, no cómo se pinta.
+Tras tocar `view/`, `web.rs`, `web/index.html` o `web/map.html`, arranca la web y mírala: los tests comprueban el JSON, no cómo se pinta.
 
 ## Arquitectura
 
@@ -39,7 +39,7 @@ Actores con estado propio que solo se comunican por mensajes, y cuyo comportamie
 - **`simulation`**: el ejecutor determinista, que avanza todos los actores en pasos de 250 ms sin tokio. Es lo que usan los tests de propiedades (`tests/simulation.rs`).
 - **`runtime`**: el ejecutor de tokio, con una tarea por actor y por tren, y `clock` (la hora simulada sobre el reloj de tokio, con factor y pausa). Las clases de mensaje (IMP-04): el control va por `mpsc` sin límite, que nunca espera ni pierde; el estado, por `watch`; la instrumentación, por un `mpsc` acotado con `try_send` y TTL de 1 s. Ningún actor espera a otro (IMP-05). Toda tarea se lanza con `Actors::spawn`, nunca con `tokio::spawn`: así el cierre la detiene y la espera (IMP-15). Lo que se guarde por tren se suelta cuando el tren termina (IMP-16).
 - **`view`**: el `Panel`, todo lo que pinta la página, calculado con lo que publican los actores; `view/tables` tiene las tablas de tramos, tipos y cargas, y `view/trips`, los viajes de `GET /trains`.
-- **`web`**: axum. `GET /`, `GET /state`, `GET /events` (SSE cada 250 ms de media), `GET /trains`, `GET /trains/{number}` y `POST /orders`. `web/index.html` va incluido en el binario y solo pinta.
+- **`web`**: axum. `GET /`, `GET /map` (el mapa, IMP-20), `GET /state`, `GET /events` (SSE cada 250 ms de media), `GET /trains`, `GET /trains/{number}` y `POST /orders`. `web/index.html` y `web/map.html` van incluidos en el binario y solo pintan.
 - **`console`**: `print_line`, las líneas de `main` sin que una tubería cerrada pare el servidor.
 - **`main.rs`**: la raíz de composición (clap, los actores y el servidor).
 - **`fixtures`**, solo en los tests unitarios: la hora de arranque y la línea de la especificación, que no se repiten en cada módulo.
