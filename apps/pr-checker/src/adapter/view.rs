@@ -84,9 +84,9 @@ pub enum RowKind {
     NoPullRequests,
     /// An open pull request.
     OpenPullRequest,
-    /// A pull request merged in this session, until a fetch no longer lists it.
+    /// A pull request merged in this session, until a later fetch.
     MergedPullRequest,
-    /// A pull request closed in this session, until a fetch no longer lists it.
+    /// A pull request closed in this session, until a later fetch.
     ClosedPullRequest,
     /// A project whose fetch failed.
     Failed,

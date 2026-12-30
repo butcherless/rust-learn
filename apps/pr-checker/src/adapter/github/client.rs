@@ -1,6 +1,7 @@
 //! HTTP client implementing [`PullRequestSource`] against GitHub.
 
 use std::fmt;
+use std::future::ready;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,6 +46,8 @@ const MERGE_METHOD: &str = "merge";
 /// How many of the newest workflow runs are checked for unfinished ones: one page, which covers
 /// what is running now in all but the busiest repositories.
 const RUNS_PAGE: &str = "30";
+/// The state of a pull request that is neither merged nor closed.
+const OPEN_STATE: &str = "open";
 /// The state that closes a pull request.
 const CLOSED_STATE: &str = "closed";
 
@@ -130,7 +133,7 @@ impl GithubClient {
     fn pulls_url(&self, project: &Project) -> Result<Url, SourceError> {
         let mut url = self.pulls_path(project, &[])?;
         url.query_pairs_mut()
-            .append_pair("state", "open")
+            .append_pair("state", OPEN_STATE)
             .append_pair("per_page", "100");
         Ok(url)
     }
@@ -265,7 +268,8 @@ impl GithubClient {
     }
 
     /// Lists the open pull requests, then gets each one, because only the single pull request
-    /// endpoint says whether it is mergeable.
+    /// endpoint says whether it is mergeable. One that was merged or closed since the list was
+    /// made is left out.
     async fn fetch(&self, project: &Project) -> Result<Vec<PullRequest>, SourceError> {
         let listed: Vec<PullRequestDto> = self.get(self.pulls_url(project)?).await?;
         stream::iter(listed)
@@ -274,6 +278,7 @@ impl GithubClient {
                     .await
             })
             .buffered(DETAIL_CONCURRENCY)
+            .try_filter(|dto: &PullRequestDto| ready(dto.state == OPEN_STATE))
             .map_ok(to_domain)
             .try_collect()
             .await

@@ -205,8 +205,18 @@ pub struct App {
     /// `None` until its first ones arrive. A refresh keeps them until the new ones arrive.
     runs: Vec<Option<RunsReport>>,
     /// The pull requests merged or closed in this session. Their rows stay, shown as merged or
-    /// closed, until a fetch no longer lists them.
-    done: Vec<(Action, PrUrl)>,
+    /// closed, until their project arrives from a fetch started afterwards.
+    done: Vec<Done>,
+}
+
+/// A pull request merged or closed in this session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Done {
+    action: Action,
+    pull_request: PrRef,
+    /// Whether a fetch started after it was done. What that fetch lists is newer, so it wins: a
+    /// pull request still listed was reopened. An older fetch may have read it still open.
+    outdated: bool,
 }
 
 /// Maps a key press to a message. Unbound keys give [`Message::Cancel`].
@@ -399,6 +409,14 @@ impl App {
                 lit: true,
             }),
             status: Status::Loading,
+            done: self
+                .done
+                .into_iter()
+                .map(|done| Done {
+                    outdated: true,
+                    ..done
+                })
+                .collect(),
             ..self
         }
     }
@@ -416,7 +434,21 @@ impl App {
             received: progress.received + 1,
             ..progress
         });
-        Self { fetch, ..self }.map_slots(|slots| replace_at(slots, index, Slot::Done(report)))
+        // A failed fetch says nothing about the pull requests, so it drops no mark.
+        let listed = report.outcome.is_ok();
+        let done = self
+            .done
+            .into_iter()
+            .filter(|done| {
+                !(listed && done.outdated && done.pull_request.project == report.project)
+            })
+            .collect();
+        Self {
+            fetch,
+            done,
+            ..self
+        }
+        .map_slots(|slots| replace_at(slots, index, Slot::Done(report)))
     }
 
     /// Replaces the slots with `change(slots)` and recomputes the rows.
@@ -466,8 +498,8 @@ impl App {
                 let done = row.url().and_then(|url| {
                     self.done
                         .iter()
-                        .find(|(_, done)| done == url)
-                        .map(|(action, _)| *action)
+                        .find(|done| done.pull_request.url == *url)
+                        .map(|done| done.action)
                 });
                 match done {
                     Some(Action::Merge) => row.merged(),
@@ -525,7 +557,10 @@ impl App {
             None => self.unconfirmed().with_status(Status::NotAPullRequest),
             Some(pull_request)
                 if self.acting.is_some()
-                    || self.done.iter().any(|(_, url)| *url == pull_request.url) =>
+                    || self
+                        .done
+                        .iter()
+                        .any(|done| done.pull_request.url == pull_request.url) =>
             {
                 self.unconfirmed()
             }
@@ -576,7 +611,11 @@ impl App {
                     .done
                     .iter()
                     .cloned()
-                    .chain([(action, pull_request.url.clone())])
+                    .chain([Done {
+                        action,
+                        pull_request: pull_request.clone(),
+                        outdated: false,
+                    }])
                     .collect(),
                 ..app
             }
@@ -608,8 +647,8 @@ fn clamp(index: usize, len: usize) -> Option<usize> {
 }
 
 impl App {
-    /// Counts projects and failures over the reports, and open, merged and closed pull requests
-    /// over the rows, where a merged or closed one is no longer open.
+    /// Counts projects and failures over the reports, and open pull requests over the rows, where
+    /// a merged or closed one is no longer open.
     fn summary(&self) -> String {
         let (projects, failures) = self.reports().fold((0, 0), |(projects, failures), report| {
             (
@@ -617,17 +656,13 @@ impl App {
                 failures + usize::from(report.outcome.is_err()),
             )
         });
-        let count = |kind| self.rows.iter().filter(|row| row.kind == kind).count();
-        let [open, merged, closed] = [
-            RowKind::OpenPullRequest,
-            RowKind::MergedPullRequest,
-            RowKind::ClosedPullRequest,
-        ]
-        .map(count);
+        let open = self
+            .rows
+            .iter()
+            .filter(|row| row.kind == RowKind::OpenPullRequest)
+            .count();
         [
             Some(format!("{open} open pull requests in {projects} projects")),
-            (merged > 0).then(|| format!("{merged} merged")),
-            (closed > 0).then(|| format!("{closed} closed")),
             (failures > 0).then(|| format!("{failures} failed")),
         ]
         .into_iter()
@@ -1072,14 +1107,6 @@ mod tests {
             "already merged"
         );
 
-        let still_listed = run(app.clone(), refresh_of(reports())).0;
-        assert_eq!(first_switch(&still_listed), Some(Checkbox::On));
-        assert_eq!(still_listed.rows()[0].kind, RowKind::MergedPullRequest);
-        assert_eq!(
-            still_listed.status(),
-            "1 open pull requests in 3 projects, 1 merged, 1 failed"
-        );
-
         let without_it = report(
             "a/b",
             Ok(vec![pull_request(
@@ -1088,7 +1115,7 @@ mod tests {
                 "http://github.com/a/b/pull/2",
             )]),
         );
-        let dropped = run(app, [Message::Fetched(0, without_it)]).0;
+        let dropped = run(app, [Message::Refresh, Message::Fetched(0, without_it)]).0;
         assert_eq!(first_switch(&dropped), Some(Checkbox::Off));
         assert_eq!(dropped.rows()[0].kind, RowKind::OpenPullRequest);
     }
@@ -1267,13 +1294,63 @@ mod tests {
                     "{action:?} after closing"
                 );
             });
+    }
 
-        let still_listed = run(app.clone(), refresh_of(reports())).0;
-        assert_eq!(still_listed.rows()[0].kind, RowKind::ClosedPullRequest);
+    /// A fetch that was already running may have read the pull request before it was closed.
+    #[test]
+    fn a_fetch_in_progress_does_not_reopen_what_was_just_done() {
+        [
+            (Action::Merge, RowKind::MergedPullRequest),
+            (Action::Close, RowKind::ClosedPullRequest),
+        ]
+        .into_iter()
+        .for_each(|(action, kind)| {
+            let messages = [
+                Message::Refresh,
+                Message::Act(action),
+                Message::Confirm,
+                Message::Acted(action, first_pull_request(), Ok(())),
+            ];
+            let app = run(loaded(), messages.into_iter().chain(fetch_of(reports()))).0;
+            assert_eq!(app.rows()[0].kind, kind, "{action:?}");
+        });
+    }
+
+    #[test]
+    fn a_pull_request_reopened_later_can_be_closed_again() {
+        let refreshing = run(closed(), [Message::Refresh]).0;
         assert_eq!(
-            still_listed.status(),
-            "1 open pull requests in 3 projects, 1 closed, 1 failed"
+            refreshing.rows()[0].kind,
+            RowKind::ClosedPullRequest,
+            "until its project arrives"
         );
+        let failed = report("a/b", Err(SourceError::NotFound));
+        let after_a_failure = run(closed(), refresh_of(vec![failed])).0;
+
+        [
+            ("refreshed", closed()),
+            ("after a failure", after_a_failure),
+        ]
+        .into_iter()
+        .for_each(|(case, app)| {
+            let app = run(app, refresh_of(reports())).0;
+            assert_eq!(app.rows()[0].kind, RowKind::OpenPullRequest, "{case}");
+            assert_eq!(
+                app.status(),
+                "2 open pull requests in 3 projects, 1 failed",
+                "{case}"
+            );
+            let again = [
+                Message::Move(Move::First),
+                Message::Act(Action::Close),
+                Message::Confirm,
+            ];
+            assert_eq!(
+                run(app, again).1,
+                Effect::Act(Action::Close, first_pull_request()),
+                "{case}"
+            );
+        });
     }
 
     #[test]

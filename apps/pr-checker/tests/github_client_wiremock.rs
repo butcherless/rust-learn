@@ -156,6 +156,21 @@ async fn sends_expected_requests() {
 }
 
 #[tokio::test]
+async fn a_pull_request_closed_after_the_list_was_made_is_left_out() {
+    let closed = with_field(pull_request_json(1, false), "state", json!("closed"));
+    let mocks = [
+        pulls().respond_with(listing(&[1, 2])),
+        pull(1).respond_with(ResponseTemplate::new(200).set_body_json(closed)),
+        pull(2).respond_with(detail(2, false, json!(true))),
+    ];
+
+    assert_eq!(
+        fetch_from(mocks).await,
+        Ok(vec![pull_request(2, PrState::Open, Mergeable::Yes)])
+    );
+}
+
+#[tokio::test]
 async fn a_failing_pull_request_fails_the_project() {
     let mocks = [
         pulls().respond_with(listing(&[1, 2])),
