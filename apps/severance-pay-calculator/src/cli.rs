@@ -4,7 +4,7 @@
 use clap::{Parser, ValueEnum};
 use jiff::civil::Date;
 
-use crate::domain::{DEFAULT_ANNUAL_PAY, DEFAULT_INITIAL_DATE, Dismissal, Input};
+use crate::domain::{DEFAULT_ANNUAL_PAY, DEFAULT_INITIAL_DATE, Dismissal, Input, parse_amount};
 
 /// Calculates severance pay. Starts an interactive terminal UI unless `--print` is given.
 #[derive(Debug, Parser)]
@@ -14,8 +14,8 @@ pub struct Args {
     #[arg(long)]
     pub print: bool,
 
-    /// Annual gross pay.
-    #[arg(long, value_name = "AMOUNT", default_value_t = DEFAULT_ANNUAL_PAY)]
+    /// Annual gross pay, without thousands separators: 53000 or 53000,50.
+    #[arg(long, value_name = "AMOUNT", default_value_t = DEFAULT_ANNUAL_PAY, value_parser = parse_amount)]
     pub annual_pay: f64,
 
     /// Type of dismissal: days of salary per year worked. 20 and 33 are accepted too.
@@ -113,6 +113,17 @@ mod tests {
             (
                 &["--dismissal", "30"][..],
                 Err(clap::error::ErrorKind::InvalidValue),
+            ),
+            (
+                &["--annual-pay", "53000,5"][..],
+                Ok(Input {
+                    annual_pay: 53_000.5,
+                    ..reference_input()
+                }),
+            ),
+            (
+                &["--annual-pay", "53.000"][..],
+                Err(clap::error::ErrorKind::ValueValidation),
             ),
             (
                 &["--annual-pay", "53,000"][..],

@@ -41,6 +41,7 @@ Dependencies point inward: `main → cli, tui → report → domain`, and all of
   - `months_of_service` counts the months whose start (`initial + k months`, which jiff clamps to the month's last day) falls on or before the last day, so a started month counts as a whole one. The arithmetic stays in `f64`.
   - `forecast(Input, years)` runs `calculate` on the current date and on the next `years` anniversaries of the initial date after it, with constant salary. Each anniversary is counted from the initial date, so a 29 February start falls on 28 February only in non-leap years.
   - `milestones(Input, step, months)` gives the reports on the first month start (the only days the total grows) that reaches each next multiple of `step`, within `months`. `milestone` is the multiple a report reaches.
+  - `parse_amount` parses the annual pay for both the flag and the form: a dot or a comma for the decimals, and an error for thousands separators.
   - `thousands`, `group_digits` and `years_and_months` format numbers.
   - `Dismissal` is a closed set of presets (objective and unfair) with their days per year and cap (`max_days`), and implements `Display`.
   - The defaults live here, so the UI and `--print` agree.

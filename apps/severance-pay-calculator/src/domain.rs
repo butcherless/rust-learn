@@ -126,6 +126,39 @@ pub enum CalcError {
     DatesReversed,
 }
 
+/// Why a text is not an amount of money.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum AmountError {
+    #[error("annual pay is not a number")]
+    NotANumber,
+    #[error("write annual pay without thousands separators, such as 53000 or 53000,50")]
+    ThousandsSeparator,
+}
+
+/// Parses an amount whose decimal separator is a dot or a comma. Thousands separators are
+/// rejected instead of guessed: `53.000` is 53,000 in Spanish and 53 in English. A text has them
+/// when it has several separators, or a single one between one to three digits and exactly three.
+pub fn parse_amount(text: &str) -> Result<f64, AmountError> {
+    let is_group = |part: &str| part.bytes().all(|b| b.is_ascii_digit());
+    let parts: Vec<&str> = text.split(['.', ',']).collect();
+    let grouped = match parts[..] {
+        [integer, decimals] => {
+            (1..=3).contains(&integer.len())
+                && integer != "0"
+                && decimals.len() == 3
+                && is_group(integer)
+                && is_group(decimals)
+        }
+        _ => parts.len() > 2 && parts.iter().all(|part| is_group(part)),
+    };
+    if grouped {
+        return Err(AmountError::ThousandsSeparator);
+    }
+    text.replace(',', ".")
+        .parse()
+        .map_err(|_| AmountError::NotANumber)
+}
+
 /// Calculates the severance pay: days per year × years of service, prorated by months, up to the
 /// dismissal's cap, times the daily salary.
 pub fn calculate(input: Input) -> Result<Report, CalcError> {
@@ -416,6 +449,28 @@ mod tests {
         ]
         .into_iter()
         .for_each(|(input, error)| assert_eq!(calculate(input), Err(error), "{input:?}"));
+    }
+
+    #[test]
+    fn parses_amounts_with_either_decimal_separator() {
+        [
+            ("53000", Ok(53_000.0)),
+            ("53000.50", Ok(53_000.5)),
+            ("53000,50", Ok(53_000.5)),
+            ("53000,", Ok(53_000.0)),
+            ("45833,333", Ok(45_833.333)),
+            ("0,125", Ok(0.125)),
+            ("53.000", Err(AmountError::ThousandsSeparator)),
+            ("53,000", Err(AmountError::ThousandsSeparator)),
+            ("53.000,50", Err(AmountError::ThousandsSeparator)),
+            ("53,000.50", Err(AmountError::ThousandsSeparator)),
+            ("1.234.567", Err(AmountError::ThousandsSeparator)),
+            ("", Err(AmountError::NotANumber)),
+            (",", Err(AmountError::NotANumber)),
+            ("a.b.c", Err(AmountError::NotANumber)),
+        ]
+        .into_iter()
+        .for_each(|(text, expected)| assert_eq!(parse_amount(text), expected, "{text:?}"));
     }
 
     #[test]

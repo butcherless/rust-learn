@@ -31,7 +31,7 @@ The options fill in both the UI's starting form and the `--print` report.
 | Option | Effect | Default |
 |---|---|---|
 | `--print` | Print the report and exit, without the UI | |
-| `--annual-pay <AMOUNT>` | Annual gross pay | `53000` |
+| `--annual-pay <AMOUNT>` | Annual gross pay, with a dot or a comma for the decimals and no thousands separators | `53000` |
 | `--dismissal <TYPE>` | `objective` (20 days per year) or `unfair` (33). `20` and `33` are accepted too | `unfair` |
 | `--from <YYYY-MM-DD>` | First day of work | `2021-10-11` |
 | `--to <YYYY-MM-DD>` | Last day worked | today |
@@ -77,7 +77,8 @@ ET), and the taxation of the severance.
 | `Backspace` / `Delete` | Delete a character / clear the field |
 | `Esc` / `q` / `Ctrl+C` | Quit |
 
-Invalid input shows an error in place of the report and never blocks typing. The panels sit side
+Invalid input shows an error in place of the report and never blocks typing. An annual pay with
+thousands separators, such as `53.000`, is invalid, because it could also mean 53. The panels sit side
 by side from 76 columns, and the forecast appears when the terminal is tall enough, with the milestones if there is room.
 
 | Exit code | Meaning |

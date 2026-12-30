@@ -6,7 +6,9 @@ use jiff::civil::Date;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use thiserror::Error;
 
-use crate::domain::{CalcError, Dismissal, Input, Report, calculate, forecast, milestones};
+use crate::domain::{
+    AmountError, CalcError, Dismissal, Input, Report, calculate, forecast, milestones, parse_amount,
+};
 use crate::report::{Concept, FORECAST_YEARS, MILESTONE_MONTHS, MILESTONE_STEP};
 use crate::sequence::Cycle;
 
@@ -46,7 +48,7 @@ impl Field {
         match self {
             Self::AnnualPay => Some(TextRules {
                 max_len: MAX_PAY_LEN,
-                accepts: |c| c.is_ascii_digit() || c == '.',
+                accepts: |c| c.is_ascii_digit() || matches!(c, '.' | ','),
             }),
             Self::InitialDate | Self::CurrentDate => Some(TextRules {
                 max_len: MAX_DATE_LEN,
@@ -108,8 +110,8 @@ pub enum Effect {
 /// Why the form cannot be calculated.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum FormError {
-    #[error("annual pay is not a number")]
-    InvalidPay,
+    #[error(transparent)]
+    InvalidPay(#[from] AmountError),
     #[error("{} is not a valid YYYY-MM-DD date", .0.label())]
     InvalidDate(Field),
     #[error(transparent)]
@@ -195,7 +197,7 @@ impl App {
                 .ok_or(FormError::InvalidDate(field))
         };
         Ok(Input {
-            annual_pay: self.annual_pay.parse().map_err(|_| FormError::InvalidPay)?,
+            annual_pay: parse_amount(&self.annual_pay)?,
             dismissal: self.dismissal,
             initial_date: date(Field::InitialDate)?,
             current_date: date(Field::CurrentDate)?,
@@ -396,6 +398,14 @@ mod tests {
                 },
             ),
             (
+                "a comma is a decimal separator too",
+                [vec![Clear], typed("53000,50")].concat(),
+                Input {
+                    annual_pay: 53_000.5,
+                    ..reference_input()
+                },
+            ),
+            (
                 "dates take digits and dashes",
                 [vec![NextField, NextField, Clear], typed("2020-x01/-15")].concat(),
                 Input {
@@ -456,7 +466,11 @@ mod tests {
     #[test]
     fn reports_errors() {
         [
-            (vec![Clear], FormError::InvalidPay),
+            (vec![Clear], FormError::InvalidPay(AmountError::NotANumber)),
+            (
+                [vec![Clear], typed("53.000")].concat(),
+                FormError::InvalidPay(AmountError::ThousandsSeparator),
+            ),
             (
                 vec![Clear, Type('0')],
                 FormError::Calc(CalcError::NonPositivePay),
