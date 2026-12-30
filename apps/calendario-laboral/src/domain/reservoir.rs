@@ -1,5 +1,8 @@
 //! Los embalses de la Comunidad de Madrid y su nivel (RN-31): el último dato semanal y la media
 //! de la misma semana en los 10 años anteriores. Los datos llegan de `adapters::reservoirs`.
+//!
+//! Pocos años tienen semana ISO 53: para un dato de esa semana, `reservoir_level` toma la 52 de los
+//! años que no la tienen, y así la media sigue siendo de 10 años.
 
 use jiff::civil::Date;
 
@@ -54,7 +57,8 @@ pub struct WeeklyLevel {
 pub struct ReservoirLevel {
     /// El dato más reciente.
     pub latest: WeeklyLevel,
-    /// La media del porcentaje de la misma semana ISO en los [`AVERAGE_YEARS`] años anteriores.
+    /// La media del porcentaje de la misma semana ISO en los [`AVERAGE_YEARS`] años anteriores, o
+    /// de la última en los que no tienen semana 53.
     pub ten_year_percent: Option<f64>,
 }
 
@@ -67,7 +71,7 @@ pub fn reservoir_level(history: &[WeeklyLevel]) -> Option<ReservoirLevel> {
         .iter()
         .filter(|level| {
             let other = level.date.iso_week_date();
-            other.week() == week.week() && years.contains(&other.year())
+            other.week() == week.week().min(other.weeks_in_year()) && years.contains(&other.year())
         })
         .fold((0.0, 0_u32), |(sum, count), level| {
             (sum + level.percent, count + 1)
@@ -135,6 +139,25 @@ mod tests {
             );
         });
         assert_eq!(reservoir_level(&[]), None);
+    }
+
+    #[test]
+    fn rn_31_week_53_is_compared_with_week_52_of_the_years_without_it() {
+        // El 2026-12-29 es de la semana 53, que de los 10 años anteriores solo tiene 2020.
+        let latest = level(date(2026, 12, 29), 50.0);
+        let history = [
+            latest,
+            // Semana 52 de 2025, que no tiene 53, y la 51, que no cuenta.
+            level(date(2025, 12, 23), 60.0),
+            level(date(2025, 12, 16), 10.0),
+            // Semanas 53 y 52 de 2020: solo cuenta la 53.
+            level(date(2020, 12, 29), 80.0),
+            level(date(2020, 12, 22), 10.0),
+        ];
+        assert_eq!(
+            reservoir_level(&history).map(|level| (level.latest, level.ten_year_percent)),
+            Some((latest, Some(70.0)))
+        );
     }
 
     #[test]
