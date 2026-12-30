@@ -1,7 +1,8 @@
 //! Fechas, rangos y la aritmética de calendario que necesitan las reglas.
 //!
 //! `parse_date` es ISO estricto (RN-01): exactamente cuatro, dos y dos dígitos.
-//! `DateRange` garantiza `from ≤ to`, y `year()` rechaza los rangos que cruzan de año.
+//! `DateRange` garantiza `from ≤ to`, y `year()` rechaza los rangos que cruzan de año. `in_year()`
+//! lo lleva a otro año sin el 29 de febrero si no existe (RF-19).
 
 use std::fmt;
 
@@ -96,6 +97,16 @@ impl DateRange {
         self.from <= other.to && other.from <= self.to
     }
 
+    /// Los mismos días y meses en `year`, para un rango de un solo año. Si uno de sus extremos es
+    /// el 29 de febrero y `year` no es bisiesto, el rango se queda sin ese día; si era el único, no
+    /// queda nada (RF-19).
+    pub fn in_year(self, year: i16) -> Option<Self> {
+        let moved = |date: Date| date.with().year(year).build();
+        let from = moved(self.from).or_else(|_| Date::new(year, 3, 1)).ok()?;
+        let to = moved(self.to).or_else(|_| Date::new(year, 2, 28)).ok()?;
+        Self::new(from, to).ok()
+    }
+
     /// El año del rango, que no puede abarcar dos años (RN-02).
     pub fn year(self) -> Result<i16, DomainError> {
         (self.from.year() == self.to.year())
@@ -165,6 +176,48 @@ mod tests {
                 expected,
                 "{from} {to}"
             );
+        });
+    }
+
+    #[test]
+    fn rf_19_ranges_move_to_another_year_without_29_february_if_it_has_none() {
+        let leap_day = date(2024, 2, 29);
+        [
+            (
+                "without 29 February",
+                range(date(2024, 12, 24), date(2024, 12, 26)),
+                2025,
+                Some(range(date(2025, 12, 24), date(2025, 12, 26))),
+            ),
+            (
+                "it is the last day",
+                range(date(2024, 2, 28), leap_day),
+                2025,
+                Some(DateRange::day(date(2025, 2, 28))),
+            ),
+            (
+                "it is the first day",
+                range(leap_day, date(2024, 3, 2)),
+                2025,
+                Some(range(date(2025, 3, 1), date(2025, 3, 2))),
+            ),
+            (
+                "it is inside",
+                range(date(2024, 2, 28), date(2024, 3, 1)),
+                2025,
+                Some(range(date(2025, 2, 28), date(2025, 3, 1))),
+            ),
+            ("it is the only day", DateRange::day(leap_day), 2025, None),
+            (
+                "the new year has it",
+                DateRange::day(leap_day),
+                2028,
+                Some(DateRange::day(date(2028, 2, 29))),
+            ),
+        ]
+        .into_iter()
+        .for_each(|(case, range, year, expected)| {
+            assert_eq!(range.in_year(year), expected, "{case}");
         });
     }
 

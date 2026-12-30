@@ -135,7 +135,7 @@ El `DayKind` de un día es el de **mayor prioridad** entre los `Mark` que lo cub
 | RF-16 | Configurar los días de la semana de la regla `ReducedWeekday`, o ninguno (RN-18) | Should |
 | RF-17 | Configurar los días de la semana del `Weekend`, o ninguno (RN-04) | Should |
 | RF-18 | Modificar un `Mark` (su `MarkKind`, sus fechas o su descripción) conservando su `id`. Se aplican las reglas de `mark` (RN-01 a RN-03 y RN-11), y si queda idéntico a otro `Mark` (RN-06) es un error | Should |
-| RF-19 | Al añadir un `Year`, copiar los `Mark` `Holiday` de otro `Year` con el mismo día, mes y descripción; los que no existen en el año nuevo (29 de febrero) se saltan, y se avisa de revisar los festivos que cambian de fecha cada año | Could |
+| RF-19 | Al añadir un `Year`, copiar los `Mark` `Holiday` de otro `Year` con el mismo día, mes y descripción; si el 29 de febrero no existe en el año nuevo, el `Holiday` que empieza o acaba en él se copia sin ese día y el que solo tiene ese día se omite, y el mensaje dice cuántos se han acortado y omitido; siempre se avisa de revisar los festivos que cambian de fecha cada año | Could |
 | RF-20 | Eliminar un `Year` con su configuración y sus `Mark`. Si tiene `Mark`, hay que confirmarlo; si no, es un error que dice cuántos tiene (RN-13) | Could |
 
 ## 5. Interfaz de consola

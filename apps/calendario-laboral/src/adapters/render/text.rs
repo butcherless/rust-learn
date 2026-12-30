@@ -147,6 +147,26 @@ pub(super) fn day(day: &ResolvedDay, marker: Marker) -> String {
     )))
 }
 
+/// Los festivos acortados y omitidos porque `year` no tiene 29 de febrero, o nada (RF-19).
+fn without_leap_day(year: i16, holidays: CopiedHolidays) -> String {
+    let changed = [
+        (holidays.shortened, "acortado", "acortados"),
+        (holidays.skipped, "omitido", "omitidos"),
+    ]
+    .into_iter()
+    .filter(|(number, _, _)| *number > 0)
+    .map(|(number, singular, plural)| count(number, singular, plural))
+    .collect::<Vec<_>>();
+    if changed.is_empty() {
+        String::new()
+    } else {
+        format!(
+            " El 29 de febrero no existe en {year}: {}.",
+            changed.join(" y ")
+        )
+    }
+}
+
 /// La confirmación de un cambio y su aviso, si lo hay.
 pub fn event(event: &Event) -> Message {
     let text = match event {
@@ -160,9 +180,10 @@ pub fn event(event: &Event) -> Message {
                 days(*quota)
             );
             match holidays {
-                Some((from, copied)) => format!(
-                    "{added} y {} de {from}.",
-                    count(*copied, "festivo copiado", "festivos copiados")
+                Some((from, holidays)) => format!(
+                    "{added} y {} de {from}.{}",
+                    count(holidays.copied, "festivo copiado", "festivos copiados"),
+                    without_leap_day(*year, *holidays)
                 ),
                 None => format!("{added}."),
             }

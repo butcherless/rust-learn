@@ -116,6 +116,17 @@ pub enum Outcome {
     Report(Report),
 }
 
+/// Los festivos copiados de otro año (RF-19).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CopiedHolidays {
+    /// Los copiados, también los acortados.
+    pub copied: usize,
+    /// Los copiados sin su 29 de febrero, que no existe en el año nuevo.
+    pub shortened: usize,
+    /// Los que no se han copiado, porque sin el 29 de febrero no les queda ningún día propio.
+    pub skipped: usize,
+}
+
 /// Un cambio hecho, o no hecho, en el calendario.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
@@ -126,7 +137,7 @@ pub enum Event {
         /// Su cupo de vacaciones.
         quota: u32,
         /// RF-19: el año del que se han copiado los festivos y cuántos.
-        holidays: Option<(i16, usize)>,
+        holidays: Option<(i16, CopiedHolidays)>,
     },
     /// Se ha añadido un `Mark`.
     Marked {
@@ -285,6 +296,8 @@ mod tests {
                         Some("Año nuevo"),
                     ),
                     (MarkKind::Holiday, "2024-02-29", "2024-02-29", None),
+                    (MarkKind::Holiday, "2024-02-28", "2024-02-29", None),
+                    (MarkKind::Holiday, "2024-02-28", "2024-02-28", None),
                     (
                         MarkKind::Holiday,
                         "2024-12-24",
@@ -332,26 +345,34 @@ mod tests {
             copied,
             Some(vec![
                 (
-                    6,
+                    8,
                     MarkKind::Holiday,
                     "2025-01-01".to_owned(),
                     Some("Año nuevo".to_owned())
                 ),
+                (9, MarkKind::Holiday, "2025-02-28".to_owned(), None),
                 (
-                    7,
+                    10,
                     MarkKind::Holiday,
                     "2025-12-24 → 2025-12-26".to_owned(),
                     Some("Navidad".to_owned())
                 ),
             ]),
-            "solo los festivos, sin el 29 de febrero, con ids nuevos"
+            "solo los festivos, sin el 29 de febrero ni repetidos, con ids nuevos"
         );
         assert_eq!(
             outcome.map(|(_, event)| event),
             Some(Event::YearAdded {
                 year: 2025,
                 quota: 25,
-                holidays: Some((2024, 2)),
+                holidays: Some((
+                    2024,
+                    CopiedHolidays {
+                        copied: 3,
+                        shortened: 1,
+                        skipped: 2,
+                    }
+                )),
             })
         );
     }

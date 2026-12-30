@@ -27,7 +27,7 @@ use anstyle::{Ansi256Color, AnsiColor, Color, Style};
 use jiff::civil::{Date, Weekday};
 
 use crate::adapters::panel::Panel;
-use crate::application::{Event, MonthView, Report};
+use crate::application::{CopiedHolidays, Event, MonthView, Report};
 use crate::domain::{
     Calendar, DayKind, Mark, Month, MonthTotal, Origin, REFERENCE_DAY_HOURS, ResolvedDay, Shift,
     Summary,
@@ -899,7 +899,13 @@ mod tests {
                 Event::YearAdded {
                     year: 2027,
                     quota: 25,
-                    holidays: Some((2026, 1)),
+                    holidays: Some((
+                        2026,
+                        CopiedHolidays {
+                            copied: 1,
+                            ..CopiedHolidays::default()
+                        },
+                    )),
                 },
                 "Año 2027 añadido con un cupo de 25 días de vacaciones y 1 festivo copiado de 2026.",
                 Some(HOLIDAYS_TO_CHECK),
@@ -908,9 +914,31 @@ mod tests {
                 Event::YearAdded {
                     year: 2027,
                     quota: 25,
-                    holidays: Some((2026, 9)),
+                    holidays: Some((
+                        2026,
+                        CopiedHolidays {
+                            copied: 9,
+                            ..CopiedHolidays::default()
+                        },
+                    )),
                 },
                 "Año 2027 añadido con un cupo de 25 días de vacaciones y 9 festivos copiados de 2026.",
+                Some(HOLIDAYS_TO_CHECK),
+            ),
+            (
+                Event::YearAdded {
+                    year: 2025,
+                    quota: 25,
+                    holidays: Some((
+                        2024,
+                        CopiedHolidays {
+                            copied: 9,
+                            shortened: 1,
+                            skipped: 2,
+                        },
+                    )),
+                },
+                "Año 2025 añadido con un cupo de 25 días de vacaciones y 9 festivos copiados de 2024. El 29 de febrero no existe en 2025: 1 acortado y 2 omitidos.",
                 Some(HOLIDAYS_TO_CHECK),
             ),
             (
