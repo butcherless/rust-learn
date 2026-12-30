@@ -8,11 +8,17 @@ use crate::domain::model::{
 /// What a run without a name or a branch shows instead.
 const MISSING: &str = "—";
 
+/// `text` with each control character replaced by `�`. Anyone can choose a title or a branch in a
+/// public repository, and an escape sequence printed as it is would drive the terminal.
+fn printable(text: String) -> String {
+    text.replace(char::is_control, "\u{FFFD}")
+}
+
 /// Converts a pull request DTO into its domain form.
 pub fn to_domain(dto: PullRequestDto) -> PullRequest {
     PullRequest {
         number: PrNumber::from(dto.number),
-        title: PrTitle::from(dto.title),
+        title: PrTitle::from(printable(dto.title)),
         state: if dto.draft {
             PrState::Draft
         } else {
@@ -34,8 +40,10 @@ pub fn to_running(dto: WorkflowRunDto) -> Option<WorkflowRun> {
         _ => return None,
     };
     Some(WorkflowRun {
-        name: dto.name.unwrap_or_else(|| MISSING.to_owned()),
-        branch: dto.head_branch.unwrap_or_else(|| MISSING.to_owned()),
+        name: dto.name.map_or_else(|| MISSING.to_owned(), printable),
+        branch: dto
+            .head_branch
+            .map_or_else(|| MISSING.to_owned(), printable),
         event: dto.event,
         status,
     })
@@ -80,6 +88,33 @@ mod tests {
                 },
                 "fields: {fields:?}"
             );
+        });
+    }
+
+    #[test]
+    fn control_characters_never_reach_the_terminal() {
+        [
+            ("Añade «ñ» 🚀", "Añade «ñ» 🚀"),
+            ("\u{1b}[2Jgone", "�[2Jgone"),
+            ("\u{1b}]0;title\u{7}", "�]0;title�"),
+            ("\u{9b}2J", "�2J"),
+            ("two\r\nlines", "two��lines"),
+        ]
+        .into_iter()
+        .for_each(|(text, expected)| {
+            let pull_request = to_domain(PullRequestDto {
+                title: text.to_owned(),
+                ..decode("")
+            });
+            assert_eq!(pull_request.title.to_string(), expected, "title {text:?}");
+            let run = to_running(WorkflowRunDto {
+                name: Some(text.to_owned()),
+                head_branch: Some(text.to_owned()),
+                event: "push".to_owned(),
+                status: Some("queued".to_owned()),
+            })
+            .unwrap();
+            assert_eq!([run.name, run.branch], [expected; 2], "run {text:?}");
         });
     }
 

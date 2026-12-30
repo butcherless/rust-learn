@@ -92,6 +92,8 @@ Hexagonal, with dependencies pointing inward: `adapter → service → domain`. 
 - `tokio` enables `time` for the blink clock, which the tests also use.
 - `html_url` is required in the API response, so a pull request without it fails decoding
   (`InvalidResponse`) instead of showing a row that cannot be opened.
+- The mapper replaces control characters in titles, workflow names and branches with `�`: anyone
+  can choose them in a public repository, and the table would send an escape sequence to the terminal.
 - The browser is launched with `open::that_detached`, so a slow launcher doesn't block the UI.
 
 ### Technical limitations
