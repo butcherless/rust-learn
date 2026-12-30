@@ -95,17 +95,22 @@ jobs:
         persist-credentials: false
     # The runner's stable can be some releases old, so it is updated first; then come the components
     # of rust-toolchain.toml.
-    - run: rustup update stable --no-self-update && rustup toolchain install
+    - id: rust
+      run: |
+        rustup update stable --no-self-update
+        rustup toolchain install
+        echo "release=$(rustc -vV | sed -n 's/^release: //p')" >> "$GITHUB_OUTPUT"
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.cargo/registry
           ~/.cargo/git
           ${{ matrix.project.dir }}/target
-        key: ${{ runner.os }}-cargo-${{ matrix.project.package }}-${{ hashFiles(format('{0}/Cargo.lock', matrix.project.dir)) }}
+        # With the Rust version, because nothing built by another compiler can be reused.
+        key: ${{ runner.os }}-cargo-${{ matrix.project.package }}-${{ steps.rust.outputs.release }}-${{ hashFiles(format('{0}/Cargo.lock', matrix.project.dir)) }}
         # A Cargo.lock change (weekly Dependabot) would otherwise start from an empty cache.
         restore-keys: |
-          ${{ runner.os }}-cargo-${{ matrix.project.package }}-
+          ${{ runner.os }}-cargo-${{ matrix.project.package }}-${{ steps.rust.outputs.release }}-
     - run: cargo fmt --manifest-path "$MANIFEST" --check
     - run: cargo clippy --manifest-path "$MANIFEST" --all-targets --locked -- -D warnings
     # The optimized binary, as the READMEs build it.
@@ -118,8 +123,9 @@ jobs:
       run: cargo test --manifest-path "$MANIFEST" --release --locked --lib openapi
     - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
       with:
-        # Pinned, so a new release can't break CI without a code change.
-        tool: cargo-llvm-cov@0.9.1
+        # Pinned, so a new release can't break CI without a code change. At least 0.9.3: older ones
+        # leave test binaries of Cargo's previous target layout, which lower the coverage.
+        tool: cargo-llvm-cov@0.9.4
     # escrutinio-servicio's integration tests need the Kafka and PostgreSQL of its compose file,
     # on localhost; the other projects don't start them.
     - if: matrix.project.package == 'escrutinio-servicio'
