@@ -13,14 +13,16 @@
 //! - `weekend` y `reduced_days` son nombres de día en inglés; si faltan, toman el valor por
 //!   defecto.
 //! - `save` escribe `<fichero>.tmp` y lo renombra. Si la ruta es un enlace simbólico, lo hace junto
-//!   al fichero al que apunta (`real_path`), para no sustituir el enlace.
+//!   al fichero al que apunta (`real_path`), para no sustituir el enlace. El temporal toma los
+//!   permisos del fichero antes de tener contenido, y un fichero de solo lectura no se cambia
+//!   (`writable_permissions`).
 //! - Escribe la versión 2 (`VERSION`), con `hours` en cada año. Lee también la 1: sus `hours` de la
 //!   raíz se aplican a los años sin las suyas, y el primer cambio guarda el fichero en la versión
 //!   2.
 
 use std::ffi::OsString;
-use std::fs;
-use std::io;
+use std::fs::{self, File, OpenOptions, Permissions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use jiff::civil::Weekday;
@@ -353,8 +355,27 @@ fn real_path(path: &Path) -> PathBuf {
         .unwrap_or_else(|_| path.to_owned())
 }
 
-/// Guarda el calendario en `path`. Escribe un fichero temporal al lado y lo renombra, así un
-/// fallo nunca deja un calendario a medio escribir (RN-13).
+/// Los permisos del fichero `path`, o nada si no existe. Falla si no se puede escribir en él: un
+/// renombrado lo sustituiría aunque fuera de solo lectura.
+fn writable_permissions(path: &Path) -> io::Result<Option<Permissions>> {
+    match OpenOptions::new().write(true).open(path) {
+        Ok(file) => file.metadata().map(|metadata| Some(metadata.permissions())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+/// Escribe `text` en el fichero nuevo `path`, con `permissions` desde antes de tener contenido.
+fn write_new(path: &Path, text: &str, permissions: Option<Permissions>) -> io::Result<()> {
+    let mut file = File::create(path)?;
+    if let Some(permissions) = permissions {
+        file.set_permissions(permissions)?;
+    }
+    file.write_all(text.as_bytes())
+}
+
+/// Guarda el calendario en `path`, con los permisos que tuviera. Escribe un fichero temporal al
+/// lado y lo renombra, así un fallo nunca deja un calendario a medio escribir (RN-13).
 pub fn save(path: &Path, calendar: &Calendar) -> Result<(), StoreError> {
     let real = real_path(path);
     let temporary = PathBuf::from(
@@ -364,7 +385,7 @@ pub fn save(path: &Path, calendar: &Calendar) -> Result<(), StoreError> {
     );
     encode(calendar)
         .map_err(io::Error::other)
-        .and_then(|json| fs::write(&temporary, json))
+        .and_then(|json| write_new(&temporary, &json, writable_permissions(&real)?))
         .and_then(|()| fs::rename(&temporary, &real))
         .map_err(|source| StoreError::Write {
             path: path.to_owned(),
@@ -593,6 +614,38 @@ mod tests {
         let leftovers = fs::exists(PathBuf::from(format!("{}.tmp", path.display())));
         assert_eq!(leftovers.ok(), Some(false));
         assert!(fs::remove_file(&path).is_ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rf_11_saving_keeps_the_permissions_and_respects_a_read_only_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let path = temp_path("permissions");
+        let changed = marked(&[(MarkKind::Holiday, "2026-03-03", "2026-03-03")]);
+        [(0o600, true), (0o640, true), (0o444, false)]
+            .into_iter()
+            .for_each(|(mode, saved)| {
+                assert!(save(&path, &Calendar::default()).is_ok(), "{mode:o}");
+                assert!(
+                    fs::set_permissions(&path, Permissions::from_mode(mode)).is_ok(),
+                    "{mode:o}"
+                );
+                assert_eq!(save(&path, &changed).is_ok(), saved, "{mode:o}");
+                assert_eq!(
+                    fs::metadata(&path)
+                        .map(|metadata| metadata.permissions().mode() & 0o777)
+                        .ok(),
+                    Some(mode)
+                );
+                let expected = if saved {
+                    changed.clone()
+                } else {
+                    Calendar::default()
+                };
+                assert_eq!(load(&path).ok(), Some(expected), "{mode:o}");
+                assert!(fs::remove_file(&path).is_ok(), "{mode:o}");
+            });
     }
 
     #[cfg(unix)]
