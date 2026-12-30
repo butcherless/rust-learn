@@ -1,6 +1,7 @@
 //! What the report shows, how each value is formatted, and how concepts are grouped. Shared by
 //! `--print` and the terminal UI, so both show the same values.
 
+use std::io::{self, ErrorKind, Write};
 use std::iter::once;
 
 use crate::domain::{Report, thousands, years_and_months};
@@ -112,6 +113,15 @@ pub fn horizon(years: usize) -> String {
     }
 }
 
+/// Writes the plain report to `out`. A reader that stops early, such as `head`, is a normal end and
+/// not an error, unlike with `print!`, which panics.
+pub fn print(out: &mut impl Write, report: &Report) -> io::Result<()> {
+    match write!(out, "{}", plain(report)).and_then(|()| out.flush()) {
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
+}
+
 /// The whole report as plain text: a leading blank line, then the title, each group, the total and
 /// the closing notes, separated by blank lines.
 pub fn plain(report: &Report) -> String {
@@ -150,6 +160,33 @@ mod tests {
     fn plain_text_matches_the_reference_output() {
         let report = calculate(reference_input()).expect("valid input");
         assert_eq!(plain(&report), REFERENCE_OUTPUT);
+    }
+
+    /// An output that always fails with this kind of error.
+    struct Failing(ErrorKind);
+
+    impl Write for Failing {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(self.0.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn only_a_reader_that_stops_early_is_not_an_error() {
+        let report = calculate(reference_input()).expect("valid input");
+        [
+            (ErrorKind::BrokenPipe, Ok(())),
+            (ErrorKind::StorageFull, Err(ErrorKind::StorageFull)),
+        ]
+        .into_iter()
+        .for_each(|(kind, expected)| {
+            let result = print(&mut Failing(kind), &report).map_err(|error| error.kind());
+            assert_eq!(result, expected, "{kind:?}");
+        });
     }
 
     #[test]

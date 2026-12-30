@@ -1,4 +1,5 @@
 use std::error::Error;
+use std::io;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -21,7 +22,7 @@ fn main() -> ExitCode {
 
 fn run(print: bool, input: Input) -> Result<(), Box<dyn Error>> {
     if print {
-        print!("{}", report::plain(&calculate(input)?));
+        report::print(&mut io::stdout().lock(), &calculate(input)?)?;
     } else {
         tui::run(input)?;
     }

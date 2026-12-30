@@ -1,5 +1,6 @@
 //! Runs the compiled binary. Only with `--print` or `--help`, which never open the terminal UI.
 
+use std::io;
 use std::process::{Command, Output};
 
 const REFERENCE_OUTPUT: &str = include_str!("fixtures/reference_output.txt");
@@ -31,6 +32,19 @@ fn print_with_the_reference_values_matches_the_reference_output() {
     let output = run(&REFERENCE_ARGS);
     assert!(output.status.success(), "{output:?}");
     assert_eq!(stdout(&output), REFERENCE_OUTPUT);
+}
+
+#[test]
+fn a_closed_pipe_ends_print_normally() {
+    let (reader, writer) = io::pipe().expect("pipe");
+    drop(reader);
+    let output = Command::new(env!("CARGO_BIN_EXE_severance-pay-calculator"))
+        .args(REFERENCE_ARGS)
+        .stdout(writer)
+        .output()
+        .expect("binary runs");
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
 }
 
 #[test]
