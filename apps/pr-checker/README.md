@@ -65,7 +65,10 @@ time.
 Once merged, the whole row turns green, the selection included: State says `merged`, Mergeable
 `—`, and the summary counts it as merged instead of open. Once closed, the row turns gray, State
 says `closed`, and the summary counts it as closed. The other column's checkbox disappears. The row
-stays like that until a fetch no longer lists it. If GitHub refuses (conflicts, a draft or a branch
+stays like that until a fetch no longer lists it.
+
+Only the commits that were fetched are merged: if someone pushes more afterwards, GitHub refuses
+the merge and the status line asks you to refresh and review them. If GitHub refuses (conflicts, a draft or a branch
 rule for a merge, missing permission for either), the row stays orange and the status line says
 why.
 

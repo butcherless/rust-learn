@@ -2,7 +2,7 @@
 
 use crate::adapter::github::dto::{PullRequestDto, WorkflowRunDto};
 use crate::domain::model::{
-    Mergeable, PrNumber, PrState, PrTitle, PrUrl, PullRequest, RunStatus, WorkflowRun,
+    CommitSha, Mergeable, PrNumber, PrState, PrTitle, PrUrl, PullRequest, RunStatus, WorkflowRun,
 };
 
 /// What a run without a name or a branch shows instead.
@@ -20,6 +20,7 @@ pub fn to_domain(dto: PullRequestDto) -> PullRequest {
         },
         mergeable: Mergeable::from(dto.mergeable),
         url: PrUrl::from(dto.html_url),
+        head: CommitSha::from(dto.head.sha),
     }
 }
 
@@ -45,11 +46,12 @@ mod tests {
     use super::*;
 
     const URL: &str = "https://github.com/o/r/pull/2";
+    const SHA: &str = "6dcb09b";
 
     /// Decodes an API pull request whose JSON ends with `fields`.
     fn decode(fields: &str) -> PullRequestDto {
         serde_json::from_str(&format!(
-            r#"{{"number":2,"title":"t","state":"open","html_url":"{URL}"{fields}}}"#
+            r#"{{"number":2,"title":"t","state":"open","html_url":"{URL}","head":{{"sha":"{SHA}"}}{fields}}}"#
         ))
         .unwrap()
     }
@@ -74,6 +76,7 @@ mod tests {
                     state,
                     mergeable,
                     url: PrUrl::from(URL.to_owned()),
+                    head: CommitSha::from(SHA.to_owned()),
                 },
                 "fields: {fields:?}"
             );

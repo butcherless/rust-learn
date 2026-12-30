@@ -123,6 +123,23 @@ impl fmt::Display for PrUrl {
     }
 }
 
+/// The commit at the head of a pull request, as its SHA.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommitSha(String);
+
+impl From<String> for CommitSha {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl CommitSha {
+    /// The SHA as text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The state of an open pull request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrState {
@@ -185,6 +202,8 @@ pub struct PullRequest {
     pub mergeable: Mergeable,
     /// The pull request's page on the web.
     pub url: PrUrl,
+    /// The commit at its head when it was fetched.
+    pub head: CommitSha,
 }
 
 /// Where an unfinished workflow run is.

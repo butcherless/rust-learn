@@ -2,8 +2,12 @@
 //! module with `mod common;`.
 
 use pr_checker::domain::model::{
-    Mergeable, PrNumber, PrState, PrTitle, PrUrl, Project, PullRequest, RunStatus, WorkflowRun,
+    CommitSha, Mergeable, PrNumber, PrState, PrTitle, PrUrl, Project, PullRequest, RunStatus,
+    WorkflowRun,
 };
+
+/// The commit at the head of the sample pull requests.
+pub const HEAD: &str = "6dcb09b5b57875f334f61aebed695e2e4193db5e";
 
 /// Parses an `owner/repo` project.
 pub fn project(name: &str) -> Project {
@@ -18,6 +22,7 @@ pub fn pull_request(number: u64, state: PrState, mergeable: Mergeable) -> PullRe
         state,
         mergeable,
         url: PrUrl::from(format!("https://github.com/o/r/pull/{number}")),
+        head: CommitSha::from(HEAD.to_owned()),
     }
 }
 

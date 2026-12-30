@@ -16,7 +16,7 @@ use crate::adapter::github::dto::{
 };
 use crate::adapter::github::mapper::{to_domain, to_running};
 use crate::domain::error::SourceError;
-use crate::domain::model::{PrNumber, Project, PullRequest, WorkflowRun};
+use crate::domain::model::{CommitSha, PrNumber, Project, PullRequest, WorkflowRun};
 use crate::domain::port::{
     PullRequestCloser, PullRequestMerger, PullRequestSource, WorkflowRunSource,
 };
@@ -182,13 +182,20 @@ impl GithubClient {
         response.json::<T>().await.map_err(body_error)
     }
 
-    /// Merges the pull request. Any success status means it was merged, so the body is not read.
-    async fn put_merge(&self, project: &Project, number: PrNumber) -> Result<(), SourceError> {
+    /// Merges the pull request if its head is still `head`, so commits pushed after it was fetched
+    /// are never merged unseen. Any success status means it was merged, so the body is not read.
+    async fn put_merge(
+        &self,
+        project: &Project,
+        number: PrNumber,
+        head: &CommitSha,
+    ) -> Result<(), SourceError> {
         let _permit = self.queue().await?;
         let response = self
             .request(Method::PUT, self.merge_url(project, number)?)
             .json(&MergeRequestDto {
                 merge_method: MERGE_METHOD,
+                sha: head.as_str(),
             })
             .send()
             .await
@@ -273,8 +280,9 @@ impl PullRequestMerger for GithubClient {
         &self,
         project: &Project,
         number: PrNumber,
+        head: &CommitSha,
     ) -> impl Future<Output = Result<(), SourceError>> + Send {
-        self.put_merge(project, number)
+        self.put_merge(project, number, head)
     }
 }
 
@@ -329,9 +337,10 @@ fn map_status(status: StatusCode, rate: RateHeaders) -> SourceError {
 /// a head that changed with 409, and a failed validation with 422.
 fn map_merge_status(status: StatusCode, rate: RateHeaders) -> SourceError {
     match status {
-        StatusCode::METHOD_NOT_ALLOWED
-        | StatusCode::CONFLICT
-        | StatusCode::UNPROCESSABLE_ENTITY => SourceError::NotMergeable,
+        StatusCode::METHOD_NOT_ALLOWED | StatusCode::UNPROCESSABLE_ENTITY => {
+            SourceError::NotMergeable
+        }
+        StatusCode::CONFLICT => SourceError::HeadChanged,
         other => map_status(other, rate),
     }
 }
@@ -436,7 +445,7 @@ mod tests {
     fn maps_merge_statuses_to_errors() {
         [
             (StatusCode::METHOD_NOT_ALLOWED, SourceError::NotMergeable),
-            (StatusCode::CONFLICT, SourceError::NotMergeable),
+            (StatusCode::CONFLICT, SourceError::HeadChanged),
             (StatusCode::UNPROCESSABLE_ENTITY, SourceError::NotMergeable),
             (StatusCode::FORBIDDEN, SourceError::Unauthorized),
             (StatusCode::NOT_FOUND, SourceError::NotFound),

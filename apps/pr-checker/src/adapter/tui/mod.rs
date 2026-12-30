@@ -117,8 +117,9 @@ async fn act_on<S: PullRequestMerger + PullRequestCloser>(
     pull_request: PrRef,
 ) -> Message {
     let (project, number) = (&pull_request.project, pull_request.number);
+    // Only the merge depends on the commits: closing drops none.
     let result = match action {
-        Action::Merge => source.merge(project, number).await,
+        Action::Merge => source.merge(project, number, &pull_request.head).await,
         Action::Close => source.close(project, number).await,
     };
     Message::Acted(action, pull_request, result)
@@ -189,8 +190,9 @@ mod tests {
     use futures::FutureExt;
 
     use super::*;
+    use crate::adapter::view::fixtures::head;
     use crate::domain::error::SourceError;
-    use crate::domain::model::PrNumber;
+    use crate::domain::model::{CommitSha, PrNumber};
 
     const FAILURE: &str = "no way";
 
@@ -221,7 +223,13 @@ mod tests {
     }
 
     impl PullRequestMerger for FakeWriter {
-        async fn merge(&self, project: &Project, number: PrNumber) -> Result<(), SourceError> {
+        async fn merge(
+            &self,
+            project: &Project,
+            number: PrNumber,
+            merged: &CommitSha,
+        ) -> Result<(), SourceError> {
+            assert_eq!(merged, &head(), "merges the head that was fetched");
             self.record("merge", project, number)
         }
     }
@@ -237,6 +245,7 @@ mod tests {
             project: "a/b".parse().unwrap(),
             number: PrNumber::from(7),
             url: PrUrl::from("https://github.com/a/b/pull/7".to_owned()),
+            head: head(),
         }
     }
 

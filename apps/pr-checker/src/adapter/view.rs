@@ -3,7 +3,7 @@
 
 use std::fmt;
 
-use crate::domain::model::{PrNumber, PrUrl, Project, PullRequest, RunStatus};
+use crate::domain::model::{CommitSha, PrNumber, PrUrl, Project, PullRequest, RunStatus};
 use crate::service::{ProjectReport, RunsReport};
 
 /// The column titles.
@@ -94,7 +94,7 @@ pub enum RowKind {
     Loading,
 }
 
-/// The pull request a row shows: its project, its number and its web page.
+/// The pull request a row shows: its project, its number, its web page and its head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrRef {
     /// The repository of the pull request.
@@ -103,6 +103,8 @@ pub struct PrRef {
     pub number: PrNumber,
     /// The pull request's web page.
     pub url: PrUrl,
+    /// The commit at its head when it was fetched, the only one that can be merged.
+    pub head: CommitSha,
 }
 
 impl fmt::Display for PrRef {
@@ -232,6 +234,7 @@ fn pull_request_row(project: &Project, pull_request: &PullRequest) -> DisplayRow
             project: project.clone(),
             number: pull_request.number,
             url: pull_request.url.clone(),
+            head: pull_request.head.clone(),
         }),
     }
 }
@@ -241,12 +244,18 @@ fn pull_request_row(project: &Project, pull_request: &PullRequest) -> DisplayRow
 pub(crate) mod fixtures {
     use crate::domain::error::SourceError;
     use crate::domain::model::{
-        Mergeable, PrNumber, PrState, PrTitle, PrUrl, PullRequest, RunStatus, WorkflowRun,
+        CommitSha, Mergeable, PrNumber, PrState, PrTitle, PrUrl, PullRequest, RunStatus,
+        WorkflowRun,
     };
     use crate::service::{ProjectReport, RunsReport};
 
     /// The address of the first sample pull request, `a/b` #1.
     pub const FIRST_URL: &str = "https://github.com/a/b/pull/1";
+
+    /// The commit at the head of the sample pull requests.
+    pub fn head() -> CommitSha {
+        CommitSha::from("6dcb09b".to_owned())
+    }
 
     /// A report for `project` with the given outcome.
     pub fn report(project: &str, outcome: Result<Vec<PullRequest>, SourceError>) -> ProjectReport {
@@ -282,13 +291,14 @@ pub(crate) mod fixtures {
             state,
             mergeable: Mergeable::Yes,
             url: PrUrl::from(url.to_owned()),
+            head: head(),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::fixtures::{FIRST_URL, pull_request, report};
+    use super::fixtures::{FIRST_URL, head, pull_request, report};
     use super::*;
     use crate::domain::error::SourceError;
     use crate::domain::model::{Mergeable, PrState, PullRequest};
@@ -301,6 +311,7 @@ mod tests {
                 project: cells[0].parse().unwrap(),
                 number: PrNumber::from(cells[1].parse::<u64>().unwrap()),
                 url: PrUrl::from(url.to_owned()),
+                head: head(),
             }),
             cells: cells.map(String::from),
         }

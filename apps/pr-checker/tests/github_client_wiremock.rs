@@ -8,11 +8,11 @@ mod common;
 use std::net::TcpListener;
 use std::time::{Duration, Instant};
 
-use common::{project, pull_request, workflow_run};
+use common::{HEAD, project, pull_request, workflow_run};
 use futures::future::join_all;
 use pr_checker::adapter::github::{GithubClient, GithubToken, MAX_IN_FLIGHT};
 use pr_checker::domain::error::SourceError;
-use pr_checker::domain::model::{Mergeable, PrNumber, PrState, PullRequest, RunStatus};
+use pr_checker::domain::model::{CommitSha, Mergeable, PrNumber, PrState, PullRequest, RunStatus};
 use pr_checker::domain::port::{
     PullRequestCloser, PullRequestMerger, PullRequestSource, WorkflowRunSource,
 };
@@ -69,6 +69,7 @@ fn pull_request_json(number: u64, draft: bool) -> Value {
         "state": "open",
         "html_url": format!("https://github.com/o/r/pull/{number}"),
         "draft": draft,
+        "head": {"sha": HEAD},
     })
 }
 
@@ -228,16 +229,20 @@ async fn merge_on(mock: Mock) -> Result<(), SourceError> {
     mock.mount(&server).await;
     GithubClient::new(&server.uri(), GithubToken::new(TOKEN))
         .unwrap()
-        .merge(&project(PROJECT), PrNumber::from(7))
+        .merge(
+            &project(PROJECT),
+            PrNumber::from(7),
+            &CommitSha::from(HEAD.to_owned()),
+        )
         .await
 }
 
 #[tokio::test]
-async fn merges_with_a_merge_commit() {
+async fn merges_the_fetched_head_with_a_merge_commit() {
     let mock = with_api_headers(merge(7))
-        .and(body_json(json!({"merge_method": "merge"})))
+        .and(body_json(json!({"merge_method": "merge", "sha": HEAD})))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "sha": "6dcb09b5b57875f334f61aebed695e2e4193db5e",
+            "sha": "e5bd3914e2e596debea16f433f57875b5b90bcd6",
             "merged": true,
             "message": "Pull Request successfully merged",
         })))
@@ -247,13 +252,15 @@ async fn merges_with_a_merge_commit() {
 }
 
 #[tokio::test]
-async fn a_merge_github_refuses_is_not_mergeable() {
-    let mock = merge(7).respond_with(
-        ResponseTemplate::new(405)
-            .set_body_json(json!({"message": "Pull Request is not mergeable"})),
-    );
-
-    assert_eq!(merge_on(mock).await, Err(SourceError::NotMergeable));
+async fn a_merge_github_refuses_says_why() {
+    let cases = [
+        (405, SourceError::NotMergeable),
+        (409, SourceError::HeadChanged),
+    ];
+    for (status, expected) in cases {
+        let mock = merge(7).respond_with(ResponseTemplate::new(status));
+        assert_eq!(merge_on(mock).await, Err(expected), "HTTP {status}");
+    }
 }
 
 /// Closes pull request #7 on a server that only knows `mock`.

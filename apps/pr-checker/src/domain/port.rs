@@ -1,7 +1,7 @@
 //! Outbound port.
 
 use crate::domain::error::SourceError;
-use crate::domain::model::{PrNumber, Project, PullRequest, WorkflowRun};
+use crate::domain::model::{CommitSha, PrNumber, Project, PullRequest, WorkflowRun};
 
 /// A source of pull request data.
 pub trait PullRequestSource {
@@ -33,10 +33,12 @@ pub trait PullRequestCloser {
 
 /// Something that merges pull requests.
 pub trait PullRequestMerger {
-    /// Merges pull request `number` of `project` into its base branch.
+    /// Merges pull request `number` of `project` into its base branch, only if `head` is still
+    /// the commit at its head.
     fn merge(
         &self,
         project: &Project,
         number: PrNumber,
+        head: &CommitSha,
     ) -> impl Future<Output = Result<(), SourceError>> + Send;
 }

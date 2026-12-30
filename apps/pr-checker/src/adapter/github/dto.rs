@@ -19,6 +19,15 @@ pub struct PullRequestDto {
     /// it is `null` while GitHub computes it.
     #[serde(default)]
     pub mergeable: Option<bool>,
+    /// The branch it wants to merge.
+    pub head: HeadDto,
+}
+
+/// The branch of a pull request, with the field read.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct HeadDto {
+    /// Its last commit.
+    pub sha: String,
 }
 
 /// The page returned by `GET /repos/{owner}/{repo}/actions/runs`.
@@ -50,7 +59,9 @@ pub struct UpdateRequestDto {
 
 /// The body of `PUT /repos/{owner}/{repo}/pulls/{number}/merge`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct MergeRequestDto {
+pub struct MergeRequestDto<'a> {
     /// `merge`, `squash` or `rebase`.
     pub merge_method: &'static str,
+    /// The commit that has to be at the head of the pull request: otherwise GitHub answers 409.
+    pub sha: &'a str,
 }

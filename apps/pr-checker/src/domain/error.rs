@@ -32,6 +32,9 @@ pub enum SourceError {
     /// The pull request cannot be merged: it has conflicts, is a draft, or fails a branch rule.
     #[error("not mergeable")]
     NotMergeable,
+    /// The pull request has other commits at its head than the ones that were fetched.
+    #[error("its commits changed, refresh and review them")]
+    HeadChanged,
 }
 
 /// `, retry in N s` when the wait is known, and nothing otherwise.
