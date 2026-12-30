@@ -64,7 +64,7 @@ El `DayKind` de un día es el de **mayor prioridad** entre los `Mark` que lo cub
 **Prioridad:** `Holiday` > `Weekend` > `Vacation` > `Mark` `Working` > `Reduced` (`Mark` o regla `ReducedWeekday`) > `Working` por defecto
 
 - Así, una `Vacation` de lunes a domingo no consume fines de semana ni festivos.
-- Si dos `Mark` del mismo `MarkKind` cubren el día, gana el más antiguo, y la descripción es la suya.
+- Si dos `Mark` del mismo `MarkKind` cubren el día, gana el más antiguo, que es el de menor id (RN-16), y la descripción es la suya. Modificar un `Mark` (RF-18) no le quita la antigüedad.
 - Un `Mark` `Reduced` sobre un viernes gana a la regla `ReducedWeekday` (mismo `DayKind`), así el `Origin` y la descripción son los del `Mark`.
 - Un `Mark` `Working` sobre un viernes le devuelve la jornada completa (RN-26), pero no convierte en laborable un fin de semana, un festivo ni unas vacaciones.
 - `DefaultVacation` (RN-14) se aplica después, solo sobre los días que hayan quedado en `Category` `Working`.

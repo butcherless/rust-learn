@@ -4,6 +4,8 @@
 //!   `Mark`, RN-26) < `Vacation` < `Weekend` < `Holiday`.
 //! - Los candidatos van en orden: primero los `Mark`, luego `Weekend` y luego `ReducedWeekday`. Con
 //!   la misma prioridad gana el primero, así un `Mark` `Reduced` en viernes conserva su `Origin`.
+//!   Entre `Mark` del mismo tipo gana el de menor id, que es el más antiguo (RN-16), sea cual sea su
+//!   posición en la lista: `edit` cambia la posición, pero no el id.
 //! - La regla `ReducedWeekday` da `Rule::Reduced` con `Origin::ReducedWeekday` y reutiliza los
 //!   `Shift` `Reduced` y `SummerReduced`: no hay jornadas propias de los viernes.
 //! - `resolve_year` añade `DefaultVacation` (RN-14) si el `Year` no tiene `Mark` `Vacation`, con
@@ -14,6 +16,7 @@
 //! - Las horas se suman con `fold(0.0, …)`: `Sum` de `f64` empieza en -0.0 y un mes vacío mostraría
 //!   «-0,0».
 
+use std::cmp::Reverse;
 use std::collections::HashSet;
 
 use jiff::civil::Date;
@@ -109,8 +112,9 @@ pub fn resolve_day(calendar: &Calendar, date: Date) -> Result<ResolvedDay, Domai
 }
 
 /// El tipo que dan los `Mark` y las reglas `Weekend` y `ReducedWeekday`: gana el de mayor
-/// prioridad y, con la misma, el primero. Los `Mark` van antes que las reglas, y entre ellos el
-/// más antiguo, así un `Mark` `Reduced` en viernes conserva su `Origin` y su descripción.
+/// prioridad y, con la misma, el primero. Los `Mark` van antes que las reglas, y entre ellos gana
+/// el más antiguo, el de menor id, así un `Mark` `Reduced` en viernes conserva su `Origin` y su
+/// descripción.
 fn resolve_marks(calendar: &Calendar, year: &Year, date: Date) -> ResolvedDay {
     let weekend = calendar
         .is_weekend(date)
@@ -123,6 +127,7 @@ fn resolve_marks(calendar: &Calendar, year: &Year, date: Date) -> ResolvedDay {
         .marks()
         .iter()
         .filter(|mark| mark.range.contains(date))
+        .max_by_key(|mark| (Rule::from(mark.kind), Reverse(mark.id)))
         .map(|mark| {
             (
                 Rule::from(mark.kind),
@@ -130,6 +135,7 @@ fn resolve_marks(calendar: &Calendar, year: &Year, date: Date) -> ResolvedDay {
                 mark.description.as_deref(),
             )
         })
+        .into_iter()
         .chain(weekend)
         .chain(reduced_day)
         .fold(None, |best, candidate| match best {
@@ -318,7 +324,7 @@ mod tests {
     use super::*;
     use crate::domain::fixtures::LOCAL_HOLIDAY;
     use crate::domain::fixtures::{calendar, date, marked};
-    use crate::domain::{DateRange, Shift};
+    use crate::domain::{DateRange, Mark, Shift};
 
     fn kind_of(calendar: &Calendar, day: Date) -> Result<(DayKind, Origin), DomainError> {
         resolve_day(calendar, day).map(|day| (day.kind, day.origin))
@@ -364,6 +370,34 @@ mod tests {
         ]
         .into_iter()
         .for_each(|(day, expected)| assert_eq!(kind_of(&calendar, day), expected, "{day}"));
+    }
+
+    #[test]
+    fn rn_05_rf_18_an_edited_mark_keeps_its_age() {
+        let calendar = marked(&[
+            (MarkKind::Holiday, "2026-06-01", "2026-06-10"),
+            (MarkKind::Holiday, "2026-06-05", "2026-06-05"),
+        ]);
+        let edited = calendar
+            .mark(MarkId(1))
+            .cloned()
+            .and_then(|mark| {
+                calendar.clone().with_replaced_mark(Mark {
+                    description: Some(LOCAL_HOLIDAY.to_owned()),
+                    ..mark
+                })
+            })
+            .map(|(calendar, _)| calendar)
+            .expect("edited");
+        [("antes", &calendar), ("después", &edited)]
+            .into_iter()
+            .for_each(|(case, calendar)| {
+                assert_eq!(
+                    kind_of(calendar, date(2026, 6, 5)),
+                    Ok((DayKind::Holiday, Origin::Mark(MarkId(1)))),
+                    "{case}"
+                );
+            });
     }
 
     #[test]

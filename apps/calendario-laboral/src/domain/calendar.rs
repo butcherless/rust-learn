@@ -92,7 +92,7 @@ impl Year {
         self.vacation_quota
     }
 
-    /// Los `Mark`, en el orden en que se añadieron.
+    /// Los `Mark`, en el orden del fichero. Uno modificado pasa al final: la antigüedad la da el id.
     pub fn marks(&self) -> &[Mark] {
         &self.marks
     }
