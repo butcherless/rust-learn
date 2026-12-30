@@ -196,6 +196,32 @@ fn rn_06_rn_11_duplicates_and_excess_are_reported() {
 }
 
 #[test]
+fn rf_11_simultaneous_changes_are_all_saved() {
+    let file = TempFile::new("simultaneous");
+    run(&file, &["add-year", "2026"]);
+    let dates: Vec<String> = (1..=20).map(|day| format!("2026-03-{day:02}")).collect();
+    // `collect` lanza todos los procesos antes de esperar al primero.
+    let children: Vec<_> = dates
+        .iter()
+        .map(|date| {
+            Command::new(BIN)
+                .args(["mark", "festivo", date, "--file"])
+                .arg(&file.0)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .expect("the binary runs")
+        })
+        .collect();
+    children.into_iter().for_each(|mut child| {
+        assert!(child.wait().is_ok_and(|status| status.success()));
+    });
+    let list = stdout(&run(&file, &["list", "2026"]));
+    dates
+        .iter()
+        .for_each(|date| assert!(list.contains(date), "{date}: {list}"));
+}
+
+#[test]
 fn rn_13_invalid_operations_fail_and_leave_the_file_untouched() {
     let file = TempFile::new("errors");
     run(&file, &["add-year", "2026"]);

@@ -100,6 +100,29 @@ pub enum Command {
     },
 }
 
+impl Command {
+    /// Si puede cambiar el calendario. Las consultas solo dan un [`Report`].
+    pub const fn changes(&self) -> bool {
+        match self {
+            Self::AddYear { .. }
+            | Self::Mark { .. }
+            | Self::RemoveYear { .. }
+            | Self::Edit { .. }
+            | Self::Unmark(_)
+            | Self::ReducedDays(_)
+            | Self::Weekend(_)
+            | Self::Hours { .. }
+            | Self::Quota { .. } => true,
+            Self::List(_)
+            | Self::Day(_)
+            | Self::Month { .. }
+            | Self::Year { .. }
+            | Self::Summary(_)
+            | Self::Config => false,
+        }
+    }
+}
+
 /// Lo que ha producido un comando.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Outcome {

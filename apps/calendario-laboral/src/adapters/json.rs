@@ -16,6 +16,9 @@
 //!   al fichero al que apunta (`real_path`), para no sustituir el enlace. El temporal toma los
 //!   permisos del fichero antes de tener contenido, y un fichero de solo lectura no se cambia
 //!   (`writable_permissions`).
+//! - `lock` bloquea el directorio del fichero mientras se lee, se cambia y se guarda, para que dos
+//!   cambios a la vez no se pisen, tampoco en `<fichero>.tmp`. Se bloquea el directorio y no el
+//!   fichero, porque `save` lo sustituye por otro, y así no queda un fichero de bloqueo.
 //! - Escribe la versión 2 (`VERSION`), con `hours` en cada año. Lee también la 1: sus `hours` de la
 //!   raíz se aplican a los años sin las suyas, y el primer cambio guarda el fichero en la versión
 //!   2.
@@ -353,6 +356,23 @@ fn real_path(path: &Path) -> PathBuf {
                 .map(|target| path.parent().unwrap_or_else(|| Path::new("")).join(target))
         })
         .unwrap_or_else(|_| path.to_owned())
+}
+
+/// Espera a que ningún otro proceso esté cambiando un calendario del mismo directorio, y se lo
+/// impide a los demás hasta que se suelta el valor devuelto. Hay que pedirlo antes de [`load`].
+#[must_use = "el bloqueo se libera al soltar el valor"]
+pub fn lock(path: &Path) -> Result<File, StoreError> {
+    let real = real_path(path);
+    let directory = real
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    File::open(directory)
+        .and_then(|directory| directory.lock().map(|()| directory))
+        .map_err(|source| StoreError::Write {
+            path: path.to_owned(),
+            source,
+        })
 }
 
 /// Los permisos del fichero `path`, o nada si no existe. Falla si no se puede escribir en él: un

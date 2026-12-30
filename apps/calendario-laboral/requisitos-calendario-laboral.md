@@ -208,6 +208,7 @@ En el fichero JSON solo se guardan la configuración y los `Mark`. El `Weekend`,
 - **Fichero inexistente:** se parte de un `Calendar` vacío, y el fichero se crea con el primer cambio (normalmente `add-year`).
 - **Validación:** al cargar se comprueban todas las reglas. Un fichero inválido da error y no se modifica. Un campo desconocido, como `reduced_day` por `reduced_days`, también es un error: si se ignorara, el siguiente cambio lo borraría del fichero.
 - **Escritura:** se escribe en `<fichero>.tmp` y después se renombra, así un fallo nunca deja un fichero a medias. Si la ruta es un enlace simbólico, se escribe el fichero al que apunta y el enlace se conserva. El fichero mantiene sus permisos, y si es de solo lectura, el cambio da error.
+- **Cambios simultáneos:** un comando que cambia el calendario bloquea el directorio del fichero desde antes de leerlo hasta que lo guarda, y otro cambio espera a que termine: así no se pierde ninguno. Las consultas no esperan.
 - **Campos opcionales:** `weekend`, `reduced_days`, `hours`, `vacation_quota` y `marks` toman los valores por defecto si faltan. Un fichero anterior sin `reduced_days` pasa a tener los viernes reducidos.
 - **Versiones:** se escribe la versión 2, con las `hours` dentro de cada año (RN-25). Se lee también la versión 1, que tenía unas `hours` comunes en la raíz: se aplican a cada año que no tenga las suyas, y al guardar el fichero pasa a la versión 2.
 - **Valores de `kind`:** van en español (`laborable`, `reducido`, `festivo`, `vacaciones`), igual que en la CLI.

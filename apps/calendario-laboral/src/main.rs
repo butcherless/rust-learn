@@ -61,8 +61,10 @@ fn argument_error(error: &clap::Error) -> ExitCode {
 }
 
 /// Solo guarda si el caso de uso ha ido bien, así una operación inválida deja el fichero
-/// como estaba (RN-13).
+/// como estaba (RN-13). Un cambio bloquea el calendario desde antes de leerlo hasta el final; una
+/// consulta no, porque la ventana puede quedarse abierta.
 fn run(path: &Path, command: Command, output: Output) -> Result<(), Box<dyn Error>> {
+    let _lock = command.changes().then(|| json::lock(path)).transpose()?;
     match execute(json::load(path)?, command.clone())? {
         Outcome::Changed { calendar, event } => {
             json::save(path, &calendar)?;
