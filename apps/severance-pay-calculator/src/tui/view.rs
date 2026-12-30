@@ -3,6 +3,7 @@
 //! the help line. It only reads the state.
 
 use std::iter::once;
+use std::slice;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout};
@@ -22,7 +23,8 @@ const ORANGE: Color = Color::Rgb(255, 165, 0);
 const PADDING: Padding = Padding::new(2, 2, 1, 1);
 /// Below this width the panels are stacked.
 const SIDE_BY_SIDE_MIN_WIDTH: u16 = 76;
-const VALUE_WIDTH: u16 = 12;
+/// The value column's width, unless a value needs more.
+const MIN_VALUE_WIDTH: usize = 12;
 const FOCUS_MARKER: &str = "▶ ";
 const INDENT: &str = "  ";
 const CURSOR: &str = "▏";
@@ -144,6 +146,11 @@ fn choice_text(dismissal: Dismissal) -> String {
 /// The grouped report: a header, each group under an orange heading, and the total.
 fn report_table(report: &Report) -> Table<'static> {
     let rule = || Row::new([RULE, RULE]).dark_gray();
+    let concepts = GROUPS.iter().flat_map(|group| group.concepts);
+    let value_width = value_width(
+        concepts.chain(once(&Concept::Total)),
+        slice::from_ref(report),
+    );
     let groups = GROUPS.iter().map(|group| {
         let heading = Row::new([group.title]).style(Style::new().fg(ORANGE).bold());
         let items = group.concepts.iter().map(move |concept| {
@@ -162,11 +169,24 @@ fn report_table(report: &Report) -> Table<'static> {
         .chain(separated(groups, || Row::new([""; 2])))
         .chain([rule(), total])
         .collect();
-    Table::new(rows, [Constraint::Fill(1), Constraint::Length(VALUE_WIDTH)]).header(
+    Table::new(
+        rows,
+        [Constraint::Fill(1), Constraint::Length(to_u16(value_width))],
+    )
+    .header(
         Row::new([Cell::from("Concept"), value_cell("Value".to_owned())])
             .gray()
             .bold(),
     )
+}
+
+/// The columns that the longest value of `concepts` in `reports` takes, [`MIN_VALUE_WIDTH`] at
+/// least. A narrower column would cut a value's digits and show another number.
+fn value_width<'a>(concepts: impl Iterator<Item = &'a Concept>, reports: &[Report]) -> usize {
+    concepts
+        .flat_map(|concept| reports.iter().map(|report| concept.value(report)))
+        .map(|value| value.chars().count())
+        .fold(MIN_VALUE_WIDTH, usize::max)
 }
 
 fn value_cell(text: String) -> Cell<'static> {
@@ -202,8 +222,8 @@ fn draw_forecast(app: &App, frame: &mut Frame, area: ratatui::layout::Rect, with
 /// A line per report with its date, horizon, bar and total, then the legend. Each bar is the
 /// total scaled to the largest one: the part earned today in solid green, the growth shaded cyan.
 fn forecast_lines(reports: &[Report], width: usize) -> Vec<Line<'static>> {
-    let value_width = usize::from(VALUE_WIDTH);
-    let bar_width = bar_width(width);
+    let value_width = value_width(once(&Concept::Total), reports);
+    let bar_width = bar_width(width, value_width);
     let max = reports.iter().map(|r| r.total).fold(0.0, f64::max);
     let earned = reports
         .first()
@@ -348,8 +368,8 @@ fn label_columns(points: &[Point], width: usize) -> Vec<(&Point, usize)> {
 }
 
 /// The columns left for a bar or a track after the date, the horizon and the value.
-fn bar_width(width: usize) -> usize {
-    width.saturating_sub(DATE_WIDTH + HORIZON_WIDTH + usize::from(VALUE_WIDTH) + 3 * GAP.len())
+fn bar_width(width: usize, value_width: usize) -> usize {
+    width.saturating_sub(DATE_WIDTH + HORIZON_WIDTH + value_width + 3 * GAP.len())
 }
 
 /// How many of `width` cells show `value` on a scale where `max` fills them all.
@@ -370,9 +390,12 @@ fn panel(title: &str, border: Color) -> Block<'_> {
         .padding(PADDING)
 }
 
+fn to_u16(n: usize) -> u16 {
+    u16::try_from(n).unwrap_or(u16::MAX)
+}
+
 /// A panel's size for content of `width` columns and `height` rows: borders and padding added.
 fn panel_size(width: usize, height: usize) -> (u16, u16) {
-    let to_u16 = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
     (
         to_u16(width + 2 + usize::from(PADDING.left + PADDING.right)),
         to_u16(height + 2 + usize::from(PADDING.top + PADDING.bottom)),
@@ -411,7 +434,7 @@ fn report_height() -> u16 {
 mod tests {
     use super::*;
     use crate::domain::Input;
-    use crate::domain::fixtures::reference_input;
+    use crate::domain::fixtures::{date, reference_input};
     use crate::tui::app::Message;
     use crate::tui::app::fixtures::{app, apply};
     use ratatui::Terminal;
@@ -458,6 +481,28 @@ mod tests {
                 DISCLAIMER,
             ],
         );
+    }
+
+    #[test]
+    fn the_largest_pay_that_can_be_typed_shows_whole() {
+        let app = App::from(Input {
+            annual_pay: 999_999_999_999.0,
+            initial_date: date(2000, 1, 1),
+            ..reference_input()
+        });
+        // At the cap: 720 days of salary, today and in every forecast year.
+        let total = "1,972,602,739,724";
+        [(SIDE_BY_SIDE_MIN_WIDTH, 33), (60, 48)]
+            .into_iter()
+            .for_each(|(width, height)| {
+                let text = screen(&app, width, height);
+                assert_shows(&text, &[" 999,999,999,999 ", " 2,739,726,027.39 "]);
+                assert_eq!(
+                    text.matches(&format!(" {total} ")).count(),
+                    1 + 1 + FORECAST_YEARS,
+                    "the report's total and one per forecast bar\n{text}"
+                );
+            });
     }
 
     #[test]
