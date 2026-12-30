@@ -1,10 +1,14 @@
 //! Lo común a los datos que la ventana pide a la red (RN-31, RN-32): el cliente HTTP y el estado
-//! de cada fila mientras llega su respuesta.
+//! de cada fila mientras llega su respuesta. `valid` lee una lista elemento a elemento, para que uno
+//! que no sea válido no invalide los demás.
 //!
 //! Los tests con wiremock ejecutan el cliente bloqueante con `fixtures::blocking`, en
 //! `spawn_blocking`, porque no puede usarse dentro de un runtime async.
 
 use std::time::Duration;
+
+use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// El `User-Agent` de todas las peticiones.
@@ -17,6 +21,13 @@ pub fn http_client() -> reqwest::Result<reqwest::blocking::Client> {
         .timeout(TIMEOUT)
         .user_agent(USER_AGENT)
         .build()
+}
+
+/// Los elementos de una respuesta que tienen los campos de `T`; los demás se descartan.
+pub fn valid<T: DeserializeOwned>(items: Vec<Value>) -> impl Iterator<Item = T> {
+    items
+        .into_iter()
+        .filter_map(|item| serde_json::from_value(item).ok())
 }
 
 /// El estado de una fila que espera un `T` de la red.

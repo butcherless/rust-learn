@@ -8,7 +8,7 @@
 use jiff::civil::{Date, Time};
 use serde::Deserialize;
 
-use super::feed::{Reading, http_client};
+use super::feed::{Reading, http_client, valid};
 use crate::domain::{Market, Quote};
 
 /// La raíz de la web de Expansión.
@@ -53,8 +53,11 @@ impl QuoteSource for ExpansionClient {
             self.base_url,
             codes.join(",")
         );
-        let values: Vec<ValueDto> = self.client.get(url).send()?.error_for_status()?.json()?;
-        Ok(values.iter().filter_map(ValueDto::quote).collect())
+        let values: Vec<serde_json::Value> =
+            self.client.get(url).send()?.error_for_status()?.json()?;
+        Ok(valid::<ValueDto>(values)
+            .filter_map(|value| value.quote())
+            .collect())
     }
 }
 
@@ -76,17 +79,17 @@ const fn response_code(market: Market) -> &'static str {
 }
 
 /// Un valor de la respuesta. Los que no son de [`Market`] o no tienen precio o fecha válidos se
-/// descartan.
+/// descartan, sin perder los demás.
 #[derive(Deserialize)]
 struct ValueDto {
     codigo: String,
     #[serde(rename = "ultimaCotizacion")]
-    last: Option<LastDto>,
+    last: LastDto,
 }
 
 #[derive(Deserialize)]
 struct LastDto {
-    precio: Option<f64>,
+    precio: f64,
     #[serde(rename = "precioAnterior")]
     previous: Option<f64>,
     fecha: DateDto,
@@ -109,7 +112,7 @@ impl ValueDto {
         let market = Market::ALL
             .into_iter()
             .find(|&market| response_code(market) == self.codigo)?;
-        let last = self.last.as_ref()?;
+        let last = &self.last;
         let date = &last.fecha;
         let time = date
             .time
@@ -119,7 +122,7 @@ impl ValueDto {
                 Time::new(hour, minute, 0, 0).ok()
             })
             .flatten();
-        let price = last.precio?;
+        let price = last.precio;
         Some((
             market,
             Quote {
@@ -276,6 +279,42 @@ mod tests {
             quotes_from(&server).await.expect("quotes"),
             [(Market::Ibex35, ibex()), (Market::Brent, brent())]
         );
+    }
+
+    #[tokio::test]
+    async fn rn_32_a_value_without_date_or_price_does_not_lose_the_other() {
+        let ibex_json = serde_json::json!({"codigo": "I.IB", "ultimaCotizacion": {
+            "fecha": {"dia": 13, "mes": 11, "anyo": 2026, "hora": 17, "minuto": 35, "time": true},
+            "precio": 20020.1, "precioAnterior": 19965.5}});
+        let day = serde_json::json!({"dia": 13, "mes": 11, "anyo": 2026, "hora": -1,
+            "minuto": -1, "time": false});
+        let cases = [
+            (
+                "null date",
+                serde_json::json!({"fecha": null, "precio": 95.9}),
+            ),
+            ("no date", serde_json::json!({"precio": 95.9})),
+            (
+                "null price",
+                serde_json::json!({"fecha": day, "precio": null}),
+            ),
+            ("no quote", serde_json::Value::Null),
+        ];
+        for (case, last) in cases {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!([
+                    ibex_json,
+                    {"codigo": "LCO", "ultimaCotizacion": last}
+                ])))
+                .mount(&server)
+                .await;
+            assert_eq!(
+                quotes_from(&server).await.expect(case),
+                [(Market::Ibex35, ibex())],
+                "{case}"
+            );
+        }
     }
 
     #[tokio::test]

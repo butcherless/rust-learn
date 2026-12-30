@@ -8,7 +8,7 @@
 use jiff::civil::Date;
 use serde::Deserialize;
 
-use super::feed::{Reading, http_client};
+use super::feed::{Reading, http_client, valid};
 use crate::domain::{Reservoir, ReservoirLevel, WeeklyLevel, reservoir_level};
 
 /// La raíz de la API pública.
@@ -54,31 +54,34 @@ impl HistorySource for ApiClient {
             self.base_url
         );
         let body: HistoryDto = self.client.get(url).send()?.error_for_status()?.json()?;
-        Ok(body.data.iter().filter_map(WeekDto::level).collect())
+        Ok(valid::<WeekDto>(body.data)
+            .filter_map(|week| week.level())
+            .collect())
     }
 }
 
 #[derive(Deserialize)]
 struct HistoryDto {
-    data: Vec<WeekDto>,
+    data: Vec<serde_json::Value>,
 }
 
-/// Una semana del histórico. Las que no tienen fecha válida o algún dato se descartan.
+/// Una semana del histórico. Las que no tienen fecha válida o algún dato se descartan, sin perder
+/// las demás.
 #[derive(Deserialize)]
 struct WeekDto {
     fecha: String,
-    capacidad_hm3: Option<f64>,
-    volumen_hm3: Option<f64>,
-    fill_percentage: Option<f64>,
+    capacidad_hm3: f64,
+    volumen_hm3: f64,
+    fill_percentage: f64,
 }
 
 impl WeekDto {
     fn level(&self) -> Option<WeeklyLevel> {
         Some(WeeklyLevel {
             date: Date::strptime("%Y-%m-%d", &self.fecha).ok()?,
-            capacity_hm3: self.capacidad_hm3?,
-            volume_hm3: self.volumen_hm3?,
-            percent: self.fill_percentage?,
+            capacity_hm3: self.capacidad_hm3,
+            volume_hm3: self.volumen_hm3,
+            percent: self.fill_percentage,
         })
     }
 }
@@ -258,7 +261,10 @@ mod tests {
                     {"fecha": "2026-11-03", "volumen_hm3": null, "capacidad_hm3": 426,
                      "fill_percentage": null},
                     {"fecha": "no es una fecha", "volumen_hm3": 1, "capacidad_hm3": 2,
-                     "fill_percentage": 50}
+                     "fill_percentage": 50},
+                    {"fecha": null, "volumen_hm3": 1, "capacidad_hm3": 2,
+                     "fill_percentage": 50},
+                    {"volumen_hm3": 1, "capacidad_hm3": 2, "fill_percentage": 50}
                 ],
                 "meta": {"embalse": "Atazar, El"}
             })))
