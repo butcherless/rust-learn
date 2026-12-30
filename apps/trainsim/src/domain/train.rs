@@ -799,7 +799,9 @@ impl Train {
     }
 
     /// El aspecto con el que conduce: el que ve o, si no lo ve, el anunciado; tras un Ks 1, como
-    /// ante un Ks 2 (COM-05).
+    /// ante un Ks 2 (COM-05). En una bajada fuerte eso lo hace frenar antes de ver la señal, a
+    /// propósito: visto a 1000 m, un Ks 2 ya no da tiempo a llegar a la velocidad que pide
+    /// (TRN-14).
     fn expected(&self, seen: Option<SignalState>) -> SignalState {
         seen.unwrap_or(SignalState {
             aspect: match self.announced {
@@ -1169,6 +1171,86 @@ mod tests {
         );
         assert!(train.pzb.m500.is_some_and(|m| m.restrictive));
         assert!(step.calls.iter().all(|c| !matches!(c, Call::Forced { .. })));
+    }
+
+    /// La bajada más fuerte del perfil por la vía 1, de 7,2 ‰, y su primera señal.
+    const STEEP_DESCENT: (Meters, Meters) = (267_400.0, 277_400.0);
+    const STEEP_SIGNAL: Meters = 269_900.0;
+
+    /// Un tren a 160 km/h en `head`, en la vía 1, que viene de un Ks 1.
+    fn after_ks1(kind: TrainKind, head: Meters) -> Train {
+        Train {
+            announced: Announcement::NotHp0,
+            ..train_at(kind, Track::V1, head, 160.0)
+        }
+    }
+
+    #[test]
+    fn trn_14_only_on_a_steep_descent_the_driver_brakes_before_seeing_a_clear_signal() {
+        let steep = line();
+        let flat = line().with_profile(Profile::default());
+        let params = DriverParams::default();
+        // La velocidad mínima en la bajada, con todas las señales en Ks 1.
+        let slowest = |kind, line: &Line| {
+            let side = trackside(line, &[]);
+            let start = after_ks1(kind, STEEP_DESCENT.0 + 100.0);
+            std::iter::successors(Some(start), |train| {
+                Some(train.clone().tick(line, &params, DT, &[], &side, None).0)
+            })
+            .take(5_000)
+            .take_while(|train| train.head < STEEP_DESCENT.1)
+            .map(|train| kmh(train.v))
+            .fold(f64::INFINITY, f64::min)
+        };
+        [
+            ("Intercity, bajada", TrainKind::Intercity, &steep, 156.5),
+            ("Alvia, bajada", TrainKind::Alvia, &steep, 156.5),
+            ("Regional, bajada", TrainKind::Regional, &steep, 160.0),
+            ("Intercity, llano", TrainKind::Intercity, &flat, 160.0),
+            ("Alvia, llano", TrainKind::Alvia, &flat, 160.0),
+        ]
+        .into_iter()
+        .for_each(|(case, kind, line, expected)| {
+            let found = slowest(kind, line);
+            assert!((found - expected).abs() < 0.2, "{case}: {found} km/h");
+        });
+    }
+
+    #[test]
+    fn trn_14_on_a_steep_descent_a_ks2_first_braked_for_at_1000_m_ends_in_a_forced_stop() {
+        let line = line();
+        let protects = line
+            .canton_at(Track::V1, STEEP_SIGNAL + 1.0)
+            .expect("la señal protege un cantón");
+        let ks2 = SignalState {
+            aspect: Aspect::Ks2,
+            zs1: false,
+        };
+        let side = trackside(&line, &[(Track::V1, protects.0, ks2)]);
+        // Desde 1000 m, a 160 km/h: lo que haría sin la precaución de COM-05.
+        [
+            ("con la precaución", 2_400.0, false),
+            ("a 160 km/h hasta verla", 1_000.0, true),
+        ]
+        .into_iter()
+        .for_each(|(case, before, forced)| {
+            [TrainKind::Intercity, TrainKind::Alvia]
+                .into_iter()
+                .for_each(|kind| {
+                    let train = after_ks1(kind, STEEP_SIGNAL - before);
+                    let (_, step) = run(train, &line, &side, 120.0);
+                    let found = step.calls.iter().any(|c| {
+                        matches!(
+                            c,
+                            Call::Forced {
+                                cause: ForcedCause::Curve1000,
+                                ..
+                            }
+                        )
+                    });
+                    assert_eq!(found, forced, "{case}, {kind:?}: {:?}", step.calls);
+                });
+        });
     }
 
     #[test]
