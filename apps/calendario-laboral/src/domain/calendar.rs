@@ -12,7 +12,8 @@
 //!   `from_monday`.
 //! - Dos `Mark` son idénticos si tienen el mismo `MarkKind` y `DateRange`; la descripción no cuenta
 //!   (RN-06).
-//! - El id siguiente es el máximo más uno (RN-16).
+//! - El id siguiente es el máximo más uno (RN-16); si el máximo ya es el mayor posible, `with_mark`
+//!   falla con `NoFreeId` en lugar de repetirlo.
 
 use std::fmt;
 use std::iter;
@@ -305,7 +306,7 @@ impl Calendar {
             Some(id) => Ok((self, Marking::Existing(id))),
             None => {
                 let mark = Mark {
-                    id: self.next_id(),
+                    id: self.next_id()?,
                     kind,
                     range,
                     description,
@@ -359,14 +360,17 @@ impl Calendar {
         Ok((Self { years, ..self }, mark))
     }
 
-    /// El mayor id en uso más uno, o 1 si no hay `Mark` (RN-16).
-    fn next_id(&self) -> MarkId {
-        MarkId(
-            self.marks()
-                .map(|mark| mark.id.0)
-                .max()
-                .map_or(1, |max| max.saturating_add(1)),
-        )
+    /// El mayor id en uso más uno, o 1 si no hay `Mark` (RN-16). Falla si no hay ninguno mayor.
+    fn next_id(&self) -> Result<MarkId, DomainError> {
+        self.marks()
+            .map(|mark| mark.id)
+            .max()
+            .map_or(Ok(MarkId(1)), |max| {
+                max.0
+                    .checked_add(1)
+                    .map(MarkId)
+                    .ok_or(DomainError::NoFreeId(max))
+            })
     }
 
     fn update_year(self, number: i16, update: impl Fn(Year) -> Year) -> Result<Self, DomainError> {
@@ -692,6 +696,27 @@ mod tests {
         })
         .map(|(calendar, _)| calendar.marks().map(|mark| mark.id.0).collect::<Vec<_>>());
         assert_eq!(ids, Ok(vec![2, 3]));
+    }
+
+    #[test]
+    fn rn_16_the_largest_possible_id_is_not_repeated() {
+        let last = MarkId(u32::MAX);
+        let full = calendar()
+            .restore_mark(Mark {
+                id: last,
+                kind: MarkKind::Holiday,
+                range: DateRange::day(date(2026, 3, 3)),
+                description: None,
+            })
+            .expect("largest id");
+        assert_eq!(
+            add(full, MarkKind::Holiday, date(2026, 3, 4), date(2026, 3, 4)),
+            Err(DomainError::NoFreeId(last))
+        );
+        assert_eq!(
+            DomainError::NoFreeId(last).to_string(),
+            "no quedan ids para otra marca: la #4294967295 ya tiene el mayor posible; cámbiale el id en el fichero"
+        );
     }
 
     #[test]

@@ -56,6 +56,11 @@ pub enum DomainError {
     /// Dos `Mark` comparten id.
     #[error("hay más de una marca con id {0}")]
     DuplicateMarkId(MarkId),
+    /// RN-16: el mayor id del fichero es el mayor posible, así que no hay siguiente.
+    #[error(
+        "no quedan ids para otra marca: la #{0} ya tiene el mayor posible; cámbiale el id en el fichero"
+    )]
+    NoFreeId(MarkId),
     /// RN-17: las horas de un `Shift` son negativas, mayores de 24 o no son un número.
     #[error("horas no válidas: {0}; deben estar entre 0 y 24")]
     InvalidHours(f64),

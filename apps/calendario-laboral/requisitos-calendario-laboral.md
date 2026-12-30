@@ -95,7 +95,7 @@ El `DayKind` de un día es el de **mayor prioridad** entre los `Mark` que lo cub
 | RN-13 | Una operación inválida muestra un error claro y no modifica el fichero. |
 | RN-14 | Si un `Year` no tiene ningún `Mark` `Vacation`, se aplica `DefaultVacation`: desde el 1 de julio, solo en días de `Category` `Working` (se saltan fines de semana y festivos), hasta agotar la `quota` o el año. No se guarda en el fichero y desaparece en cuanto se marca alguna `Vacation`. |
 | RN-15 | Las horas se muestran con coma decimal (`8,5`) y se aceptan con coma o con punto. |
-| RN-16 | El id de un `Mark` nuevo es el mayor id del fichero más uno, o 1 si no hay `Mark`. |
+| RN-16 | El id de un `Mark` nuevo es el mayor id del fichero más uno, o 1 si no hay `Mark`. Si el mayor ya es 4294967295, el último posible, añadir otro `Mark` es un error (RN-13). |
 | RN-17 | Las horas de un `Shift` están entre 0 y 24. |
 | RN-18 | Los días de la semana de la regla `ReducedWeekday` (por defecto, todos los viernes del año) son `Reduced`, o `SummerReduced` en `Summer`, con las horas de esos `Shift`: un valor para el `Summer` y otro para el resto del año. Tienen la prioridad de `Reduced` (§2.3). Se cambian con `reduced-days` (RF-16) para todo el calendario; sin días, no hay días reducidos por regla. |
 | RN-19 | Las horas por mes (RF-14) son horas teóricas, como las de RN-09: la suma de las horas de los días laborables del mes. La suma de los 12 meses es exactamente el total anual de RF-08, en días y en horas. El acumulado de un mes es la suma desde enero hasta ese mes, así que el de diciembre es el total anual. Un mes sin días laborables muestra 0. |
