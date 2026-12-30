@@ -18,7 +18,7 @@ data.
 | FR4 | Each project gets one `GET /repos/{owner}/{repo}/pulls?state=open&per_page=100`, then one `GET /repos/{owner}/{repo}/pulls/{number}` per pull request, at most 4 at a time, because only that endpoint returns `mergeable`. A failing one fails the project, and one that is no longer `open` is left out. There is no pagination. |
 | FR5 | At most 2 repositories are fetched concurrently, and output follows config order, whatever order they finish in. |
 | FR6 | A failing repository (404, 401/403, rate limit, network, decode) is reported in its own row, and the others continue. |
-| FR7 | Exit code `0`: every project succeeded. `1`: at least one failed, results still shown. `2`: startup error. |
+| FR7 | Exit code `0`: every project succeeded. `1`: at least one failed, results still shown. `2`: startup error, or a table that cannot be written. A closed pipe is a normal end. |
 | FR8 | The table columns are Project, PR #, Title, State, Mergeable. |
 | FR9 | Green: no open PRs (one row, `no open pull requests`). Orange: one row per open PR. Red: fetch failed (one row, the error message). |
 | FR10 | State is `open`, or `draft` when the API's `draft` flag is true. |

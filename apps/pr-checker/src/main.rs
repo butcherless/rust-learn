@@ -1,12 +1,13 @@
 //! Composition root.
 
 use std::env;
+use std::io;
 use std::process::ExitCode;
 
 use anyhow::{Context, bail};
 use clap::Parser;
 use pr_checker::adapter::cli::args::Args;
-use pr_checker::adapter::cli::render::render;
+use pr_checker::adapter::cli::render::print;
 use pr_checker::adapter::config::load_projects;
 use pr_checker::adapter::github::{DEFAULT_BASE_URL, GithubClient, GithubToken};
 use pr_checker::adapter::tui;
@@ -37,7 +38,7 @@ async fn run(args: &Args) -> anyhow::Result<Vec<ProjectReport>> {
             .context("cannot run the terminal UI")
     } else {
         let reports = list_open_prs(&client, projects, MAX_CONCURRENCY).await;
-        println!("{}", render(&reports));
+        print(&mut io::stdout().lock(), &reports).context("cannot write the table")?;
         Ok(reports)
     }
 }

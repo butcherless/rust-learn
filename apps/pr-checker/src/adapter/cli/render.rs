@@ -1,10 +1,21 @@
 //! Renders project reports as a colored comfy-table.
 
+use std::io::{self, ErrorKind, Write};
+
 use comfy_table::presets::UTF8_FULL_CONDENSED;
 use comfy_table::{Cell, Color, Row, Table};
 
 use crate::adapter::view::{DisplayRow, HEADER, ORANGE, RowKind, rows};
 use crate::service::ProjectReport;
+
+/// Writes the table to `out`. A reader that stops early, such as `head` or a pager closed before
+/// the end, is a normal end and not an error, unlike with `println!`, which panics.
+pub fn print(out: &mut impl Write, reports: &[ProjectReport]) -> io::Result<()> {
+    match writeln!(out, "{}", render(reports)).and_then(|()| out.flush()) {
+        Err(error) if error.kind() == ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
+}
 
 /// Builds the table. Styling is dropped when stdout is not a TTY.
 pub fn render(reports: &[ProjectReport]) -> Table {
@@ -39,6 +50,42 @@ mod tests {
     use super::*;
     use crate::adapter::view::fixtures::report;
     use crate::domain::error::SourceError;
+
+    /// An output that always fails with this kind of error.
+    struct Failing(ErrorKind);
+
+    impl Write for Failing {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(self.0.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn prints_the_table_and_a_line_break() {
+        let mut out = Vec::new();
+        print(&mut out, &[]).unwrap();
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            format!("{}\n", render(&[]))
+        );
+    }
+
+    #[test]
+    fn a_reader_that_stops_early_is_not_an_error() {
+        [
+            (ErrorKind::BrokenPipe, Ok(())),
+            (ErrorKind::StorageFull, Err(ErrorKind::StorageFull)),
+        ]
+        .into_iter()
+        .for_each(|(kind, expected)| {
+            let result = print(&mut Failing(kind), &[]).map_err(|error| error.kind());
+            assert_eq!(result, expected, "{kind:?}");
+        });
+    }
 
     #[test]
     fn empty_reports_render_only_the_header() {

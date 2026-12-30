@@ -135,7 +135,7 @@ for a fine-grained token on private repositories.
 |---|---|
 | `0` | Every repository succeeded |
 | `1` | At least one repository failed (the results are still shown) |
-| `2` | Startup error: configuration, token, or a terminal UI that could not start |
+| `2` | Startup error: configuration, token, or a terminal UI that could not start. Also a table that could not be written, except when its reader stops early (`pr-checker \| head`), which is not an error |
 
 In the interactive UI, the exit code reflects the last fetch before quitting.
 
