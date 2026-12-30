@@ -1,5 +1,6 @@
 //! La raíz de composición: lee las opciones, arranca los actores y sirve el puesto de mando.
 
+use std::io;
 use std::net::SocketAddr;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -7,6 +8,7 @@ use std::sync::Arc;
 use anyhow::Context;
 use clap::Parser;
 use jiff::Timestamp;
+use trainsim::console::print_line;
 use trainsim::domain::line::LineId;
 use trainsim::domain::train::DriverParams;
 use trainsim::runtime::clock::TimeFactor;
@@ -66,17 +68,21 @@ async fn run(args: Args) -> anyhow::Result<()> {
         traffic: args.traffic,
         params: DriverParams::default(),
     }));
-    println!(
-        "Puesto de mando en http://{} (semilla {seed}); Ctrl+C para salir",
-        args.address
-    );
+    print_line(
+        &mut io::stdout(),
+        &format!(
+            "Puesto de mando en http://{} (semilla {seed}); Ctrl+C para salir",
+            args.address
+        ),
+    )?;
     web::serve(listener, handles, async {
         stop_signal().await;
-        println!("Cerrando…");
+        // Solo informa: si no se puede escribir, el cierre sigue.
+        let _ = print_line(&mut io::stdout(), "Cerrando…");
     })
     .await
     .context("el servidor web ha fallado")?;
-    println!("Cerrado");
+    print_line(&mut io::stdout(), "Cerrado")?;
     Ok(())
 }
 

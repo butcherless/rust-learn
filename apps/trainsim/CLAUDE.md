@@ -40,6 +40,7 @@ Actores con estado propio que solo se comunican por mensajes, y cuyo comportamie
 - **`runtime`**: el ejecutor de tokio, con una tarea por actor y por tren, y `clock` (la hora simulada sobre el reloj de tokio, con factor y pausa). Las clases de mensaje (IMP-04): el control va por `mpsc` sin límite, que nunca espera ni pierde; el estado, por `watch`; la instrumentación, por un `mpsc` acotado con `try_send` y TTL de 1 s. Ningún actor espera a otro (IMP-05). Toda tarea se lanza con `Actors::spawn`, nunca con `tokio::spawn`: así el cierre la detiene y la espera (IMP-15). Lo que se guarde por tren se suelta cuando el tren termina (IMP-16).
 - **`view`**: el `Panel`, todo lo que pinta la página, calculado con lo que publican los actores; `view/tables` tiene las tablas de tramos, tipos y cargas, y `view/trips`, los viajes de `GET /trains`.
 - **`web`**: axum. `GET /`, `GET /state`, `GET /events` (SSE cada 250 ms de media), `GET /trains`, `GET /trains/{number}` y `POST /orders`. `web/index.html` va incluido en el binario y solo pinta.
+- **`console`**: `print_line`, las líneas de `main` sin que una tubería cerrada pare el servidor.
 - **`main.rs`**: la raíz de composición (clap, los actores y el servidor).
 - **`fixtures`**, solo en los tests unitarios: la hora de arranque y la línea de la especificación, que no se repiten en cada módulo.
 

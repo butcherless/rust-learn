@@ -4,7 +4,8 @@
 mod common;
 
 use std::collections::BTreeMap;
-use std::process::Output;
+use std::io;
+use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use common::{DATA, run, stderr};
@@ -98,6 +99,21 @@ fn publishes_every_station_with_its_province_as_key() {
         ["51", "52"]
     );
     assert_eq!(by_province.values().sum::<usize>(), STATIONS);
+}
+
+#[test]
+fn a_closed_pipe_does_not_stop_the_publication() {
+    let cluster = cluster();
+    let (reader, writer) = io::pipe().expect("pipe");
+    drop(reader);
+    let output = Command::new(env!("CARGO_BIN_EXE_escrutinio-simulador"))
+        .args(["--datos", DATA, "--kafka", &cluster.bootstrap_servers()])
+        .args(["--duracion", "1s"])
+        .stdout(writer)
+        .output()
+        .expect("binary runs");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(consume(&cluster, STATIONS).len(), STATIONS);
 }
 
 #[test]

@@ -33,7 +33,7 @@ Hexagonal ligera, con las dependencias hacia dentro: `main → adapters → appl
 
 - **`domain`**, puro: `station` (las filas, `build` con las comprobaciones que rechazan el fichero entero, y `Summary`), `schedule` (la curva de llegada, el orden y el momento al azar de cada mesa dentro de su hueco, con semilla) y `message` (convierte una mesa en el `StationMessage` del contrato). Los mensajes son de `libs/escrutinio-contrato`, compartido con el servicio. El simulador no valida las mesas, solo informa de cuántas rechazará el servicio (`Summary`): publicar todas es lo que permite al servicio saber cuántas mesas posibles tiene cada provincia.
 - **`application`**: `run` publica el plan, cada mesa en su momento; `Publisher` y `Pacer` son los puertos (traits genéricos, sin `dyn`), con fakes en los tests.
-- **`adapters`**: `interior` (los ficheros de ancho fijo en Latin-1), `kafka` (el productor), `clock` (duerme hasta cada mesa) y `cli` (clap y los textos).
+- **`adapters`**: `interior` (los ficheros de ancho fijo en Latin-1), `kafka` (el productor), `clock` (duerme hasta cada mesa) y `cli` (clap, los textos y `print_line`, que no falla si se cierra la tubería).
 - **`main.rs`**: la raíz de composición; imprime el error con sus causas.
 
 `kafka.rs` y la parte de `main.rs` que publica solo se prueban ejecutando el binario: no les pongas lógica.

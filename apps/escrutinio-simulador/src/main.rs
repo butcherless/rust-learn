@@ -1,3 +1,4 @@
+use std::io;
 use std::process::ExitCode;
 
 use clap::Parser;
@@ -28,18 +29,22 @@ fn run(args: Args) -> anyhow::Result<()> {
         files.candidacies,
         &files.expected,
     )?;
-    println!("{}", cli::checked(&dataset.summary()));
+    let mut out = io::stdout();
+    cli::print_line(&mut out, &cli::checked(&dataset.summary()))?;
     if args.solo_comprobar {
         return Ok(());
     }
     let plan = schedule(dataset.stations, args.duracion, args.semilla);
     let mut publisher = KafkaPublisher::connect(&args.kafka, &args.topic)?;
-    println!(
-        "Publicando en {} ({}) durante {}…",
-        args.topic,
-        args.kafka,
-        cli::clock(args.duracion)
-    );
+    cli::print_line(
+        &mut out,
+        &format!(
+            "Publicando en {} ({}) durante {}…",
+            args.topic,
+            args.kafka,
+            cli::clock(args.duracion)
+        ),
+    )?;
     let mut pacer = SleepPacer::start();
     let total = plan.len();
     let published = application::run(
@@ -49,10 +54,12 @@ fn run(args: Args) -> anyhow::Result<()> {
         &mut pacer,
         |n| {
             if let Some(percent) = progress(n, total) {
-                println!("{percent:>3} % · {} mesas", cli::thousands(n as u64));
+                let line = format!("{percent:>3} % · {} mesas", cli::thousands(n as u64));
+                // El avance solo informa: si no se puede escribir, la publicación sigue.
+                let _ = cli::print_line(&mut out, &line);
             }
         },
     )?;
-    println!("{}", cli::published(published, pacer.elapsed()));
+    cli::print_line(&mut out, &cli::published(published, pacer.elapsed()))?;
     Ok(())
 }

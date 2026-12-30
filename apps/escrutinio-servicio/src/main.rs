@@ -1,3 +1,4 @@
+use std::io;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -32,13 +33,17 @@ async fn run(args: Args) -> anyhow::Result<()> {
     let consumer = kafka::consumer(&args.kafka, &args.grupo, &args.topic)?;
     let mut dead_letters = KafkaDeadLetters::new(&args.kafka, &args.topic_dlq)?;
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", args.puerto)).await?;
-    println!(
-        "Consumiendo {} de {} y sirviendo http://localhost:{}/snapshots",
-        args.topic, args.kafka, args.puerto
-    );
+    cli::print_line(
+        &mut io::stdout(),
+        &format!(
+            "Consumiendo {} de {} y sirviendo http://localhost:{}/snapshots",
+            args.topic, args.kafka, args.puerto
+        ),
+    )?;
     let consuming = kafka::consume(&consumer, &mut store, &mut dead_letters, |tally| {
         if let Some(line) = cli::report(&tally) {
-            println!("{line}");
+            // El avance solo informa: si no se puede escribir, el servicio sigue.
+            let _ = cli::print_line(&mut io::stdout(), &line);
         }
     });
     let serving = axum::serve(listener, http::router(snapshots)).into_future();
@@ -54,6 +59,6 @@ async fn delete(args: Args) -> anyhow::Result<()> {
     let mut topics = KafkaTopics::new(&args.kafka, &[&args.topic, &args.topic_dlq])?;
     let mut store = PgStore::connect(&args.postgres).await?;
     let wiped = wipe(&mut topics, &mut store).await?;
-    println!("{}", cli::wiped(&wiped));
+    cli::print_line(&mut io::stdout(), &cli::wiped(&wiped))?;
     Ok(())
 }
