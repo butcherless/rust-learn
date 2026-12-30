@@ -39,8 +39,8 @@ jobs:
   deny:
     runs-on: ubuntu-26.04
     timeout-minutes: 10
-    # Only reads Cargo metadata: the runner's stable toolchain is enough, and installing the one of
-    # rust-toolchain.toml would take about 11 s.
+    # Only reads Cargo metadata: the runner's own stable is enough, without the components that
+    # rust-toolchain.toml would install.
     env:
       RUSTUP_TOOLCHAIN: stable
     steps:
@@ -93,9 +93,9 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    # Installs the toolchain of rust-toolchain.toml only; `rustup update` would also download the
-    # latest stable, which the pinned toolchain doesn't use.
-    - run: rustup toolchain install
+    # The runner's stable can be some releases old, so it is updated first; then come the components
+    # of rust-toolchain.toml.
+    - run: rustup update stable --no-self-update && rustup toolchain install
     - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -118,7 +118,7 @@ jobs:
       run: cargo test --manifest-path "$MANIFEST" --release --locked --lib openapi
     - uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
       with:
-        # Pinned like the toolchain, so a new release can't break CI without a code change.
+        # Pinned, so a new release can't break CI without a code change.
         tool: cargo-llvm-cov@0.9.1
     # escrutinio-servicio's integration tests need the Kafka and PostgreSQL of its compose file,
     # on localhost; the other projects don't start them.

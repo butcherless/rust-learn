@@ -22,8 +22,8 @@ Each project's README explains its usage.
 
 ## Requirements
 
-- Rust, through rustup (below). `rust-toolchain.toml` pins 1.99.1 (the file says why) with clippy,
-  rustfmt and `llvm-tools`.
+- Rust, through rustup (below). `rust-toolchain.toml` asks for the latest stable with clippy, rustfmt
+  and `llvm-tools`.
 - Coverage only: [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov),
   `brew install cargo-llvm-cov` or `cargo install cargo-llvm-cov --locked`.
 - Dependency checks only: [cargo-deny](https://github.com/EmbarkStudios/cargo-deny),
@@ -46,14 +46,15 @@ they ignore `rust-toolchain.toml`.
    . "$HOME/.cargo/env"       # PATH for this shell; new shells get it from the profile
    ```
 
-3. From this folder, the pinned toolchain (any `cargo` command also installs it on first use):
+3. From this folder, the toolchain (any `cargo` command also installs it on first use):
 
    ```bash
    rustup toolchain install   # no arguments: what rust-toolchain.toml asks for
-   rustc --version            # rustc 1.99.1
+   rustc --version            # the latest stable
    ```
 
-`rustup self update` updates rustup; `rustup self uninstall` removes it all.
+`rustup update stable` updates Rust and `rustup self update`, rustup; `rustup self uninstall` removes
+it all.
 
 ## Build and run
 

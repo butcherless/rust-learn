@@ -1,5 +1,5 @@
 [toolchain]
-# Pinned to 1.99.1: with 1.100.0, cargo-llvm-cov reports blank lines and test attributes as
-# uncovered, and pr-checker falls below the 90% minimum. See TOOL-1 in docs/recurring-tasks.md.
-channel = "1.99.1"
+# The latest stable. If a release lowers the line coverage that CI checks, as 1.100 did, pin the
+# previous version here until a later one fixes it.
+channel = "stable"
 components = ["clippy", "rustfmt", "llvm-tools"]
