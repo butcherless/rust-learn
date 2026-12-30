@@ -595,6 +595,36 @@ mod tests {
     }
 
     #[test]
+    fn rn_27_rn_30_a_right_column_taller_than_the_year_goes_on_below_the_frame() {
+        let text = shown(
+            calendar().with_quota(2026, 200).expect("quota"),
+            Command::Year {
+                year: 2026,
+                today: today(),
+            },
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        // La cuadrícula ocupa 40 líneas desde la 3 y acaba en el marco inferior, la 42.
+        let below = |line: &str| format!("{}    {line}", " ".repeat(YEAR_WIDTH));
+        assert!(
+            lines.get(42).is_some_and(|line| line.starts_with('└')),
+            "{text}"
+        );
+        assert_eq!(
+            lines.get(43..47),
+            Some(
+                &[
+                    "",
+                    below(ABSENCE_TITLE).as_str(),
+                    &below(&no_absence(2026)),
+                    "",
+                ][..]
+            ),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn rn_24_year_ends_with_the_year_hours_and_the_monthly_average() {
         let text = shown(
             calendar(),

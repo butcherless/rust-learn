@@ -8,7 +8,8 @@
 //!   `REFERENCE_DAY_HOURS`), y los días trabajados de RN-29, `working_days_line`.
 //! - `right_column` pone debajo de la cuadrícula de vacaciones la próxima ausencia (RN-30): en
 //!   `month`, tras una línea en blanco; en `year`, desde la línea `YEAR_ROW_LINES`, el título de la
-//!   segunda fila de meses. En la ventana añade debajo los embalses y los mercados.
+//!   segunda fila de meses. En la ventana añade debajo los embalses y los mercados. Si es más alta
+//!   que el calendario, `month` alarga el mes y `beside_vacations`, en `year`, sigue bajo el marco.
 
 use std::iter;
 
@@ -186,17 +187,23 @@ fn right_column(
 /// título, los días de la semana, las semanas y las horas.
 const YEAR_ROW_LINES: usize = 2 + MAX_WEEKS + 1 + 1;
 
-/// `lines` con las líneas de `vacations` a la derecha, desde la línea `from` (RN-27).
+/// `lines`, de `width` columnas, con las líneas de `vacations` a la derecha, desde la línea `from`
+/// (RN-27). Si `vacations` acaba más abajo, siguen líneas en blanco del mismo ancho.
 fn beside_vacations(
-    lines: impl Iterator<Item = String>,
+    lines: Vec<String>,
+    width: usize,
     from: usize,
     vacations: Vec<String>,
 ) -> impl Iterator<Item = String> {
+    let height = lines.len().max(from + vacations.len());
     let vacation_lines = iter::repeat_n(None, from)
         .chain(vacations.into_iter().map(Some))
         .chain(iter::repeat(None));
     lines
+        .into_iter()
+        .chain(iter::repeat(" ".repeat(width)))
         .zip(vacation_lines)
+        .take(height)
         .map(|(line, vacations)| match vacations {
             Some(vacations) => format!("{line}{VACATION_GAP}{vacations}"),
             None => line,
@@ -232,8 +239,8 @@ pub(super) fn month(
             &format!("{} {}", month_name(view.month), view.year),
             weeks,
             marker,
-        )
-        .into_iter(),
+        ),
+        MONTH_WIDTH,
         0,
         vacations,
     );
@@ -301,7 +308,9 @@ pub(super) fn year(
     let from = top.len();
     lines(
         beside_vacations(
-            top.into_iter().chain(rows),
+            top.into_iter().chain(rows).collect(),
+            // El marco añade a la franja una línea vertical y un espacio a cada lado.
+            band_width + 4,
             from,
             // RN-30: la próxima ausencia empieza en el título de la segunda fila de meses.
             right_column(summary, absence, YEAR_ROW_LINES, panel, marker),
