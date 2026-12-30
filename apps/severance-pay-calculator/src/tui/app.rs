@@ -25,7 +25,7 @@ pub enum Field {
     CurrentDate,
 }
 
-/// What a text field accepts.
+/// What can be typed into a text field.
 #[derive(Debug, Clone, Copy)]
 struct TextRules {
     max_len: usize,
@@ -266,30 +266,27 @@ impl App {
         }
     }
 
-    /// Appends `c` to the focused text field, if the field accepts it.
+    /// Appends `c` to the focused text field, if the field accepts it and has room. Only typing
+    /// is limited: a longer starting value from the command line can still be shortened.
     fn typed(self, c: char) -> Self {
-        if self
-            .focus
-            .text_rules()
-            .is_some_and(|rules| (rules.accepts)(c))
-        {
+        let accepted = self
+            .text(self.focus)
+            .zip(self.focus.text_rules())
+            .is_some_and(|(text, rules)| {
+                (rules.accepts)(c) && text.chars().count() < rules.max_len
+            });
+        if accepted {
             self.edited(|text| format!("{text}{c}"))
         } else {
             self
         }
     }
 
-    /// Replaces the focused text field with `change` applied to it, unless the result is too
-    /// long or the field is not a text field.
+    /// Replaces the focused text field with `change` applied to it. The dismissal selector stays
+    /// as it is.
     fn edited(self, change: impl FnOnce(&str) -> String) -> Self {
         let field = self.focus;
-        let next = self
-            .text(field)
-            .zip(field.text_rules())
-            .map(|(text, rules)| (change(text), rules.max_len))
-            .filter(|(next, max_len)| next.chars().count() <= *max_len)
-            .map(|(next, _)| next);
-        match next {
+        match self.text(field).map(change) {
             Some(text) => self.with_text(field, text),
             None => self,
         }
@@ -461,6 +458,27 @@ mod tests {
             typed.value(Field::AnnualPay),
             FieldValue::Text(&format!("53000{}", "9".repeat(MAX_PAY_LEN - 5)))
         );
+    }
+
+    #[test]
+    fn a_starting_pay_over_the_limit_can_be_shortened_but_not_extended() {
+        let long = App::from(Input {
+            annual_pay: 45_833.333_333_33,
+            ..reference_input()
+        });
+        [
+            (Type('9'), "45833.33333333"),
+            (Backspace, "45833.3333333"),
+            (Clear, ""),
+        ]
+        .into_iter()
+        .for_each(|(message, expected)| {
+            assert_eq!(
+                apply(long.clone(), &[message]).value(Field::AnnualPay),
+                FieldValue::Text(expected),
+                "{message:?}"
+            );
+        });
     }
 
     #[test]
