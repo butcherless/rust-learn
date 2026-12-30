@@ -15,7 +15,7 @@ use crate::adapter::view::{
 use crate::domain::model::RunStatus;
 
 const TITLE: &str = " Open pull requests ";
-const HELP: &str = "↑/↓ move · Enter open in browser · m m merge · c c close · r refresh · q quit";
+const HELP: &str = "↑/↓ move · Enter open in browser · m merge · c close · r refresh · q quit";
 const HIGHLIGHT_SYMBOL: &str = "▶ ";
 /// The columns [`HIGHLIGHT_SYMBOL`] takes.
 const HIGHLIGHT_WIDTH: u16 = 2;
@@ -115,7 +115,7 @@ fn table(app: &App) -> Table<'static> {
         .highlight_symbol(HIGHLIGHT_SYMBOL)
 }
 
-/// A checkbox: empty and gray while open, `?` in orange while it waits for the second key, `~`
+/// A checkbox: empty and gray while open, `?` in orange while it waits for the confirmation, `~`
 /// in orange while GitHub does it, and a tick once done: green once merged, red once closed. Its
 /// text tells the states apart even without color.
 fn checkbox(state: Checkbox, action: Action) -> Cell<'static> {
@@ -334,7 +334,7 @@ mod tests {
             [" [ ] ", " [?] ", " [~] ", " [✓] "]
         );
         let away = Message::Move(Move::Last);
-        let twice = |action| vec![Message::Act(action), Message::Act(action), away.clone()];
+        let twice = |action| vec![Message::Act(action), Message::Confirm, away.clone()];
         let off = (CHECKBOX_OFF.to_owned(), Color::DarkGray);
         let empty = (" ".repeat(usize::from(CHECKBOX_WIDTH)), Color::Gray);
         [
@@ -444,7 +444,7 @@ mod tests {
             NO_PULL_REQUESTS,
             "error: repository not found",
             "2 open pull requests",
-            "c c close",
+            "c close",
             "q quit",
         ]
         .into_iter()

@@ -16,10 +16,10 @@ use crate::service::{ProjectReport, RunsReport};
 pub const LOADING: &str = "Loading…";
 /// The status line when the selected row has no pull request to open.
 pub const NOT_A_PULL_REQUEST: &str = "This row is not a pull request";
-/// The status line after the first merge key, before the pull request.
-pub const CONFIRM_MERGE: &str = "Press m again to merge";
-/// The status line after the first close key, before the pull request.
-pub const CONFIRM_CLOSE: &str = "Press c again to close";
+/// The status line after the merge key, before the pull request.
+pub const CONFIRM_MERGE: &str = "Press y to merge";
+/// The status line after the close key, before the pull request.
+pub const CONFIRM_CLOSE: &str = "Press y to close";
 const SAFE_SCHEME: &str = "https://";
 
 /// A change of the selected row.
@@ -45,7 +45,7 @@ pub enum Action {
 }
 
 impl Action {
-    /// The status line while it waits for the second key, before the pull request.
+    /// The status line while it waits for the confirmation, before the pull request.
     pub fn confirmation(self) -> &'static str {
         match self {
             Self::Merge => CONFIRM_MERGE,
@@ -90,8 +90,12 @@ pub enum Message {
     Move(Move),
     /// Open the selected pull request in the browser.
     OpenSelected,
-    /// Ask to merge or close the selected pull request, or confirm the request just made.
+    /// Ask to merge or close the selected pull request.
     Act(Action),
+    /// Do what was just asked for.
+    Confirm,
+    /// A key with no function, which only cancels what was just asked for.
+    Cancel,
     /// Fetch the pull requests again.
     Refresh,
     /// Leave the UI.
@@ -140,12 +144,12 @@ pub enum Light {
 }
 
 /// The checkbox of a pull request in an action's column: off while open, confirming after the
-/// first key, moving while GitHub does it, on once done.
+/// action's key, moving while GitHub does it, on once done.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Checkbox {
     /// Open: `[ ]` in gray.
     Off,
-    /// Waiting for the second key: `[?]` in orange.
+    /// Waiting for the confirmation: `[?]` in orange.
     Confirming,
     /// Being done: `[~]` in orange.
     Moving,
@@ -191,7 +195,7 @@ pub struct App {
     selected: Option<usize>,
     status: Status,
     fetch: Option<Progress>,
-    /// The action and pull request of the first key, waiting for the second one.
+    /// The action and pull request asked for, waiting for the confirmation.
     confirming: Option<(Action, PrRef)>,
     /// The pull request being merged or closed. Only one at a time.
     acting: Option<(Action, PrRef)>,
@@ -203,20 +207,21 @@ pub struct App {
     done: Vec<(Action, PrUrl)>,
 }
 
-/// Maps a key press to a message. Unbound keys give `None`.
-pub fn message(key: KeyEvent) -> Option<Message> {
+/// Maps a key press to a message. Unbound keys give [`Message::Cancel`].
+pub fn message(key: KeyEvent) -> Message {
     match key.code {
-        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Message::Quit),
-        KeyCode::Char('q') | KeyCode::Esc => Some(Message::Quit),
-        KeyCode::Char('r') => Some(Message::Refresh),
-        KeyCode::Enter | KeyCode::Char('o') => Some(Message::OpenSelected),
-        KeyCode::Char('m') => Some(Message::Act(Action::Merge)),
-        KeyCode::Char('c') => Some(Message::Act(Action::Close)),
-        KeyCode::Up | KeyCode::Char('k') => Some(Message::Move(Move::Up)),
-        KeyCode::Down | KeyCode::Char('j') => Some(Message::Move(Move::Down)),
-        KeyCode::Home | KeyCode::Char('g') => Some(Message::Move(Move::First)),
-        KeyCode::End | KeyCode::Char('G') => Some(Message::Move(Move::Last)),
-        _ => None,
+        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Message::Quit,
+        KeyCode::Char('q') | KeyCode::Esc => Message::Quit,
+        KeyCode::Char('r') => Message::Refresh,
+        KeyCode::Enter | KeyCode::Char('o') => Message::OpenSelected,
+        KeyCode::Char('m') => Message::Act(Action::Merge),
+        KeyCode::Char('c') => Message::Act(Action::Close),
+        KeyCode::Up | KeyCode::Char('k') => Message::Move(Move::Up),
+        KeyCode::Down | KeyCode::Char('j') => Message::Move(Move::Down),
+        KeyCode::Home | KeyCode::Char('g') => Message::Move(Move::First),
+        KeyCode::End | KeyCode::Char('G') => Message::Move(Move::Last),
+        KeyCode::Char('y') => Message::Confirm,
+        _ => Message::Cancel,
     }
 }
 
@@ -334,7 +339,9 @@ impl App {
             Message::Refresh => (self.unconfirmed().fetching(), Effect::Fetch),
             Message::Move(step) => (self.unconfirmed().moved(step), Effect::None),
             Message::OpenSelected => self.unconfirmed().open_selected(),
-            Message::Act(action) => self.act_selected(action),
+            Message::Cancel => (self.unconfirmed(), Effect::None),
+            Message::Act(action) => (self.ask_selected(action), Effect::None),
+            Message::Confirm => self.confirmed(),
             Message::Acted(action, pull_request, result) => {
                 (self.acted(action, pull_request, result), Effect::None)
             }
@@ -484,40 +491,38 @@ impl App {
         }
     }
 
-    /// The first key of an action asks for confirmation, and a second one of the same action on
-    /// the same pull request does it. Ignored while another action runs or when one was done.
-    fn act_selected(self, action: Action) -> (Self, Effect) {
+    /// Asks for the confirmation of `action` on the selected pull request. Ignored while another
+    /// action runs or when one was done. Asking again changes nothing: a key held down repeats,
+    /// so the key that asks must never be the one that confirms.
+    fn ask_selected(self, action: Action) -> Self {
         let selected = self.selected_row().and_then(|row| row.pull_request.clone());
         match selected {
-            None => (
-                self.unconfirmed().with_status(Status::NotAPullRequest),
-                Effect::None,
-            ),
+            None => self.unconfirmed().with_status(Status::NotAPullRequest),
             Some(pull_request)
                 if self.acting.is_some()
                     || self.done.iter().any(|(_, url)| *url == pull_request.url) =>
             {
-                (self.unconfirmed(), Effect::None)
+                self.unconfirmed()
             }
-            Some(pull_request)
-                if self.confirming.as_ref() == Some(&(action, pull_request.clone())) =>
-            {
-                (
-                    Self {
-                        confirming: None,
-                        acting: Some((action, pull_request.clone())),
-                        ..self
-                    }
-                    .with_status(Status::Acting(action, pull_request.clone())),
-                    Effect::Act(action, pull_request),
-                )
-            }
-            Some(pull_request) => (
+            Some(pull_request) => Self {
+                confirming: Some((action, pull_request)),
+                ..self
+            },
+        }
+    }
+
+    /// Does what was asked for, on the pull request that the status line names. Without anything
+    /// asked for, it changes nothing.
+    fn confirmed(self) -> (Self, Effect) {
+        match self.confirming.clone() {
+            None => (self, Effect::None),
+            Some((action, pull_request)) => (
                 Self {
-                    confirming: Some((action, pull_request)),
-                    ..self
-                },
-                Effect::None,
+                    acting: Some((action, pull_request.clone())),
+                    ..self.unconfirmed()
+                }
+                .with_status(Status::Acting(action, pull_request.clone())),
+                Effect::Act(action, pull_request),
             ),
         }
     }
@@ -680,7 +685,7 @@ pub mod fixtures {
             loaded(),
             [
                 Message::Act(Action::Close),
-                Message::Act(Action::Close),
+                Message::Confirm,
                 Message::Acted(Action::Close, first_pull_request(), Ok(())),
             ],
         )
@@ -692,7 +697,7 @@ pub mod fixtures {
             loaded(),
             [
                 Message::Act(Action::Merge),
-                Message::Act(Action::Merge),
+                Message::Confirm,
                 Message::Acted(Action::Merge, first_pull_request(), Ok(())),
             ],
         )
@@ -723,23 +728,25 @@ mod tests {
     #[test]
     fn keys_map_to_messages() {
         [
-            (key(KeyCode::Char('q')), Some(Message::Quit)),
-            (key(KeyCode::Esc), Some(Message::Quit)),
+            (key(KeyCode::Char('q')), Message::Quit),
+            (key(KeyCode::Esc), Message::Quit),
             (
                 KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL),
-                Some(Message::Quit),
+                Message::Quit,
             ),
-            (key(KeyCode::Char('x')), None),
-            (key(KeyCode::Char('r')), Some(Message::Refresh)),
-            (key(KeyCode::Enter), Some(Message::OpenSelected)),
-            (key(KeyCode::Char('o')), Some(Message::OpenSelected)),
-            (key(KeyCode::Char('m')), Some(Message::Act(Action::Merge))),
-            (key(KeyCode::Char('c')), Some(Message::Act(Action::Close))),
-            (key(KeyCode::Up), Some(Message::Move(Move::Up))),
-            (key(KeyCode::Char('j')), Some(Message::Move(Move::Down))),
-            (key(KeyCode::Home), Some(Message::Move(Move::First))),
-            (key(KeyCode::Char('G')), Some(Message::Move(Move::Last))),
-            (key(KeyCode::Tab), None),
+            (key(KeyCode::Char('x')), Message::Cancel),
+            (key(KeyCode::Char(' ')), Message::Cancel),
+            (key(KeyCode::Char('y')), Message::Confirm),
+            (key(KeyCode::Char('r')), Message::Refresh),
+            (key(KeyCode::Enter), Message::OpenSelected),
+            (key(KeyCode::Char('o')), Message::OpenSelected),
+            (key(KeyCode::Char('m')), Message::Act(Action::Merge)),
+            (key(KeyCode::Char('c')), Message::Act(Action::Close)),
+            (key(KeyCode::Up), Message::Move(Move::Up)),
+            (key(KeyCode::Char('j')), Message::Move(Move::Down)),
+            (key(KeyCode::Home), Message::Move(Move::First)),
+            (key(KeyCode::Char('G')), Message::Move(Move::Last)),
+            (key(KeyCode::Tab), Message::Cancel),
         ]
         .into_iter()
         .for_each(|(key, expected)| assert_eq!(message(key), expected, "key: {key:?}"));
@@ -750,8 +757,8 @@ mod tests {
     fn status_texts_are_fixed() {
         assert_eq!(LOADING, "Loading…");
         assert_eq!(NOT_A_PULL_REQUEST, "This row is not a pull request");
-        assert_eq!(CONFIRM_MERGE, "Press m again to merge");
-        assert_eq!(CONFIRM_CLOSE, "Press c again to close");
+        assert_eq!(CONFIRM_MERGE, "Press y to merge");
+        assert_eq!(CONFIRM_CLOSE, "Press y to close");
     }
 
     #[test]
@@ -936,7 +943,7 @@ mod tests {
             "only the pull request being confirmed asks"
         );
 
-        let (app, effect) = app.update(Message::Act(Action::Merge));
+        let (app, effect) = app.update(Message::Confirm);
         assert_eq!(effect, Effect::Act(Action::Merge, first_pull_request()));
         assert_eq!(app.status(), "Merging a/b#1…");
         assert_eq!(first_switch(&app), Some(Checkbox::Moving));
@@ -948,13 +955,18 @@ mod tests {
             Message::Move(Move::Up),
             Message::Refresh,
             Message::OpenSelected,
+            Message::Cancel,
         ]
         .into_iter()
         .for_each(|other| {
             let cancelled = run(loaded(), [Message::Act(Action::Merge), other.clone()]).0;
             assert!(!cancelled.status().starts_with(CONFIRM_MERGE), "{other:?}");
             assert_eq!(first_switch(&cancelled), Some(Checkbox::Off), "{other:?}");
-            // The next merge key asks again instead of merging.
+            assert_eq!(
+                cancelled.clone().update(Message::Confirm).1,
+                Effect::None,
+                "nothing left to confirm after {other:?}"
+            );
             let (app, effect) = cancelled.update(Message::Act(Action::Merge));
             assert_eq!(effect, Effect::None, "{other:?}");
             assert!(app.status().starts_with(CONFIRM_MERGE), "{other:?}");
@@ -969,7 +981,7 @@ mod tests {
             [
                 Message::Tick,
                 Message::Fetched(0, reports().remove(0)),
-                Message::Act(Action::Merge),
+                Message::Confirm,
             ],
         );
         assert_eq!(effect, Effect::Act(Action::Merge, first_pull_request()));
@@ -985,7 +997,7 @@ mod tests {
         assert_eq!(app.selected(), Some(0));
         assert_eq!(app.status(), "Merged a/b#1");
         assert_eq!(
-            run(app.clone(), [Message::Act(Action::Merge)]).1,
+            run(app.clone(), [Message::Act(Action::Merge), Message::Confirm]).1,
             Effect::None,
             "already merged"
         );
@@ -1017,7 +1029,7 @@ mod tests {
             loaded(),
             [
                 Message::Act(Action::Merge),
-                Message::Act(Action::Merge),
+                Message::Confirm,
                 Message::Acted(
                     Action::Merge,
                     first_pull_request(),
@@ -1032,17 +1044,13 @@ mod tests {
 
     #[test]
     fn only_one_merge_runs_at_a_time() {
-        let merging = run(
-            loaded(),
-            [Message::Act(Action::Merge), Message::Act(Action::Merge)],
-        )
-        .0;
+        let merging = run(loaded(), [Message::Act(Action::Merge), Message::Confirm]).0;
         let (app, effect) = run(
             merging,
             [
                 Message::Move(Move::Down),
                 Message::Act(Action::Merge),
-                Message::Act(Action::Merge),
+                Message::Confirm,
             ],
         );
         assert_eq!(effect, Effect::None);
@@ -1075,7 +1083,7 @@ mod tests {
             [Some(Checkbox::Off), Some(Checkbox::Confirming)]
         );
 
-        let (app, effect) = app.update(Message::Act(Action::Close));
+        let (app, effect) = app.update(Message::Confirm);
         assert_eq!(effect, Effect::Act(Action::Close, first_pull_request()));
         assert_eq!(app.status(), "Closing a/b#1…");
         assert_eq!(
@@ -1084,8 +1092,28 @@ mod tests {
         );
     }
 
+    /// Terminals send the repeats of a key held down as ordinary presses.
     #[test]
-    fn the_second_key_must_be_of_the_same_action() {
+    fn holding_the_key_of_an_action_never_does_it() {
+        [Action::Merge, Action::Close]
+            .into_iter()
+            .for_each(|action| {
+                let app = (0..20).fold(loaded(), |app, _| {
+                    let (app, effect) = app.update(Message::Act(action));
+                    assert_eq!(effect, Effect::None, "{action:?}");
+                    app
+                });
+                assert_eq!(app.status(), format!("{} a/b#1", action.confirmation()));
+            });
+    }
+
+    #[test]
+    fn confirming_without_a_question_does_nothing() {
+        assert_eq!(loaded().update(Message::Confirm), (loaded(), Effect::None));
+    }
+
+    #[test]
+    fn the_key_of_the_other_action_changes_the_question() {
         [
             (Action::Merge, Action::Close),
             (Action::Close, Action::Merge),
@@ -1098,6 +1126,11 @@ mod tests {
                 app.status(),
                 format!("{} a/b#1", second.confirmation()),
                 "{first:?} then {second:?} asks for {second:?}"
+            );
+            assert_eq!(
+                app.update(Message::Confirm).1,
+                Effect::Act(second, first_pull_request()),
+                "{first:?} then {second:?} does {second:?}"
             );
         });
     }
@@ -1112,7 +1145,7 @@ mod tests {
             .into_iter()
             .for_each(|action| {
                 assert_eq!(
-                    run(app.clone(), [Message::Act(action), Message::Act(action)]).1,
+                    run(app.clone(), [Message::Act(action), Message::Confirm]).1,
                     Effect::None,
                     "{action:?} after closing"
                 );
@@ -1137,7 +1170,7 @@ mod tests {
             loaded(),
             [
                 Message::Act(Action::Close),
-                Message::Act(Action::Close),
+                Message::Confirm,
                 Message::Acted(
                     Action::Close,
                     first_pull_request(),
@@ -1155,17 +1188,13 @@ mod tests {
 
     #[test]
     fn a_close_waits_for_a_merge_in_progress() {
-        let merging = run(
-            loaded(),
-            [Message::Act(Action::Merge), Message::Act(Action::Merge)],
-        )
-        .0;
+        let merging = run(loaded(), [Message::Act(Action::Merge), Message::Confirm]).0;
         let (app, effect) = run(
             merging,
             [
                 Message::Move(Move::Down),
                 Message::Act(Action::Close),
-                Message::Act(Action::Close),
+                Message::Confirm,
             ],
         );
         assert_eq!(effect, Effect::None);

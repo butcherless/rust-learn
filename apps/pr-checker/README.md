@@ -56,9 +56,10 @@ green, or red if a repository failed. The keys work while fetching.
 
 Merge and Close columns after Mergeable show a checkbox on each pull request: empty and gray,
 `[ ]`, while it is open, and a tick, `[✓]`, once you merge it (green) or close it (red) from here.
-Both ask first: `m` writes `Press m again to merge owner/repo#N` in the status line, and `c`
-writes `Press c again to close owner/repo#N`, turning that checkbox into an orange `[?]`. The same
-key again merges it with a merge commit, or closes it without merging; any other key cancels.
+Both ask first: `m` writes `Press y to merge owner/repo#N` in the status line, and `c`
+writes `Press y to close owner/repo#N`, turning that checkbox into an orange `[?]`. Then `y`
+merges it with a merge commit, or closes it without merging; any other key cancels, and the same
+key again just keeps asking.
 While GitHub does it the checkbox shows `[~]` in orange, and only one merge or close runs at a
 time.
 
@@ -85,8 +86,8 @@ repository replace the old ones as they arrive.
 | `↑` `↓` / `j` `k` | Move the selection |
 | `g` `G` / `Home` `End` | Jump to the first or last row |
 | `Enter` / `o` | Open the selected pull request in your browser |
-| `m` `m` | Merge the selected pull request (the first `m` asks for confirmation) |
-| `c` `c` | Close the selected pull request without merging (the first `c` asks for confirmation) |
+| `m`, then `y` | Merge the selected pull request |
+| `c`, then `y` | Close the selected pull request without merging |
 | `r` | Fetch the pull requests and the workflow runs again (ignored while fetching) |
 | `q` / `Esc` / `Ctrl+C` | Quit |
 

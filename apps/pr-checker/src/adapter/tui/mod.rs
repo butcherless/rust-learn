@@ -127,7 +127,7 @@ async fn act_on<S: PullRequestMerger + PullRequestCloser>(
 
 /// Draws `app` and waits for whichever comes first: a key, the blink clock or the next report,
 /// these two only while fetching, or the end of the merge or close in progress. Events without a
-/// message, such as a resize or an unbound key, give `None` so the screen is redrawn. A closed
+/// message, such as a resize, give `None` so the screen is redrawn. A closed
 /// event stream means quit.
 async fn next_message<F, M>(
     terminal: &mut DefaultTerminal,
@@ -146,7 +146,7 @@ where
     let busy = acting.is_some();
     tokio::select! {
         event = events.next() => Ok(match event.transpose()? {
-            Some(event) => event.as_key_press_event().and_then(message),
+            Some(event) => event.as_key_press_event().map(message),
             None => Some(Message::Quit),
         }),
         _ = blink.tick(), if fetching => Ok(Some(Message::Tick)),
